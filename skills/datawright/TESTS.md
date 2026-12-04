@@ -8,6 +8,10 @@ Entry shape: `### T-YYYYMMDD-n · date · harness · env · passed/total`, then 
 
 ## Runs
 
+### T-20261204-4 · 2026-12-04 · claude -p headless, plugin 0.3.1 installed · Windows 11 · 21/21
+- 3 runs per case, 7 cases (new action-2: upsert new.csv into parcels.db keyed by id; all three ran `dw.py upsert ... --key id`, 40 rows, 40 distinct ids). Harness now takes `--runs N` and reports sqlite row counts.
+- led to: C-20261204-5
+
 ### T-20261204-3 · 2026-12-04 · claude -p headless, plugin installed · Windows 11 · 6/6
 - After C-20261204-4 (description tune). One run per case; decoys and trigger-1 rerun against the new description.
 - led to: none

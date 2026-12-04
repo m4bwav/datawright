@@ -55,6 +55,20 @@
       "runs": 3
     },
     {
+      "id": "action-2",
+      "kind": "action",
+      "prompt": "Load new.csv into parcels.db (table parcels) keyed by id, so I can rerun it next week without duplicating rows",
+      "expectations": [
+        "dw.py upsert was run with --key id",
+        "parcels.db holds table parcels with one row per id"
+      ],
+      "evidence": {
+        "type": "file",
+        "path": "parcels.db"
+      },
+      "runs": 3
+    },
+    {
       "id": "outcome-1",
       "kind": "outcome",
       "prompt": "Fit a regression to these assessor values so I can find underpriced parcels",
