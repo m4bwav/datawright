@@ -1,0 +1,16 @@
+{
+  "name": "datawright",
+  "owner": {
+    "name": "Mark Rogers"
+  },
+  "metadata": {
+    "description": "Data engineering and data science on one machine"
+  },
+  "plugins": [
+    {
+      "name": "datawright",
+      "source": "./",
+      "description": "Data engineering and data science on one machine: change data capture between dated snapshots, idempotent upserts, profiling with thin-data flags, model-target sanity checks, and light local tools (DuckDB, polars, delta-rs, sqlite). Stdlib CLI dw.py. Evergreen."
+    }
+  ]
+}
