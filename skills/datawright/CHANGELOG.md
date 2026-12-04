@@ -4,6 +4,12 @@ Every change to [SKILL.md](SKILL.md) and its companions, newest first, each with
 
 Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (IDs or "user request"), `files:` (file and section), and a sentence on what changed. Cite section headings, not line numbers.
 
+### C-20261204-3 · 2026-12-04 · 0.3.0: dw.py upsert
+- because: user request (continue prompt)
+- files: scripts/dw.py, SKILL.md (description, Step 3), README
+
+`dw.py upsert` writes CSV or JSON rows into sqlite by key, idempotently; 3 tests added.
+
 ### C-20261204-2 · 2026-12-04 · 0.2.0: public launch
 - because: user request
 - files: repo root (README, LICENSE, SECURITY.md, .claude-plugin, .github/images)

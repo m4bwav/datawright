@@ -6,12 +6,11 @@ Topic: Local data engineering and data science: change data capture, upserts, pr
 
 ## Current understanding
 
-- Light local stack (checked 2026-12-04): DuckDB 2.0.1 LTS (2026-11-20; 2.0.0 of 2026-10-21 broke storage compatibility on purpose, 1.5 supported to March 2027); polars 2.2.0 on PyPI (2026-11-24, 2.0 came 2026-10-06; 2.2 notes not read yet); deltalake (delta-rs Python) 1.6.6 seen 2026-09-24 on a mirror, 1.6.4 and 1.6.5 yanked. Medium confidence on polars and deltalake: mirrors, not PyPI itself.
+- Light local stack (checked 2026-12-04): DuckDB 2.0.1 LTS (2026-11-20; 2.0.0 of 2026-10-21 broke storage compatibility on purpose, 1.5 supported to March 2027); polars 2.2.0 (2026-11-24; 2.0 of 2026-10-06 turned out-of-core streaming on by default at 80% of RAM, deprecated cut/qcut, types exact SQL numeric literals as Decimal; 2.2 makes SQL `DELETE` change the registered table and returns char offsets from `str.find`); deltalake 1.7.0 (2026-11-23: faster, lower-memory merges, parallel writes; breaking: `DeltaTable.history()` returns an iterator). All three confirmed on the PyPI JSON API and the GitHub release notes, 2026-12-04.
 - Settled practice (seed lessons, 2026-12-04): fingerprint + anti-join CDC between dated snapshots; upsert by key with idempotent reruns; minimum sample before a statistic counts; models need real outcomes, not another model's estimates; one-machine work on DuckDB/polars/delta-rs, not Spark. The harvested repo (ssp-data/practical-data-engineering) itself moved from Spark to delta-rs.
 
 ## Open questions
 
-- What changed in polars 2.x that affects lazy/streaming advice; confirm deltalake latest on PyPI.
 
 ## Search plan
 
@@ -55,6 +54,12 @@ Best sources (primary first): <official docs / changelog / official forums of th
 ## Findings log
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
+
+### R-20261204-2 · 2026-12-04 · Versions from primary sources
+- Summary: PyPI JSON API: duckdb 2.0.1 (2026-11-20), polars 2.2.0 (2026-11-24), deltalake 1.7.0 (2026-11-23; the mirror's 1.6.6 was stale). Release notes read for polars 2.0 and 2.2 and deltalake 1.7.0; breaking changes recorded in Current understanding. Advice in SKILL.md unchanged: streaming by default in polars strengthens the lazy-first route, and delta-rs merge got cheaper.
+- Track: subject, tooling
+- Sources: https://pypi.org/pypi/duckdb/json · https://pypi.org/pypi/polars/json · https://pypi.org/pypi/deltalake/json · https://github.com/pola-rs/polars/releases/tag/py-2.2.0 · https://github.com/pola-rs/polars/releases/tag/py-2.0.0 · https://github.com/delta-io/delta-rs/releases/tag/python-v1.7.0
+- Magnitude: minor (version facts; no step changes)
 
 ### R-20261204-1 · 2026-12-04 · Creation pass (short)
 - Summary: Versions of the light stack, as in Current understanding. Short pass by request: subject track only (3 searches, 0 fetches); tooling, practice and testing tracks owed at the first refresh. Seed lessons came from a harvest of github.com/ssp-data/practical-data-engineering and parcelwright scan work, written fresh, no code taken.

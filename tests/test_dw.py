@@ -62,5 +62,39 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(p["columns"]["t"]["status"], "thin")
 
 
+class UpsertTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "t.db")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_rerun_is_idempotent_and_updates_by_key(self):
+        r = dw.upsert(OLD, self.db, "items", ["id"])
+        self.assertEqual((r["inserted"], r["updated"], r["unchanged"]), (40, 0, 0))
+        r = dw.upsert(OLD, self.db, "items", ["id"])
+        self.assertEqual((r["inserted"], r["updated"], r["unchanged"]), (0, 0, 40))
+        new = [dict(OLD[0], price="1", note="x"), {"id": "77", "price": "2", "owner": "b"}]
+        r = dw.upsert(new, self.db, "items", ["id"])
+        self.assertEqual((r["inserted"], r["updated"]), (1, 1))
+        self.assertEqual(r["added_columns"], ["note"])
+        import sqlite3
+        con = sqlite3.connect(self.db)
+        self.assertEqual(con.execute("select count(*) from items").fetchone()[0], 41)
+        self.assertEqual(con.execute("select price, note from items where id='0'").fetchone(), ("1", "x"))
+        con.close()
+
+    def test_duplicate_key_is_refused(self):
+        with self.assertRaises(ValueError):
+            dw.upsert([{"id": "1"}, {"id": "1"}], self.db, "t", ["id"])
+
+    def test_cli_exit_codes(self):
+        f = Path(self.tmp.name) / "a.json"
+        f.write_text(json.dumps(OLD), encoding="utf-8")
+        self.assertEqual(dw.main(["upsert", str(f), self.db, "--table", "t", "--key", "id"]), 0)
+        self.assertEqual(dw.main(["upsert", str(f), self.db, "--table", "t", "--key", "nope"]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
