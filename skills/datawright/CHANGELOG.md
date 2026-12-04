@@ -4,6 +4,12 @@ Every change to [SKILL.md](SKILL.md) and its companions, newest first, each with
 
 Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (IDs or "user request"), `files:` (file and section), and a sentence on what changed. Cite section headings, not line numbers.
 
+### C-20261204-2 · 2026-12-04 · 0.2.0: public launch
+- because: user request
+- files: repo root (README, LICENSE, SECURITY.md, .claude-plugin, .github/images)
+
+MIT licence, marketplace manifest, banner and social preview, wiki; the skill text did not change.
+
 ### C-20261204-1 · 2026-12-04 · Created as an evergreen unit
 - because: user request
 - files: SKILL.md, RESEARCH.md, LEARNINGS.md, evergreen.json (skills: also TESTS.md and evals/evals.json)

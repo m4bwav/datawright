@@ -1,0 +1,3 @@
+wide cinematic painting of a cozy workshop desk at night, a single laptop glowing, stacks of paper ledgers and index cards, two translucent tables of glowing rows floating above the desk with a few cells highlighted in bright orange where values changed, small streams of colorful data points flowing between them like a river, a brass magnifying glass, warm lamp light, painterly, no people, no text, no letters
+
+Model: Z-Image Turbo, workflow banner.workflow.api.json, seed 1101, 1536x640, 2026-12-04.

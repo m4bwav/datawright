@@ -1,24 +1,49 @@
 # datawright
 
-An agent plugin for data engineering and data science that fits on one machine.
+![A lamp-lit workshop desk at night: a laptop between two glowing floating tables of rows, changed cells highlighted orange, with a stream of coloured data points flowing from one table to the other](https://raw.githubusercontent.com/m4bwav/datawright/main/.github/images/banner.jpg)
 
-- **Change data capture**: compare dated snapshots, process only new or changed rows, prove it with a no-change rerun and a planted change.
+Data engineering and data science that fits on one machine, for AI coding agents.
+
+Agents doing data work tend to make the same mistakes: they rewrite a whole table when ten rows changed, report a median of six values as a finding, fit a model to another model's estimates and call it market value, and reach for Spark to read a 40 MB CSV. datawright is a skill, plus a small standard-library script, that steers them away from those.
+
+## What you get
+
+- **Change data capture.** Compare dated snapshots, process only new or changed rows, and prove it with a no-change rerun and a planted change.
 - **Upserts** by key with idempotent reruns instead of table rewrites.
-- **Profiling** with thin-data flags: a statistic needs a minimum sample before it counts.
-- **Model sanity**: regressions need real outcomes, not another model's estimates.
-- **Light tools first**: DuckDB, polars, delta-rs, sqlite, CSV before Spark.
+- **Profiling with thin-data flags.** A statistic needs a minimum sample before it counts; thin columns are reported as thin, never as a pass or a fail.
+- **Model sanity.** A regression needs real outcomes (sales, rents, conversions), not another model's estimates.
+- **Light tools first.** DuckDB, polars, delta-rs, sqlite and CSV before Spark.
 
-## CLI
+## Install
+
+```
+claude plugin marketplace add m4bwav/datawright
+claude plugin install datawright@datawright
+```
+
+The script needs Python 3.10 or later and nothing else. Other agents (Copilot, Codex, Cursor, Gemini CLI) can read `skills/datawright/SKILL.md` and run the script directly.
+
+## Try it
 
 ```
 python skills/datawright/scripts/dw.py diff old.csv new.json --key id [--fields price,owner] [--move 0.10] [--json]
 python skills/datawright/scripts/dw.py profile data.csv [--min-rows 30]
 ```
 
-Python 3.10+, standard library only. `diff` exits 0 with no changes, 1 with changes, 2 on bad input.
+`diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it. Numbers compare by value, so `101` and `101.0` are the same.
+
+## Keeping current
+
+The skill is an [evergreen](https://github.com/m4bwav/evergreen-protocol) unit: it re-checks its research (DuckDB, polars, delta-rs releases and practice) on a schedule and records what it learns in `RESEARCH.md` and `LEARNINGS.md`.
+
+More in the [wiki](https://github.com/m4bwav/datawright/wiki).
 
 ## Tests
 
 ```
 python -m unittest discover -s tests
 ```
+
+## Licence
+
+MIT. Banner made with Z-Image Turbo; prompt, seed and workflow are in [.github/images](.github/images).
