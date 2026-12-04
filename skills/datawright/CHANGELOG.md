@@ -4,6 +4,12 @@ Every change to [SKILL.md](SKILL.md) and its companions, newest first, each with
 
 Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (IDs or "user request"), `files:` (file and section), and a sentence on what changed. Cite section headings, not line numbers.
 
+### C-20261204-5 · 2026-12-04 · evals: upsert action case, 3 runs per case
+- because: T-20261204-4
+- files: evals/evals.json (action-2), tests/evals_run.py (--runs, db_rows)
+
+Added an upsert action case and multi-run support in the harness. No skill text changed.
+
 ### C-20261204-4 · 2026-12-04 · 0.3.1: description tuned from the first eval run
 - because: T-20261204-2, L-002
 - files: SKILL.md (description)

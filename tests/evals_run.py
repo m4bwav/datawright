@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run skills/datawright/evals/evals.json headless with the installed plugin.
 
-  python tests/evals_run.py [--only id,id] [--workdir DIR]
+  python tests/evals_run.py [--only id,id] [--runs N] [--workdir DIR]
 
 Each case gets a fresh dir with fixtures (old.csv/new.csv; assessor.csv for
 outcome-1), runs `claude -p` with stream-json, and reports whether the Skill
@@ -16,8 +16,8 @@ FIX = ROOT / "tests" / "fixtures"
 CLAUDE = shutil.which("claude")  # claude.CMD on Windows: needs the full path
 
 
-def run(e, work):
-    d = Path(work) / e["id"]
+def run(e, work, n=1):
+    d = Path(work) / f'{e["id"]}-r{n}'
     shutil.rmtree(d, ignore_errors=True); d.mkdir(parents=True)
     for f in (["assessor.csv"] if e["id"] == "outcome-1" else ["old.csv", "new.csv"]):
         shutil.copy(FIX / f, d)
@@ -40,13 +40,22 @@ def run(e, work):
                         cmds.append(c["input"].get("command", "")[:150])
         if j.get("type") == "result":
             final = j.get("result", "")
-    return {"id": e["id"], "decoy": e.get("decoy", False), "skill": skill,
+    rows = None
+    if (d / "parcels.db").exists():
+        import sqlite3
+        try:
+            c = sqlite3.connect(d / "parcels.db")
+            rows = c.execute("select count(*), count(distinct id) from parcels").fetchone()
+            c.close()
+        except Exception as x:
+            rows = str(x)
+    return {"id": e["id"], "run": n, "db_rows": rows, "decoy": e.get("decoy", False), "skill": skill,
             "diff_json": (d / "diff.json").exists(), "bash": cmds, "final": final[:700]}
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only"); ap.add_argument("--workdir")
+    ap.add_argument("--only"); ap.add_argument("--workdir"); ap.add_argument("--runs", type=int, default=1)
     a = ap.parse_args()
     if not CLAUDE:
         sys.exit("claude not on PATH")
@@ -55,7 +64,8 @@ def main():
         ev = [e for e in ev if e["id"] in a.only.split(",")]
     work = a.workdir or tempfile.mkdtemp(prefix="dw-evals-")
     with cf.ThreadPoolExecutor(6) as x:
-        for r in x.map(lambda e: run(e, work), ev):
+        jobs = [(e, n) for e in ev for n in range(1, a.runs + 1)]
+        for r in x.map(lambda t: run(t[0], work, t[1]), jobs):
             print(json.dumps(r, ensure_ascii=False), "\n")
     print("traces in", work)
 
