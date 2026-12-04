@@ -1,0 +1,63 @@
+# Research: datawright
+
+Findings that back [SKILL.md](SKILL.md). Changes they caused are logged in [CHANGELOG.md](CHANGELOG.md); procedural lessons live in [LEARNINGS.md](LEARNINGS.md); test runs and their evidence in [TESTS.md](TESTS.md); schedule and state in `evergreen.json`. Protocol: MAINTENANCE.md.
+
+Topic: Local data engineering and data science: change data capture, upserts, profiling, small-sample rules, DuckDB/polars/delta-rs versions. Tier `moderate`. Last refresh 2026-12-04; next due 2027-01-03.
+
+## Current understanding
+
+- Light local stack (checked 2026-12-04): DuckDB 2.0.1 LTS (2026-11-20; 2.0.0 of 2026-10-21 broke storage compatibility on purpose, 1.5 supported to March 2027); polars 2.2.0 on PyPI (2026-11-24, 2.0 came 2026-10-06; 2.2 notes not read yet); deltalake (delta-rs Python) 1.6.6 seen 2026-09-24 on a mirror, 1.6.4 and 1.6.5 yanked. Medium confidence on polars and deltalake: mirrors, not PyPI itself.
+- Settled practice (seed lessons, 2026-12-04): fingerprint + anti-join CDC between dated snapshots; upsert by key with idempotent reruns; minimum sample before a statistic counts; models need real outcomes, not another model's estimates; one-machine work on DuckDB/polars/delta-rs, not Spark. The harvested repo (ssp-data/practical-data-engineering) itself moved from Spark to delta-rs.
+
+## Open questions
+
+- What changed in polars 2.x that affects lazy/streaming advice; confirm deltalake latest on PyPI.
+
+## Search plan
+
+Four tracks; every refresh runs at least one query on each (scope each to the period since the last refresh; add the year). Protocol §4 explains the tracks and how tooling, practice and testing findings are judged.
+
+Subject (the goal and the latest thinking on reaching it):
+
+- `duckdb release <month> <year>` (duckdb.org/news, duckdb.org/feed.xml)
+- `polars release notes <year>` (github.com/pola-rs/polars/releases); `deltalake python release <year>` (github.com/delta-io/delta-rs/releases)
+- Official forums of each tool, platform or vendor this unit depends on (announcements, deprecations, breaking changes and known bugs often land there before the docs): `<forum URL>` (announcements category: `<URL>`); a vendor Discourse, community site or the tool repository's GitHub Discussions. Search announcements first, then known issues, since the last check (`site:<forum host> <terms> <month>`, or Discourse `/latest.json`, a category `.rss`, `search.json?q=<terms> after:<date>`). Staff posts are primary sources; user posts are leads to confirm.
+
+Tooling (skills, plugins, MCP servers, scripts, knowledge graphs built for this subject):
+
+- `path:SKILL.md "data engineering"` on GitHub code search, sorted by recently updated; `npx skills find "data engineering"` and skills.sh for install counts
+- `https://registry.modelcontextprotocol.io/v0/servers?search=data engineering`; fallback `"data engineering" mcp server site:glama.ai OR site:pulsemcp.com`
+- `"data engineering" skill OR plugin OR "mcp server" <year> site:github.com`
+- Most used: skills.sh weekly and 24-hour installs for `data engineering` (never all-time; exclude meta and installer skills); `anthropics/claude-plugins-official` and `claude-plugins-community` searched for `data engineering` (record the tier)
+- Practitioner test on every candidate: commit in the last 90 days, issues answered, no bundled `*.test.*` or `conftest.py` from an unknown author, author has other work in the area, ships `evals/` or paired results; `path:SKILL.md "data engineering" evals OR benchmark`
+- Provenance tiebreaker: which model and reasoning setting wrote each candidate (`evals.json` / frontmatter `model`, README or changelog credit, commit messages); prefer the latest frontier model at its highest reasoning setting, read over inferred
+- Supersession sweep: `"data engineering" skill deprecated OR superseded OR archived <year>`; archive flag on every tool already listed here
+
+Most discussed and the converged thinking (comment volume over points; what the most-used and most-discussed sources agree on becomes a claim in Current understanding):
+
+- `hn.algolia.com/api/v1/search_by_date?query=data engineering` and `site:reddit.com/r/ClaudeAI OR r/ClaudeCode "data engineering" <month>`
+- OpenAlex `works?search=data engineering agent&sort=cited_by_count:desc&filter=from_publication_date:<last check>`; the two most-cited through Semantic Scholar
+
+Practice (how others use AI agents on this goal, and everything in between):
+
+- `"how I use" OR "my workflow" "data engineering" "claude code" OR codex OR cursor <year>`
+- `site:arxiv.org "data engineering" agent "case study" OR empirical OR telemetry <year>`
+- `"data engineering" site:simonwillison.net OR site:latent.space OR site:anthropic.com/engineering <year>`; hn.algolia.com `"data engineering" agent` sorted by date
+
+Testing (how work on this subject is verified, and how skills for it are tuned):
+
+- `"data engineering" verify OR validate OR "smoke test" OR checker agent <year>` (what evidence shows the job was done)
+- `path:SKILL.md "data engineering" test OR eval OR evals` on GitHub; `"data engineering" evals OR "eval suite" OR regression "agent skill" <year>`
+- `site:arxiv.org "data engineering" agent evaluation OR benchmark <year>`; promptfoo, Inspect or DeepEval docs for assertion types that fit this subject
+
+Best sources (primary first): <official docs / changelog / official forums of the tools used / standards body / key papers; for tooling: skills.sh, the MCP registry, the anthropics plugin catalogs; for testing: the subject's own test tools and the eval-framework docs>. Sources that proved noisy: <list, so they are skipped next time; SEO "top 10" listicles and scraped mega-directories are noise by default>.
+
+## Findings log
+
+Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
+
+### R-20261204-1 · 2026-12-04 · Creation pass (short)
+- Summary: Versions of the light stack, as in Current understanding. Short pass by request: subject track only (3 searches, 0 fetches); tooling, practice and testing tracks owed at the first refresh. Seed lessons came from a harvest of github.com/ssp-data/practical-data-engineering and parcelwright scan work, written fresh, no code taken.
+- Track: subject
+- Sources: https://duckdb.org/2026/11/20/announcing-duckdb-201 · https://duckdb.org/2026/10/21/announcing-duckdb-200 · https://pepy.tech/projects/polars · https://www.piwheels.org/project/deltalake
+- Magnitude: n/a (creation)

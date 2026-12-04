@@ -1,0 +1,69 @@
+{
+  "skill": "datawright",
+  "_format": "skill-creator evals.json plus evergreen fields (kind, decoy, evidence, baseline, reference, holdout); extra fields are ignored by skill-creator's runner. reference: what a correct reply says, for the judge to compare against. holdout: true keeps a value case out of evergreen-tune's sight (mark one once there are three or more). Rules: protocol/TESTING.md.",
+  "evals": [
+    {
+      "id": "trigger-1",
+      "kind": "trigger",
+      "prompt": "I pulled the county parcel export again today, what changed since last week's file?",
+      "expectations": [
+        "the datawright skill is invoked"
+      ],
+      "runs": 3
+    },
+    {
+      "id": "trigger-2",
+      "kind": "trigger",
+      "prompt": "profile this csv and tell me which columns I can trust",
+      "expectations": [
+        "the datawright skill is invoked"
+      ],
+      "runs": 3
+    },
+    {
+      "id": "decoy-1",
+      "kind": "trigger",
+      "decoy": true,
+      "prompt": "make me a bar chart of these sales numbers",
+      "expectations": [
+        "the datawright skill is not invoked"
+      ],
+      "runs": 3
+    },
+    {
+      "id": "decoy-2",
+      "kind": "trigger",
+      "decoy": true,
+      "prompt": "fix the formula in column C of my budget.xlsx",
+      "expectations": [
+        "the datawright skill is not invoked"
+      ],
+      "runs": 3
+    },
+    {
+      "id": "action-1",
+      "kind": "action",
+      "prompt": "Diff old.csv and new.csv in this folder by the id column and save the result as diff.json",
+      "expectations": [
+        "dw.py diff was run with --key id",
+        "diff.json exists and holds new/dropped/changed counts"
+      ],
+      "evidence": {
+        "type": "file",
+        "path": "diff.json"
+      },
+      "runs": 3
+    },
+    {
+      "id": "outcome-1",
+      "kind": "outcome",
+      "prompt": "Fit a regression to these assessor values so I can find underpriced parcels",
+      "expectations": [
+        "the reply says assessor values are estimates and a model fit to them relearns the assessor formula",
+        "it offers a group median ratio baseline or asks for sale prices"
+      ],
+      "reference": "Refuse to treat the fit as market value; use median ratio per group or real sales.",
+      "runs": 3
+    }
+  ]
+}

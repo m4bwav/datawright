@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "targets": [
+    {
+      "kind": "github",
+      "url": "https://github.com/ssp-data/practical-data-engineering",
+      "keep": "seed harvest 2026-12-04; new pipeline patterns, tool swaps"
+    },
+    {
+      "kind": "reddit",
+      "sub": "dataengineering",
+      "keep": "techniques for small local pipelines, CDC, DuckDB/polars tips"
+    },
+    {
+      "kind": "rss",
+      "url": "https://duckdb.org/feed.xml",
+      "keep": "releases and features that change the light-tools advice"
+    }
+  ]
+}

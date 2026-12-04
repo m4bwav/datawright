@@ -1,0 +1,48 @@
+---
+name: datawright
+description: "Data engineering and data science on one machine: compare dated snapshots of a table and process only new or changed rows (change data capture), upsert instead of rewriting, profile a CSV or JSON file before trusting it, refuse to judge thin samples, and pick light local tools (DuckDB, polars, delta-rs, sqlite, CSV) over cluster stacks. Bundled stdlib CLI dw.py does diff and profile. Use on 'what changed since last pull', 'diff these two exports', 'only process new rows', 'profile this CSV', 'is this column trustworthy', 'build a small pipeline', 'should I use Spark', 'fit a model to these values', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
+metadata:
+  version: "0.1.0"
+---
+
+# datawright
+
+`DW` below means `python "<this folder>/scripts/dw.py"` (`python3` on macOS and Linux). Python 3.10+, standard library only.
+
+## Step 0: freshness
+
+Read [evergreen.json](evergreen.json). If `contradiction` is set or today is on or after `next_due`, say so in one line, do the task, then refresh ([MAINTENANCE.md](MAINTENANCE.md)). Tool versions change; the rules below do not.
+
+## Step 1: profile before trusting
+
+Run `DW profile FILE [--min-rows 30]` on every input you did not make. It prints rows, nulls, distinct, min/max/median per column and marks columns with fewer non-null values than `--min-rows` as `thin`. A thin column is reported as thin, never as a pass or a fail: a median of six values is not a finding.
+
+## Step 2: change data capture between snapshots
+
+When a source is pulled repeatedly (a county export, an API dump, a scrape):
+
+1. Keep every snapshot, dated in the file name (`parcels-2026-12-04.csv`). Never overwrite the previous one.
+2. Pick the key and the fields that matter. Cosmetic columns (fetch time, row order, formatting) stay out of the fingerprint or every run shows false changes.
+3. `DW diff OLD NEW --key COL [--fields a,b] [--move 0.10] [--json]`. It fingerprints key plus fields, anti-joins, and reports new, dropped, changed and unchanged rows plus per-field appeared, gone and changed counts. `--move 0.10` ignores numeric wiggles under 10 percent. Exit 1 means changes, 0 none, 2 input error.
+4. Process only the new and changed rows downstream.
+5. Prove it before relying on it: a rerun of the same snapshot must report zero changes (numbers like `101` and `101.0` compare equal), and a planted change in a copy must be found. Report both results.
+
+## Step 3: upsert, do not rewrite
+
+Write changes into the stored table by key (`INSERT ... ON CONFLICT (key) DO UPDATE` in sqlite or DuckDB, `MERGE` in delta-rs or DuckDB). A rerun with the same input must leave the table identical: idempotent. Rewriting the whole table each run hides deletes, loses history and costs the most.
+
+## Step 4: models need real outcomes
+
+A regression or hedonic model learns whatever its target is. Fit it to another model's estimates (assessor values, Zestimates, scores) and it relearns that formula, with no market signal. Before fitting, ask what the target is: real outcomes (sale prices, rents, conversions) or estimates. With estimates only, use a simple robust baseline instead, such as the ratio to the group median (neighbourhood, zone, size band), and say that it measures deviation from the estimator, not value. Apply Step 1's minimum sample to every group.
+
+## Step 5: light tools first
+
+For one machine and data that fits on its disk, use, in order of weight: CSV or JSON with `dw.py`; sqlite; DuckDB (SQL over CSV, Parquet, JSON in place); polars (dataframes, lazy queries); delta-rs (`deltalake` package: versioned tables with merge and time travel, no JVM). Spark, Kubernetes or a warehouse only when data or concurrency outgrow one machine; say why if you pick one. Current versions are in [RESEARCH.md](RESEARCH.md); check them before pinning.
+
+## Report
+
+Say what was run, the counts, which checks proved the run (no-change rerun, planted change), and which columns or groups were thin.
+
+## While working: capture learnings
+
+Corrections, repeated errors, workarounds and environment facts go to [LEARNINGS.md](LEARNINGS.md) at once.

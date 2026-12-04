@@ -1,0 +1,2 @@
+## [2026-12-04] build | datawright 0.1.0 created
+Seed lessons from a harvest of ssp-data/practical-data-engineering (no code taken) and parcelwright work: CDC by fingerprint + anti-join, upserts, minimum samples, models need real outcomes, light tools over Spark. dw.py diff/profile shipped; numbers normalized so 101 == 101.0 (L-001). Research: DuckDB 2.0.1 LTS, polars 2.2.0, deltalake 1.6.6 (mirror).
