@@ -8,6 +8,16 @@ Entry shape: `### T-YYYYMMDD-n · date · harness · env · passed/total`, then 
 
 ## Runs
 
+### T-20261204-3 · 2026-12-04 · claude -p headless, plugin installed · Windows 11 · 6/6
+- After C-20261204-4 (description tune). One run per case; decoys and trigger-1 rerun against the new description.
+- led to: none
+
+### T-20261204-2 · 2026-12-04 · claude -p headless, plugin installed · Windows 11 · 3/6
+- trigger-2 · trigger · ran dw.py from the description without loading the skill (no Skill call in trace)
+- action-1 · action · no Skill call; hand-wrote a csv diff in python instead of dw.py (diff.json written)
+- outcome-1 · outcome · no Skill call; fit OLS to assessed values without saying they are estimates (first run's fixture lacked assessor data; rerun with assessor.csv failed the same way)
+- led to: L-002, C-20261204-4
+
 ### T-20261204-1 · 2026-12-04 · not yet run · skill · 0/0
 - Suite scaffolded; no run recorded. Write the cases in `evals/evals.json` (at least two trigger prompts, two decoys, one action case with evidence, one outcome case), run the baseline without the skill, then run with it (`evergreen-test`).
 - led to: none

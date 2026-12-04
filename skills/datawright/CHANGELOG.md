@@ -4,6 +4,12 @@ Every change to [SKILL.md](SKILL.md) and its companions, newest first, each with
 
 Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (IDs or "user request"), `files:` (file and section), and a sentence on what changed. Cite section headings, not line numbers.
 
+### C-20261204-4 · 2026-12-04 · 0.3.1: description tuned from the first eval run
+- because: T-20261204-2, L-002
+- files: SKILL.md (description)
+
+Description now says to load the skill before comparing, profiling or loading rows, and quotes the diff-by-id and regression-on-assessor-values prompt shapes. T-20261204-3: 6/6.
+
 ### C-20261204-3 · 2026-12-04 · 0.3.0: dw.py upsert
 - because: user request (continue prompt)
 - files: scripts/dw.py, SKILL.md (description, Step 3), README
