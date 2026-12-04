@@ -6,6 +6,11 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-002 · 2026-12-04 · A description that names the CLI's subcommands lets the model skip the skill
+- Trigger: T-20261204-2; the model ran or reimplemented dw.py without loading SKILL.md, and a regression prompt missed 'fit a model to these values'
+- Hypothesis: a description that already says what the script does reads as enough; matching needs the user's words (regression, assessor, diff X by id)
+- Rule: say in the description that the skill holds the script's path and flags and must load first; quote real prompt shapes, not paraphrases
+
 ### L-001 · 2026-12-04 · Numeric text must compare by value in a diff
 - Trigger: first dw.py test run; keys and values like 101 vs 101.0 and 2 vs 2.0 showed as changes or mismatched keys
 - Hypothesis: CSV gives strings, JSON gives numbers; comparing raw text makes false positives
