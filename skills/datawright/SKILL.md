@@ -1,6 +1,6 @@
 ---
 name: datawright
-description: "Data engineering and data science on one machine: compare dated snapshots of a table and process only new or changed rows (change data capture), upsert instead of rewriting, profile a CSV or JSON file before trusting it, refuse to judge thin samples, and pick light local tools (DuckDB, polars, delta-rs, sqlite, CSV) over cluster stacks. Bundled stdlib CLI dw.py does diff and profile. Use on 'what changed since last pull', 'diff these two exports', 'only process new rows', 'profile this CSV', 'is this column trustworthy', 'build a small pipeline', 'should I use Spark', 'fit a model to these values', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
+description: "Data engineering and data science on one machine: compare dated snapshots of a table and process only new or changed rows (change data capture), upsert instead of rewriting, profile a CSV or JSON file before trusting it, refuse to judge thin samples, and pick light local tools (DuckDB, polars, delta-rs, sqlite, CSV) over cluster stacks. Bundled stdlib CLI dw.py does diff, profile and sqlite upsert. Use on 'what changed since last pull', 'diff these two exports', 'only process new rows', 'profile this CSV', 'is this column trustworthy', 'build a small pipeline', 'should I use Spark', 'fit a model to these values', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
 metadata:
   version: "0.1.0"
 ---
@@ -29,7 +29,7 @@ When a source is pulled repeatedly (a county export, an API dump, a scrape):
 
 ## Step 3: upsert, do not rewrite
 
-Write changes into the stored table by key (`INSERT ... ON CONFLICT (key) DO UPDATE` in sqlite or DuckDB, `MERGE` in delta-rs or DuckDB). A rerun with the same input must leave the table identical: idempotent. Rewriting the whole table each run hides deletes, loses history and costs the most.
+Write changes into the stored table by key (`INSERT ... ON CONFLICT (key) DO UPDATE` in sqlite or DuckDB, `MERGE` in delta-rs or DuckDB). A rerun with the same input must leave the table identical: idempotent. For CSV or JSON into sqlite, `DW upsert FILE DB --table T --key COL` does it: it creates the table, adds new columns, refuses duplicate or empty keys, and reports inserted / updated / unchanged (a rerun shows 0 / 0 / all). Rewriting the whole table each run hides deletes, loses history and costs the most.
 
 ## Step 4: models need real outcomes
 

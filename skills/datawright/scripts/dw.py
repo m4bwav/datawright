@@ -12,6 +12,13 @@
   dw.py profile FILE [--min-rows 30] [--json]
       Row count, nulls, distinct, min/max/median per column; columns with
       fewer than --min-rows non-null values are marked "thin".
+
+  dw.py upsert FILE DB --table T --key COL [--json]
+      Insert or update FILE's rows into a sqlite table by key. Creates the
+      table (TEXT columns, unique key) and adds new columns as they appear.
+      Rows whose values did not change are left alone, so a rerun of the
+      same file reports 0 inserted, 0 updated.
+      Exit 0 = ok, 2 = usage or input error (duplicate or empty key).
 """
 from __future__ import annotations
 
@@ -19,6 +26,7 @@ import argparse
 import csv
 import hashlib
 import json
+import sqlite3
 import statistics
 import sys
 from pathlib import Path
@@ -163,6 +171,78 @@ def profile(rows: list[dict], min_rows: int = 30) -> dict:
     return out
 
 
+def qi(name: str) -> str:
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def upsert(rows: list[dict], db: str, table: str, key: list[str]) -> dict:
+    cols = []
+    for r in rows:
+        cols += [c for c in r if c not in cols]
+    missing = [k for k in key if k not in cols]
+    if rows and missing:
+        raise ValueError(f"key {missing} not in columns {cols}")
+    seen = set()
+    for r in rows:
+        k = tuple(norm(r.get(c)) for c in key)
+        if any(is_null(r.get(c)) for c in key):
+            raise ValueError(f"empty key in row {r}")
+        if k in seen:
+            raise ValueError(f"duplicate key {list(k)}; dedupe before upserting")
+        seen.add(k)
+    res = {"table": table, "rows": len(rows), "inserted": 0, "updated": 0,
+           "unchanged": 0, "added_columns": []}
+    con = sqlite3.connect(db)
+    try:
+        with con:
+            have = [r[1] for r in con.execute(f"PRAGMA table_info({qi(table)})")]
+            if not have:
+                defs = ", ".join(f"{qi(c)} TEXT" for c in cols)
+                con.execute(f"CREATE TABLE {qi(table)} ({defs}, UNIQUE ({', '.join(map(qi, key))}))")
+                have = list(cols)
+            elif any(k not in have for k in key):
+                raise ValueError(f"table {table} has no key column(s) {key}")
+            for c in cols:
+                if c not in have:
+                    con.execute(f"ALTER TABLE {qi(table)} ADD COLUMN {qi(c)} TEXT")
+                    have.append(c)
+                    res["added_columns"].append(c)
+            where = " AND ".join(f"{qi(k)} IS ?" for k in key)
+            for r in rows:
+                vals = {c: (None if r.get(c) is None else str(r[c])) for c in cols}
+                kv = [vals[k] for k in key]
+                cur = con.execute(f"SELECT {', '.join(map(qi, cols))} FROM {qi(table)} WHERE {where}", kv).fetchone()
+                if cur is None:
+                    con.execute(f"INSERT INTO {qi(table)} ({', '.join(map(qi, cols))}) VALUES ({', '.join('?' * len(cols))})",
+                                [vals[c] for c in cols])
+                    res["inserted"] += 1
+                elif list(cur) == [vals[c] for c in cols]:
+                    res["unchanged"] += 1
+                else:
+                    sets = ", ".join(f"{qi(c)} = ?" for c in cols if c not in key)
+                    con.execute(f"UPDATE {qi(table)} SET {sets} WHERE {where}",
+                                [vals[c] for c in cols if c not in key] + kv)
+                    res["updated"] += 1
+    finally:
+        con.close()
+    return res
+
+
+def cmd_upsert(a) -> int:
+    key = [k.strip() for k in a.key.split(",") if k.strip()]
+    try:
+        r = upsert(load(a.file), a.db, a.table, key)
+    except sqlite3.Error as e:
+        raise ValueError(f"sqlite: {e}")
+    if a.json:
+        print(json.dumps(r, indent=2))
+    else:
+        print(f"{r['table']}: {r['rows']} rows -> inserted {r['inserted']}  updated {r['updated']}  unchanged {r['unchanged']}")
+        if r["added_columns"]:
+            print("  added columns: " + ", ".join(r["added_columns"]))
+    return 0
+
+
 def cmd_diff(a) -> int:
     old, new = load(a.old), load(a.new)
     key = [k.strip() for k in a.key.split(",") if k.strip()]
@@ -219,9 +299,14 @@ def main(argv=None) -> int:
     p.add_argument("file")
     p.add_argument("--min-rows", type=int, default=30)
     p.add_argument("--json", action="store_true")
+    u = sub.add_parser("upsert", help="insert or update rows into sqlite by key")
+    u.add_argument("file"); u.add_argument("db")
+    u.add_argument("--table", required=True)
+    u.add_argument("--key", required=True, help="key column(s), comma separated")
+    u.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     try:
-        return cmd_diff(a) if a.cmd == "diff" else cmd_profile(a)
+        return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

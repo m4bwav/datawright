@@ -28,6 +28,7 @@ The script needs Python 3.10 or later and nothing else. Other agents (Copilot, C
 ```
 python skills/datawright/scripts/dw.py diff old.csv new.json --key id [--fields price,owner] [--move 0.10] [--json]
 python skills/datawright/scripts/dw.py profile data.csv [--min-rows 30]
+python skills/datawright/scripts/dw.py upsert new.csv store.db --table items --key id [--json]
 ```
 
 `diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it. Numbers compare by value, so `101` and `101.0` are the same.
