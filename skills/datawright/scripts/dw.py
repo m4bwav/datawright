@@ -1008,7 +1008,7 @@ def label01(v):
     if t in NEG_LABELS:
         return 0
     n = num(v)
-    return None if n is None else int(n != 0)
+    return int(n) if n in (0.0, 1.0) else None
 
 
 def auc_ranksum(scores: list[float], labels: list[int]) -> float | None:
@@ -1024,9 +1024,14 @@ def auc_ranksum(scores: list[float], labels: list[int]) -> float | None:
 def lift(rows: list[dict], score: str, label: str, depths: list[float] | None = None,
          benefit: list[float] | None = None, budget: int | None = None,
          deploy_rate: float | None = None) -> dict:
-    pairs, skipped = [], 0
+    pairs, skipped, bad_label, bad_score = [], 0, 0, 0
     for r in rows:
         s, y = num(r.get(score)), label01(r.get(label))
+        if s is not None and not math.isfinite(s):
+            s = None
+            bad_score += 1
+        if y is None and not is_null(r.get(label)):
+            bad_label += 1
         if s is None or y is None:
             skipped += 1
         else:
@@ -1039,11 +1044,21 @@ def lift(rows: list[dict], score: str, label: str, depths: list[float] | None = 
     out = {"rows": n, "skipped": skipped, "positives": pos, "base_rate": base,
            "majority_accuracy": max(base, 1 - base),
            "auc": auc_ranksum([s for s, _ in pairs], [y for _, y in pairs]), "warnings": []}
+    if bad_label:
+        out["warnings"].append(f"label:{bad_label} rows have a label other than 0/1, yes/no or true/false; skipped")
+    if bad_score:
+        out["warnings"].append(f"score:{bad_score} rows have an infinite or NaN score; skipped")
+    if pos in (0, n):
+        out["warnings"].append("one-class:only one class present; AUC, lift and cut-offs mean nothing")
     pairs.sort(key=lambda t: -t[0])
     out["depths"] = []
     for d in depths or [0.05, 0.1, 0.2]:
         k = max(1, min(n, round(d * n)))
-        hits = sum(y for _, y in pairs[:k])
+        # rows tied at the boundary score share credit: take their mean label for the slots left
+        edge = pairs[k - 1][0]
+        above = [y for s, y in pairs if s > edge]
+        tied = [y for s, y in pairs if s == edge]
+        hits = sum(above) + (k - len(above)) * sum(tied) / len(tied)
         out["depths"].append({"depth": d, "rows": k, "hits": hits, "hit_rate": hits / k,
                               "lift": (hits / k) / base if base else None})
     scores = [s for s, _ in pairs]
@@ -1109,7 +1124,7 @@ def cmd_lift(a) -> int:
     print(f"baseline: always predicting the majority class is {r['majority_accuracy']:.1%} accurate; AUC {auc} (0.5 = chance)")
     for d in r["depths"]:
         lf = "n/a" if d["lift"] is None else f"{d['lift']:.2f}"
-        print(f"top {d['depth']:.0%} ({d['rows']} rows): {d['hits']} hits, hit rate {d['hit_rate']:.3f}, lift {lf}")
+        print(f"top {d['depth']:.0%} ({d['rows']} rows): {d['hits']:g} hits, hit rate {d['hit_rate']:.3f}, lift {lf}")
     if "best" in r:
         b = r["best"]
         if b:
@@ -1134,6 +1149,8 @@ def drift(old: list[dict], new: list[dict], cols: list[str] | None = None, warn_
     oc = list(old[0]) if old else []
     nc = list(new[0]) if new else []
     cols = cols or [c for c in oc if c in nc]
+    if not cols:
+        raise ValueError("OLD and NEW share no columns")
     out = {"old_rows": len(old), "new_rows": len(new), "columns": {},
            "only_old": [c for c in oc if c not in nc], "only_new": [c for c in nc if c not in oc], "warnings": 0}
     for c in cols:
@@ -1150,8 +1167,13 @@ def drift(old: list[dict], new: list[dict], cols: list[str] | None = None, warn_
         nnum = [y for y in (num(v) for v in np_) if y is not None]
         if not op or not np_:
             x["type"] = "empty"
-        elif len(onum) == len(op) and len(nnum) >= 0.9 * len(np_) and len(set(onum)) > 10:
+        elif len(onum) == len(op) and nnum and len(set(onum)) > 10:
             x["type"] = "number"
+            x["unparsed_old"], x["unparsed_new"] = 0, len(np_) - len(nnum)
+            if x["unparsed_new"]:
+                share = x["unparsed_new"] / len(nv)
+                x["warn"].append(f"{x['unparsed_new']} new values ({share:.1%}) do not parse as numbers"
+                                 + ("; share jumped over 10%" if share > 0.1 else ""))
             edges = sorted(set(statistics.quantiles(onum, n=10, method="inclusive")))
 
             def shares(xs):

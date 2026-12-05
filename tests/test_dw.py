@@ -394,3 +394,37 @@ class Books11Tests(unittest.TestCase):
             self.assertEqual(len(dw.load(str(tr))) + len(dw.load(str(te))), 10)
             self.assertEqual(dw.main(["split", str(f), "--key", "nope", "--out-train", str(tr),
                                       "--out-test", str(te)]), 2)
+
+
+class Books11ReviewFixes(unittest.TestCase):
+    def test_lift_depth_shares_ties(self):
+        rows = scored_rows([(0.3, 1), (0.3, 1), (0.3, 0), (0.3, 0)])
+        d = dw.lift(rows, "score", "bought", [0.05])["depths"][0]
+        self.assertAlmostEqual(d["hit_rate"], 0.5)
+        self.assertAlmostEqual(d["lift"], 1.0)
+
+    def test_lift_rejects_odd_labels_and_inf_scores(self):
+        rows = scored_rows() + [{"score": "0.5", "bought": "2"}, {"score": "0.5", "bought": "-1"},
+                                {"score": "inf", "bought": "1"}, {"score": "nan", "bought": "0"}]
+        r = dw.lift(rows, "score", "bought")
+        self.assertEqual((r["rows"], r["skipped"]), (10, 4))
+        kinds = {w.split(":")[0] for w in r["warnings"]}
+        self.assertTrue({"label", "score"} <= kinds)
+
+    def test_lift_one_class_warns_exit_1(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "one.csv"
+            dw.write_rows(str(f), scored_rows([(0.9, 1), (0.2, 1)]))
+            self.assertEqual(dw.main(["lift", str(f), "--score", "score", "--label", "bought"]), 1)
+
+    def test_drift_unparsed_and_no_shared_columns(self):
+        old = [{"x": str(i)} for i in range(100)]
+        new = [{"x": "n/k" if i % 5 == 0 else str(i)} for i in range(100)]
+        c = dw.drift(old, new)["columns"]["x"]
+        self.assertEqual(c["unparsed_new"], 20)
+        self.assertTrue(any("do not parse" in w for w in c["warn"]))
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d) / "a.csv", Path(d) / "b.csv"
+            dw.write_rows(str(a), old)
+            dw.write_rows(str(b), [{"y": "1"}])
+            self.assertEqual(dw.main(["drift", str(a), str(b)]), 2)
