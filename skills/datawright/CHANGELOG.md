@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261205-1 · 2026-12-05 · 0.5.1: description cut from 935 to 654 characters
+- because: user request (token budget clean-up; the description is loaded in every session)
+- files: SKILL.md (frontmatter description)
+- Same trigger phrases and boundary clause (checked with tokenwright-catalog `tidy.py check`: no lost triggers); dropped the long tool list and restated rationale.
+
 ### C-20261204-8 · 2026-12-04 · 0.5.0: dw.py groups, join, --encoding; Step 4b assess honestly
 - because: harvestwright book harvest of The Elements of Statistical Learning (Hastie, Tibshirani, Friedman), An Introduction to Statistical Learning with Python (James et al.), Statistical Rethinking 2e (McElreath), Python for Data Analysis 3e (McKinney)
 - files: scripts/dw.py, SKILL.md (Step 2 join note, new Step 4b), README, tests/test_dw.py
