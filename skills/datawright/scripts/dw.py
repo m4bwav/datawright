@@ -440,9 +440,14 @@ def bh_adjust(ps: list[float]) -> list[float]:
 def groups(rows: list[dict], group: str, value: str, min_rows: int = 30, fdr: float = 0.10,
            boot: int = 1000, seed: int = 0) -> dict:
     by: dict[str, list[float]] = {}
+    skipped = {"empty_group": 0, "non_numeric": 0}
     for r in rows:
         v = num(r.get(value))
-        if v is None or is_null(r.get(group)):
+        if is_null(r.get(group)):
+            skipped["empty_group"] += 1
+            continue
+        if v is None:
+            skipped["non_numeric"] += 1
             continue
         by.setdefault(str(r[group]).strip(), []).append(v)
     allv = [v for vs in by.values() for v in vs]
@@ -469,7 +474,7 @@ def groups(rows: list[dict], group: str, value: str, min_rows: int = 30, fdr: fl
     return {"rows": len(allv), "overall_median": overall, "groups": out, "tested": len(tested),
             "thin": sum(r["status"] == "thin" for r in out),
             "flagged": [r["group"] for r in out if r["status"] == "flagged"],
-            "chance_hits_at_05": round(0.05 * len(tested), 1), "fdr": fdr}
+            "chance_hits_at_05": round(0.05 * len(tested), 1), "fdr": fdr, "skipped": skipped}
 
 
 def cmd_groups(a) -> int:
@@ -479,6 +484,9 @@ def cmd_groups(a) -> int:
     else:
         print(f"{r['rows']} rows, overall median {r['overall_median']:g}; {r['tested']} groups tested, "
               f"{r['thin']} thin (below {a.min_rows} rows, not tested)")
+        sk = r["skipped"]
+        if sk["empty_group"] or sk["non_numeric"]:
+            print(f"skipped {sk['non_numeric']} rows with a non-numeric value and {sk['empty_group']} with an empty group")
         print(f"at p<0.05 uncorrected, about {r['chance_hits_at_05']} groups would pass by chance; "
               f"flagged below use a false discovery rate of {a.fdr:g}")
         for g in r["groups"]:

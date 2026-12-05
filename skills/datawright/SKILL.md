@@ -54,7 +54,7 @@ A regression or hedonic model learns whatever its target is. Fit it to another m
 - More columns than rows: use a regularised model, choose its penalty by inner cross-validation, and report error only from nested cross-validation.
 - Missing values in a modelled column: compare rows with and without them before dropping any, never fill with the mean or zero silently, and report how many rows each fit used.
 - Flag predictions for inputs outside the range the model was trained on.
-- Scanning many groups or columns for hits (underpriced zones, unusual parcels): `DW groups FILE --group COL --value COL [--min-rows 30] [--fdr 0.10]`. It tests each group's median against the overall median with an exact sign test, corrects across groups (Benjamini-Hochberg), gives each a bootstrap standard error, never tests thin groups, and prints how many hits chance alone would give at p < 0.05. Report flagged groups with their q-values; a raw ratio past a cut-off is not a finding.
+- Scanning many groups or columns for hits (underpriced zones, unusual parcels): `DW groups FILE --group COL --value COL [--min-rows 30] [--fdr 0.10]`. It tests each group's median against the overall median with an exact sign test, corrects across groups (Benjamini-Hochberg), gives each a bootstrap standard error, never tests thin groups, and prints how many hits chance alone would give at p < 0.05. Report flagged groups with their q-values; a raw ratio past a cut-off is not a finding. The sign test is cautious: in an independent check a 25 percent shift in 60 rows was missed on 3 of 9 seeds, so an unflagged group is "not shown", never "no difference". It also reports rows skipped for a non-numeric value or empty group.
 
 ## Step 5: light tools first
 
