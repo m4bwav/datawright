@@ -1,3 +1,4 @@
+# harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 import json
 import sys
 import tempfile
@@ -100,7 +101,6 @@ if __name__ == "__main__":
     unittest.main()
 
 
-# harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 class SchemaCheckTests(unittest.TestCase):
     ROWS = [{"id": str(i), "price": str(10 + i), "cat": "abc"[i % 3]} for i in range(40)]
 
