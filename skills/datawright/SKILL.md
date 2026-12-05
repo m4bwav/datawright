@@ -35,6 +35,8 @@ When the same thing arrives from several sources (one property on three listing 
 
 When enriching rows from an outside service (geocoding, an API per row): keep values a source already gave (its coordinates beat a geocode of its address text), take a coordinate pair both or neither, store a miss with its date and retry it later rather than caching it forever, and pace requests one queue per host with a capped `Retry-After` wait.
 
+Before joining two tables, run `DW join LEFT RIGHT --key COL [--expect many-to-one]`. It prints duplicate and empty keys per side, keys on one side only, and the inner and left join row counts, so a lookup table with a repeated key cannot silently multiply rows. A file that is not UTF-8 (many Windows exports are cp1252): put `--encoding cp1252` before the command name; the error names the byte offset.
+
 ## Step 3: upsert, do not rewrite
 
 Write changes into the stored table by key (`INSERT ... ON CONFLICT (key) DO UPDATE` in sqlite or DuckDB, `MERGE` in delta-rs or DuckDB). A rerun with the same input must leave the table identical: idempotent. For CSV or JSON into sqlite, `DW upsert FILE DB --table T --key COL` does it: it creates the table, adds new columns, refuses duplicate or empty keys, and reports inserted / updated / unchanged (a rerun shows 0 / 0 / all). Rewriting the whole table each run hides deletes, loses history and costs the most.
@@ -42,6 +44,17 @@ Write changes into the stored table by key (`INSERT ... ON CONFLICT (key) DO UPD
 ## Step 4: models need real outcomes
 
 A regression or hedonic model learns whatever its target is. Fit it to another model's estimates (assessor values, Zestimates, scores) and it relearns that formula, with no market signal. Before fitting, ask what the target is: real outcomes (sale prices, rents, conversions) or estimates. With estimates only, use a simple robust baseline instead, such as the ratio to the group median (neighbourhood, zone, size band), and say that it measures deviation from the estimator, not value. Apply Step 1's minimum sample to every group.
+
+## Step 4b: assess honestly
+
+- Say first whether the goal is prediction or cause. For cause, do not control for anything the treatment changes (mediators, later outcomes) or for a common effect of treatment and outcome (a collider); do not drop a predictor only for being correlated with another.
+- Never judge a model on the rows it was fit on. Use 5- or 10-fold cross-validation, report the mean error with its standard error, and take the simplest model within one standard error of the best. Compare models only on the same rows.
+- Every step that looks at the target (feature selection, target encoding, tuning, imputation fitted on the data) runs inside each fold, never before the split. When the same key appears in several snapshots, keep all its rows in one fold; for time-ordered data, train on the past and test on the future.
+- Leak test: rerun the whole pipeline with the target shuffled. The cross-validated score must fall to chance; if it does not, something leaks.
+- More columns than rows: use a regularised model, choose its penalty by inner cross-validation, and report error only from nested cross-validation.
+- Missing values in a modelled column: compare rows with and without them before dropping any, never fill with the mean or zero silently, and report how many rows each fit used.
+- Flag predictions for inputs outside the range the model was trained on.
+- Scanning many groups or columns for hits (underpriced zones, unusual parcels): `DW groups FILE --group COL --value COL [--min-rows 30] [--fdr 0.10]`. It tests each group's median against the overall median with an exact sign test, corrects across groups (Benjamini-Hochberg), gives each a bootstrap standard error, never tests thin groups, and prints how many hits chance alone would give at p < 0.05. Report flagged groups with their q-values; a raw ratio past a cut-off is not a finding. The sign test is cautious: in an independent check a 25 percent shift in 60 rows was missed on 3 of 9 seeds, so an unflagged group is "not shown", never "no difference". It also reports rows skipped for a non-numeric value or empty group.
 
 ## Step 5: light tools first
 

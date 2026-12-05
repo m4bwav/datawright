@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261204-8 · 2026-12-04 · 0.5.0: dw.py groups, join, --encoding; Step 4b assess honestly
+- because: harvestwright book harvest of The Elements of Statistical Learning (Hastie, Tibshirani, Friedman), An Introduction to Statistical Learning with Python (James et al.), Statistical Rethinking 2e (McElreath), Python for Data Analysis 3e (McKinney)
+- files: scripts/dw.py, SKILL.md (Step 2 join note, new Step 4b), README, tests/test_dw.py
+- `groups` scans groups with a sign test, Benjamini-Hochberg correction, bootstrap SE and thin groups untested (synthetic 40 groups with 2 planted: old >10% ratio rule 9 false hits, groups 1; held-out 60 groups: 13 vs 0, both planted found each time). `join` reports key cardinality and join row counts before a merge. `--encoding` with byte offset on decode errors. Step 4b: cross-validation with selection inside the fold, shuffled-target leak test, nested CV for p > n, causal controls, missing data, extrapolation.
+
 ### C-20261204-7 · 2026-12-04 · 0.4.0: dw.py check and profile --schema-out
 - because: harvestwright ap-pandera (unionai-oss/pandera, pattern only), R-20261204-3
 - files: scripts/dw.py, SKILL.md (description, Step 1), README, RESEARCH.md, tests/test_dw.py
