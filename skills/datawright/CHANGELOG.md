@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261205-2 · 2026-12-05 · 0.6.0: profile warnings, max_null_share, dw.py compare (book round)
+- because: harvestwright books kohavi-online-experiments (Trustworthy Online Controlled Experiments, Kohavi, Tang, Xu), bruce-practical-statistics (Practical Statistics for Data Scientists, Bruce and Bruce), kuhn-feature-engineering (Feature Engineering and Selection, Kuhn and Johnson), walker-data-cleaning-cookbook (Python Data Cleaning Cookbook, Walker); R-20261205-1
+- files: scripts/dw.py (profile warnings, check max_null_share, compare), SKILL.md (Step 1, Step 4b, Report), README, tests/test_dw.py
+
+`profile` prints `warn` lines per column: placeholder values meaning missing, numbers stored as text, case/space spelling variants, near-zero variance (Kuhn's 19x ratio), 1.5 IQR outliers with skew, and a skew-versus-row-count flag (Kohavi's 355 x skew squared). Schema rule `max_null_share`. New `compare`: sample ratio mismatch test first, keys in both groups, then difference with bootstrap CI and permutation p; non-significant reads "inconclusive". Held-out messy file: 0/6 planted problems flagged before, 6/6 after. Tests 16 to 21. The leakage rule Kuhn proposes was already in Step 4b; A/A simulation and missing-together patterns deferred.
+
 ### C-20261205-1 · 2026-12-05 · 0.5.1: description cut from 935 to 654 characters
 - because: user request (token budget clean-up; the description is loaded in every session)
 - files: SKILL.md (frontmatter description)
