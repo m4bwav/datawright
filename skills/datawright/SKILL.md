@@ -27,6 +27,10 @@ When a source is pulled repeatedly (a county export, an API dump, a scrape):
 4. Process only the new and changed rows downstream.
 5. Prove it before relying on it: a rerun of the same snapshot must report zero changes (numbers like `101` and `101.0` compare equal), and a planted change in a copy must be found. Report both results.
 
+When the same thing arrives from several sources (one property on three listing sites, one parcel in two county exports), no key or hash of text fields will match: every source writes its own title, address line and even price basis. Match in two tiers: an exact hash for the same source re-sending a row, then a fingerprint of physical attributes that survive the trip (size within a tolerance, room or unit count, location), compared only within blocks keyed on those attributes. Text and price may support a match, never refuse one. When the kept record is removed (sold, delisted), let its hidden duplicates back in.
+
+When enriching rows from an outside service (geocoding, an API per row): keep values a source already gave (its coordinates beat a geocode of its address text), take a coordinate pair both or neither, store a miss with its date and retry it later rather than caching it forever, and pace requests one queue per host with a capped `Retry-After` wait.
+
 ## Step 3: upsert, do not rewrite
 
 Write changes into the stored table by key (`INSERT ... ON CONFLICT (key) DO UPDATE` in sqlite or DuckDB, `MERGE` in delta-rs or DuckDB). A rerun with the same input must leave the table identical: idempotent. For CSV or JSON into sqlite, `DW upsert FILE DB --table T --key COL` does it: it creates the table, adds new columns, refuses duplicate or empty keys, and reports inserted / updated / unchanged (a rerun shows 0 / 0 / all). Rewriting the whole table each run hides deletes, loses history and costs the most.

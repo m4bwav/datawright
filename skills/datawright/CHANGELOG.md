@@ -4,6 +4,11 @@ Every change to [SKILL.md](SKILL.md) and its companions, newest first, each with
 
 Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (IDs or "user request"), `files:` (file and section), and a sentence on what changed. Cite section headings, not line numbers.
 
+### C-20261204-6 · 2026-12-04 · Step 2: cross-source matching and enrichment rules
+- because: harvestwright fredy-fp-dedup, fredy-host-pacer, fredy-geocode-guard (orangecoding/fredy, ideas only)
+- files: SKILL.md (Step 2)
+Two paragraphs: match records from several sources in two tiers (exact hash, then a blocked fingerprint of physical attributes with tolerance; text corroborates only; removed records readmit their duplicates), and enrich rows politely (keep source values, coordinate pairs both or neither, dated misses retried, one queue per host with capped Retry-After).
+
 ### C-20261204-5 · 2026-12-04 · evals: upsert action case, 3 runs per case
 - because: T-20261204-4
 - files: evals/evals.json (action-2), tests/evals_run.py (--runs, db_rows)
