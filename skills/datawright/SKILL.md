@@ -1,9 +1,11 @@
 ---
 name: datawright
-description: "Data engineering and data science on one machine: compare dated snapshots of a table and process only new or changed rows (change data capture), upsert instead of rewriting, profile a CSV or JSON file before trusting it, refuse to judge thin samples, and pick light local tools (DuckDB, polars, delta-rs, sqlite, CSV) over cluster stacks. Load it before comparing two CSV or JSON files by a key, profiling a file, or loading rows into sqlite: it holds the bundled dw.py's path and flags (diff, profile, upsert), so do not hand-write that code. Use on 'what changed since last pull', 'diff old.csv and new.csv by id', 'diff these two exports', 'only process new rows', 'profile this CSV', 'is this column trustworthy', 'build a small pipeline', 'should I use Spark', 'fit a regression or model to assessor values, estimates or scores', 'find underpriced items', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
+description: "Data engineering and data science on one machine: compare dated snapshots of a table and process only new or changed rows (change data capture), upsert instead of rewriting, profile a CSV or JSON file before trusting it, refuse to judge thin samples, and pick light local tools (DuckDB, polars, delta-rs, sqlite, CSV) over cluster stacks. Load it before comparing two CSV or JSON files by a key, profiling a file, or loading rows into sqlite: it holds the bundled dw.py's path and flags (diff, profile, check, upsert), so do not hand-write that code. Use on 'what changed since last pull', 'diff old.csv and new.csv by id', 'diff these two exports', 'only process new rows', 'profile this CSV', 'validate this file against a schema', 'is this column trustworthy', 'build a small pipeline', 'should I use Spark', 'fit a regression or model to assessor values, estimates or scores', 'find underpriced items', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
 metadata:
   version: "0.1.0"
 ---
+
+<!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
 # datawright
 
@@ -16,6 +18,8 @@ Read [evergreen.json](evergreen.json). If `contradiction` is set or today is on 
 ## Step 1: profile before trusting
 
 Run `DW profile FILE [--min-rows 30]` on every input you did not make. It prints rows, nulls, distinct, min/max/median per column and marks columns with fewer non-null values than `--min-rows` as `thin`. A thin column is reported as thin, never as a pass or a fail: a median of six values is not a finding.
+
+For a source you will pull again, save its expectations once: `DW profile FILE --schema-out schema.json` writes a draft (type, nullable, unique, min/max, allowed values when 20 or fewer), which you hand-edit (widen ranges, set `min` 0 for prices, set a bound to `null` to drop it). Then `DW check NEW --schema schema.json [--key id] [--json]` tests every rule at once and lists each failing column and rule with its row count and sample keys; exit 1 on any failure. Profile only describes, so a stray category or a negative price passes it unnoticed; check catches them. Thin columns report `thin`, not pass. pandas users who want the heavy version: pandera or great-expectations.
 
 ## Step 2: change data capture between snapshots
 

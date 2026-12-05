@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 """dw.py - datawright helpers, standard library only.
 
   dw.py diff OLD NEW --key COL [--fields a,b] [--move 0.10] [--json] [--min-rows 30]
@@ -12,6 +13,14 @@
   dw.py profile FILE [--min-rows 30] [--json]
       Row count, nulls, distinct, min/max/median per column; columns with
       fewer than --min-rows non-null values are marked "thin".
+      --schema-out FILE also writes a draft schema to hand-edit (type,
+      nullable, unique, min/max, allowed set when distinct <= 20).
+
+  dw.py check FILE --schema S [--min-rows 30] [--key COL] [--show 5] [--json]
+      Validate every rule of a saved schema at once and list each failing
+      column/rule with its count and sample keys (row numbers by default).
+      Columns with fewer than --min-rows non-null values report "thin".
+      Exit 0 = pass, 1 = a rule failed, 2 = usage or input error.
 
   dw.py upsert FILE DB --table T --key COL [--json]
       Insert or update FILE's rows into a sqlite table by key. Creates the
@@ -171,6 +180,77 @@ def profile(rows: list[dict], min_rows: int = 30) -> dict:
     return out
 
 
+def draft_schema(p: dict, max_allowed: int = 20) -> dict:
+    cols = {}
+    for c, i in p["columns"].items():
+        rule = {"type": i["type"], "nullable": i["nulls"] > 0}
+        if i["non_null"] and i["distinct"] == p["rows"]:
+            rule["unique"] = True
+        if i["type"] == "number":
+            rule["min"], rule["max"] = i["min"], i["max"]
+        if 0 < i["distinct"] <= max_allowed and not rule.get("unique"):
+            rule["allowed"] = None  # filled by caller from the rows
+        cols[c] = rule
+    return {"columns": cols}
+
+
+def make_schema(rows: list[dict], min_rows: int = 30) -> dict:
+    sch = draft_schema(profile(rows, min_rows))
+    for c, rule in sch["columns"].items():
+        if "allowed" in rule:
+            rule["allowed"] = sorted({norm(r.get(c)) for r in rows if not is_null(r.get(c))})
+    return sch
+
+
+def check(rows: list[dict], schema: dict, min_rows: int = 30, key: list[str] | None = None,
+          show: int = 5) -> dict:
+    def label(n, r):
+        return "|".join(norm(r.get(k)) for k in key) if key else str(n + 1)
+    out = {"rows": len(rows), "failed": [], "thin": [], "passed": 0}
+    for c, rule in schema.get("columns", {}).items():
+        vals = [(n, r, r.get(c)) for n, r in enumerate(rows)]
+        present = [(n, r, v) for n, r, v in vals if not is_null(v)]
+        bad = {}
+        def hit(name, n, r):
+            bad.setdefault(name, []).append(label(n, r))
+        if rows and all(c not in r for r in rows):
+            bad["missing"] = []
+        if rule.get("nullable") is False:
+            for n, r, v in vals:
+                if is_null(v):
+                    hit("not_null", n, r)
+        if rule.get("type") == "number":
+            for n, r, v in present:
+                x = num(v)
+                if x is None:
+                    hit("type", n, r)
+                    continue
+                if rule.get("min") is not None and x < rule["min"]:
+                    hit("min", n, r)
+                if rule.get("max") is not None and x > rule["max"]:
+                    hit("max", n, r)
+        if rule.get("allowed") is not None:
+            ok = {norm(a) for a in rule["allowed"]}
+            for n, r, v in present:
+                if norm(v) not in ok:
+                    hit("allowed", n, r)
+        if rule.get("unique"):
+            seen = {}
+            for n, r, v in present:
+                seen.setdefault(norm(v), []).append((n, r))
+            for grp in seen.values():
+                for n, r in grp[1:]:
+                    hit("unique", n, r)
+        if not bad and len(present) < min_rows:
+            out["thin"].append(c)
+            continue
+        for name, keys in bad.items():
+            out["failed"].append({"column": c, "rule": name, "count": len(keys), "sample": keys[:show]})
+        if not bad:
+            out["passed"] += 1
+    return out
+
+
 def qi(name: str) -> str:
     return '"' + str(name).replace('"', '""') + '"'
 
@@ -271,7 +351,11 @@ def cmd_diff(a) -> int:
 
 
 def cmd_profile(a) -> int:
-    p = profile(load(a.file), a.min_rows)
+    rows = load(a.file)
+    p = profile(rows, a.min_rows)
+    if a.schema_out:
+        Path(a.schema_out).write_text(json.dumps(make_schema(rows, a.min_rows), indent=2), encoding="utf-8")
+        print(f"draft schema written to {a.schema_out}", file=sys.stderr)
     if a.json:
         print(json.dumps(p, indent=2, default=str))
         return 0
@@ -282,6 +366,22 @@ def cmd_profile(a) -> int:
             extra += f" median {i['median']:g}"
         print(f"  {c}: {i['type']} nulls {i['nulls']} distinct {i['distinct']}{extra} [{i['status']}]")
     return 0
+
+
+def cmd_check(a) -> int:
+    schema = json.loads(Path(a.schema).read_text(encoding="utf-8"))
+    key = [k.strip() for k in a.key.split(",")] if a.key else None
+    r = check(load(a.file), schema, a.min_rows, key, a.show)
+    if a.json:
+        print(json.dumps(r, indent=2))
+    else:
+        print(f"{r['rows']} rows: {r['passed']} columns pass, {len(r['failed'])} rule failures, "
+              f"{len(r['thin'])} thin (below {a.min_rows} non-null)")
+        for f in r["failed"]:
+            print(f"  FAIL {f['column']}.{f['rule']}: {f['count']} rows, e.g. {', '.join(f['sample'])}")
+        for c in r["thin"]:
+            print(f"  thin {c}")
+    return 1 if r["failed"] else 0
 
 
 def main(argv=None) -> int:
@@ -299,6 +399,14 @@ def main(argv=None) -> int:
     p.add_argument("file")
     p.add_argument("--min-rows", type=int, default=30)
     p.add_argument("--json", action="store_true")
+    p.add_argument("--schema-out", help="write a draft schema JSON to this path")
+    k = sub.add_parser("check", help="validate a file against a saved schema")
+    k.add_argument("file")
+    k.add_argument("--schema", required=True)
+    k.add_argument("--min-rows", type=int, default=30)
+    k.add_argument("--key", help="key column(s) for sample labels (default: row number)")
+    k.add_argument("--show", type=int, default=5)
+    k.add_argument("--json", action="store_true")
     u = sub.add_parser("upsert", help="insert or update rows into sqlite by key")
     u.add_argument("file"); u.add_argument("db")
     u.add_argument("--table", required=True)
@@ -306,7 +414,7 @@ def main(argv=None) -> int:
     u.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     try:
-        return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert}[a.cmd](a)
+        return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

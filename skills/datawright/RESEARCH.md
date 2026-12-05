@@ -2,12 +2,17 @@
 
 Findings that back [SKILL.md](SKILL.md). Changes they caused are logged in [CHANGELOG.md](CHANGELOG.md); procedural lessons live in [LEARNINGS.md](LEARNINGS.md); test runs and their evidence in [TESTS.md](TESTS.md); schedule and state in `evergreen.json`. Protocol: MAINTENANCE.md.
 
+<!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
+
 Topic: Local data engineering and data science: change data capture, upserts, profiling, small-sample rules, DuckDB/polars/delta-rs versions. Tier `moderate`. Last refresh 2026-12-04; next due 2027-01-03.
 
 ## Current understanding
 
 - Light local stack (checked 2026-12-04): DuckDB 2.0.1 LTS (2026-11-20; 2.0.0 of 2026-10-21 broke storage compatibility on purpose, 1.5 supported to March 2027); polars 2.2.0 (2026-11-24; 2.0 of 2026-10-06 turned out-of-core streaming on by default at 80% of RAM, deprecated cut/qcut, types exact SQL numeric literals as Decimal; 2.2 makes SQL `DELETE` change the registered table and returns char offsets from `str.find`); deltalake 1.7.0 (2026-11-23: faster, lower-memory merges, parallel writes; breaking: `DeltaTable.history()` returns an iterator). All three confirmed on the PyPI JSON API and the GitHub release notes, 2026-12-04.
 - Settled practice (seed lessons, 2026-12-04): fingerprint + anti-join CDC between dated snapshots; upsert by key with idempotent reruns; minimum sample before a statistic counts; models need real outcomes, not another model's estimates; one-machine work on DuckDB/polars/delta-rs, not Spark. The harvested repo (ssp-data/practical-data-engineering) itself moved from Spark to delta-rs.
+
+- Heavier libraries to call instead of extending dw.py (2026-12-04): **dlt** (dlt-hub/dlt, Apache-2.0) for real pipelines: incremental cursor with saved state and a lag window, write dispositions append/replace/merge (delete-insert, upsert, scd2), in-batch dedupe by a sort column, hard-delete markers. **pandera** (MIT) or **great-expectations** for declared dataframe checks in pandas/polars code; dw.py check is the stdlib version of the same pattern.
+- Backlog gaps vs dlt, build only when a real use asks: (1) a `--since` cursor watermark with lag for incremental pulls; (2) `upsert --dedupe-by COL` keeping the newest row per key instead of refusing duplicates; (3) delete-marker apply and scd2 row-version history.
 
 ## Open questions
 
@@ -54,6 +59,10 @@ Best sources (primary first): <official docs / changelog / official forums of th
 ## Findings log
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
+
+### R-20261204-3 · 2026-12-04 · dlt and pandera as heavier options; schema check adopted
+- Summary: harvestwright notes ap-dlt (verdict note: dlt is the pipeline library to call; three gaps recorded in Current understanding) and ap-pandera (adopt-partly: infer draft schema, hand-edit, validate later pulls lazily, built as dw.py check in stdlib; pandera needs pandas+numpy+pydantic, ~60 MB). Sources: https://github.com/dlt-hub/dlt, https://github.com/unionai-oss/pandera (docs and READMEs; no code read).
+- Track: tooling, practice
 
 ### R-20261204-2 · 2026-12-04 · Versions from primary sources
 - Summary: PyPI JSON API: duckdb 2.0.1 (2026-11-20), polars 2.2.0 (2026-11-24), deltalake 1.7.0 (2026-11-23; the mirror's 1.6.6 was stale). Release notes read for polars 2.0 and 2.2 and deltalake 1.7.0; breaking changes recorded in Current understanding. Advice in SKILL.md unchanged: streaming by default in polars strengthens the lazy-first route, and delta-rs merge got cheaper.

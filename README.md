@@ -1,5 +1,7 @@
 # datawright
 
+<!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
+
 ![A lamp-lit workshop desk at night: a laptop between two glowing floating tables of rows, changed cells highlighted orange, with a stream of coloured data points flowing from one table to the other](https://raw.githubusercontent.com/m4bwav/datawright/main/.github/images/banner.jpg)
 
 Data engineering and data science that fits on one machine, for AI coding agents.
@@ -27,11 +29,12 @@ The script needs Python 3.10 or later and nothing else. Other agents (Copilot, C
 
 ```
 python skills/datawright/scripts/dw.py diff old.csv new.json --key id [--fields price,owner] [--move 0.10] [--json]
-python skills/datawright/scripts/dw.py profile data.csv [--min-rows 30]
+python skills/datawright/scripts/dw.py profile data.csv [--min-rows 30] [--schema-out schema.json]
+python skills/datawright/scripts/dw.py check new.csv --schema schema.json [--key id] [--json]
 python skills/datawright/scripts/dw.py upsert new.csv store.db --table items --key id [--json]
 ```
 
-`diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it. Numbers compare by value, so `101` and `101.0` are the same.
+`diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it; `check` exits 1 when any schema rule fails. Numbers compare by value, so `101` and `101.0` are the same.
 
 ## Keeping current
 
