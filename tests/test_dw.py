@@ -289,6 +289,20 @@ class BooksTenTests(unittest.TestCase):
         self.assertAlmostEqual(r["cohens_d"], 2 / math.sqrt(2.5))
         self.assertIn("perm_hits", r)
 
+    def test_parse_time_fractional_epoch_and_compact_date(self):
+        self.assertEqual(dw.parse_time("1700000000.5")[0], 1700000000.5)
+        self.assertEqual(dw.parse_time("20240102")[0] - dw.parse_time("20240101")[0], 86400)
+        self.assertEqual(dw.parse_time("1700000000")[2], "s")
+
+    def test_cli_rejects_negative_perm_and_empty_train(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "e.csv"
+            f.write_text("x,y\n", encoding="utf-8")
+            g = Path(d) / "x.csv"
+            g.write_text("x,y\n1,2\n2,4\n3,5\n", encoding="utf-8")
+            self.assertEqual(dw.main(["corr", str(g), "--perm", "-2"]), 2)
+            self.assertEqual(dw.main(["range", str(f), str(g)]), 2)
+
     def test_cli_exit_codes_new_commands(self):
         train, new = messy_series()
         with tempfile.TemporaryDirectory() as d:

@@ -733,8 +733,14 @@ def cmd_join(a) -> int:
 def parse_time(v):
     """(epoch seconds, utc offset minutes or None, epoch unit or None), or None if unparsable."""
     s = str(v).strip()
-    if s.lstrip("-").isdigit():
-        n = int(s)
+    if len(s) == 8 and s.isdigit() and 1800 <= int(s[:4]) <= 2200:
+        try:  # compact YYYYMMDD, not epoch seconds in 1970
+            return datetime.strptime(s, "%Y%m%d").replace(tzinfo=timezone.utc).timestamp(), None, None
+        except ValueError:
+            pass
+    m = s.lstrip("-")
+    if m.replace(".", "", 1).isdigit() and m[:1].isdigit():
+        n = float(s) if "." in s else int(s)
         unit = next((u for u, lim in (("s", 1e11), ("ms", 1e14), ("us", 1e17)) if abs(n) < lim), "ns")
         return n / {"s": 1, "ms": 1e3, "us": 1e6, "ns": 1e9}[unit], 0, unit
     try:
@@ -892,6 +898,8 @@ def corr(rows: list[dict], cols: list[str] | None = None, min_r: float = 0.9, pe
 
 def cmd_corr(a) -> int:
     cols = [c.strip() for c in a.cols.split(",")] if a.cols else None
+    if a.perm < 0:
+        raise ValueError("--perm must be at least 0")
     r = corr(load(a.file), cols, a.min, a.perm, a.seed)
     if a.json:
         print(json.dumps(r, indent=2))
@@ -938,7 +946,10 @@ def range_check(train: list[dict], new: list[dict], cols: list[str] | None = Non
 def cmd_range(a) -> int:
     cols = [c.strip() for c in a.cols.split(",")] if a.cols else None
     key = [k.strip() for k in a.key.split(",")] if a.key else None
-    r = range_check(load(a.train), load(a.new), cols, key)
+    train = load(a.train)
+    if not train:
+        raise ValueError(f"{a.train} has no rows; nothing to compare against")
+    r = range_check(train, load(a.new), cols, key)
     if a.json:
         print(json.dumps(r, indent=2))
         return 1 if r["problems"] else 0
