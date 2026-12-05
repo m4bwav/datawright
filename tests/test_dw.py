@@ -1,5 +1,6 @@
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 import json
+import math
 import sys
 import tempfile
 import unittest
@@ -216,3 +217,102 @@ class GroupsJoinTests(unittest.TestCase):
                 self.assertEqual(dw.main(["--encoding", "cp1252", "profile", str(f)]), 0)
             finally:
                 dw.ENCODING = "utf-8-sig"
+
+
+def messy_series():
+    """Held-out fixture: hourly readings with a duplicate stamp, a 5-hour gap, one row out of order,
+    a correlated pair (x, x2), and a NEW file with an unseen category and an out-of-range value."""
+    import random as _r
+    rng = _r.Random(7)
+    hours = [h for h in range(64) if not 30 <= h < 35]           # gap
+    hours.insert(20, 19)                                         # duplicate of hour 19
+    hours[40], hours[41] = hours[41], hours[40]                  # out of order
+    train = []
+    for i, h in enumerate(hours):
+        x = rng.uniform(0, 100)
+        train.append({"ts": f"2026-03-{1 + h // 24:02d}T{h % 24:02d}:00:00Z", "x": f"{x:.2f}",
+                      "x2": f"{2 * x + rng.gauss(0, 3):.2f}", "noise": f"{rng.gauss(0, 1):.3f}",
+                      "zone": rng.choice("ABC"), "id": str(i)})
+    new = [dict(r, id=f"n{i}") for i, r in enumerate(train[:10])]
+    new[3]["zone"] = "Z"
+    new[5]["x"] = "250"
+    return train, new
+
+
+class BooksTenTests(unittest.TestCase):
+    """Downey, Kuhn and Johnson, Masis, Atwan round: series, corr, range, Cohen's d."""
+
+    def test_series_finds_planted_time_problems(self):
+        train, _ = messy_series()
+        s = dw.series(train, "ts")["series"][""]
+        self.assertEqual((s["duplicates"], s["out_of_order"], s["unparsed"]), (1, 1, 0))
+        self.assertEqual(s["median_interval_s"], 3600)
+        self.assertEqual((s["gaps_over_2x"], s["largest_gap_s"]), (1, 6 * 3600))
+        self.assertFalse(s["mixed_offsets"])
+        self.assertFalse(any(x["warn"] for x in s["runs"].values()))
+
+    def test_series_clean_keys_offsets_epochs_and_runs(self):
+        rows = [{"k": k, "t": str(1_700_000_000_000 + i * 60_000), "v": "5" if i < 8 else str(i)}
+                for k in "ab" for i in range(20)]
+        r = dw.series(rows, "t", ["k"])
+        self.assertFalse(r["problems"])
+        self.assertEqual(r["series"]["a"]["epoch_unit"], "ms")
+        self.assertEqual(r["series"]["a"]["median_interval_s"], 60)
+        self.assertTrue(r["series"]["b"]["runs"]["v"]["warn"])
+        mixed = [{"t": "2026-01-01T00:00:00+00:00"}, {"t": "2026-01-01T02:00:00+01:00"}, {"t": "junk"}]
+        m = dw.series(mixed, "t")["series"][""]
+        self.assertTrue(m["mixed_offsets"])
+        self.assertEqual(m["unparsed"], 1)
+
+    def test_corr_lists_pair_names_drop_and_nonlinear(self):
+        train, _ = messy_series()
+        r = dw.corr(train, min_r=0.9, perm=99)
+        self.assertEqual([(p["a"], p["b"]) for p in r["high"]], [("x", "x2")])
+        self.assertIn(r["high"][0]["drop"], ("x", "x2"))
+        self.assertLess(r["high"][0]["perm_p"], 0.05)
+        curve = [{"a": str(i), "b": str(math.exp(i / 3))} for i in range(30)]
+        self.assertTrue(dw.corr(curve)["nonlinear"])
+        self.assertAlmostEqual(dw.corr(curve)["pairs"][0]["spearman"], 1.0)
+
+    def test_range_flags_unseen_and_out_of_range(self):
+        train, new = messy_series()
+        r = dw.range_check(train, new, ["x", "zone"], ["id"])
+        self.assertEqual(r["columns"]["x"]["above"], 1)
+        self.assertEqual(r["columns"]["x"]["sample"], ["n5"])
+        self.assertEqual(r["columns"]["zone"]["unseen_values"], ["Z"])
+        self.assertEqual(r["problems"], 2)
+        self.assertEqual(dw.range_check(train, train[:10], ["x", "zone"])["problems"], 0)
+
+    def test_compare_cohens_d(self):
+        rows = [{"g": "a", "v": str(v)} for v in (1, 2, 3, 4, 5)] + [{"g": "b", "v": str(v)} for v in (3, 4, 5, 6, 7)]
+        r = dw.compare(rows, "g", "v", perm=50, boot=50)
+        self.assertAlmostEqual(r["cohens_d"], 2 / math.sqrt(2.5))
+        self.assertIn("perm_hits", r)
+
+    def test_parse_time_fractional_epoch_and_compact_date(self):
+        self.assertEqual(dw.parse_time("1700000000.5")[0], 1700000000.5)
+        self.assertEqual(dw.parse_time("20240102")[0] - dw.parse_time("20240101")[0], 86400)
+        self.assertEqual(dw.parse_time("1700000000")[2], "s")
+
+    def test_cli_rejects_negative_perm_and_empty_train(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "e.csv"
+            f.write_text("x,y\n", encoding="utf-8")
+            g = Path(d) / "x.csv"
+            g.write_text("x,y\n1,2\n2,4\n3,5\n", encoding="utf-8")
+            self.assertEqual(dw.main(["corr", str(g), "--perm", "-2"]), 2)
+            self.assertEqual(dw.main(["range", str(f), str(g)]), 2)
+
+    def test_cli_exit_codes_new_commands(self):
+        train, new = messy_series()
+        with tempfile.TemporaryDirectory() as d:
+            def w(name, rows):
+                f = Path(d) / name
+                f.write_text(json.dumps(rows), encoding="utf-8")
+                return str(f)
+            tr, nw = w("train.json", train), w("new.json", new)
+            self.assertEqual(dw.main(["series", tr, "--time", "ts"]), 1)
+            self.assertEqual(dw.main(["series", w("ok.json", train[:15]), "--time", "ts"]), 0)
+            self.assertEqual(dw.main(["corr", tr, "--min", "0.9"]), 1)
+            self.assertEqual(dw.main(["range", tr, nw, "--key", "id", "--json"]), 1)
+            self.assertEqual(dw.main(["series", tr, "--time", "nope"]), 2)

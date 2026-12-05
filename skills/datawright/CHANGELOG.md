@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261205-3 · 2026-12-05 · 0.7.0: dw.py series, corr, range; Cohen's d (book round)
+- because: harvestwright books think-stats-allen-downey (Think Stats, Downey), applied-predictive-modeling (Applied Predictive Modeling, Kuhn and Johnson), interpretable-machine-learning-python-2nd (Interpretable Machine Learning with Python 2e, Masis), time-series-analysis-python-cookbook-engineering (Time Series Analysis with Python Cookbook 2e, Atwan)
+- files: scripts/dw.py (series, corr, range, compare Cohen's d and `< 1/N` p), SKILL.md (description, Step 1, Step 4b), README, tests/test_dw.py
+
+`series` checks a time column per series: unparsed, duplicate and out-of-order stamps, gaps over 2x the median interval, mixed UTC offsets, epoch unit, stuck-value runs (Atwan). `corr` gives Pearson and Spearman per numeric pair, the greedy-filter drop at |r| >= 0.9 and a nonlinearity warning; prediction pruning, not cause (Kuhn and Johnson, Downey). `range` flags NEW rows outside TRAIN's numeric range or categories (Kuhn and Johnson on extrapolation). `compare` adds Cohen's d (Downey on effect size) and prints a zero-hit permutation p as `< 1/N`. SKILL.md: store UTC and fill gaps only with a reason, no binning before modelling, per-group error rates naming the favourable label (Masis). Held-out messy file (duplicate stamp, gap, out-of-order row, unseen category, out-of-range value, correlated pair): 0.6.0 flags 2/6 (out-of-range and unseen category, via profile --schema-out then check), 0.7.0 flags 6/6. Tests 21 to 27.
+
 ### C-20261205-2 · 2026-12-05 · 0.6.0: profile warnings, max_null_share, dw.py compare (book round)
 - because: harvestwright books kohavi-online-experiments (Trustworthy Online Controlled Experiments, Kohavi, Tang, Xu), bruce-practical-statistics (Practical Statistics for Data Scientists, Bruce and Bruce), kuhn-feature-engineering (Feature Engineering and Selection, Kuhn and Johnson), walker-data-cleaning-cookbook (Python Data Cleaning Cookbook, Walker); R-20261205-1
 - files: scripts/dw.py (profile warnings, check max_null_share, compare), SKILL.md (Step 1, Step 4b, Report), README, tests/test_dw.py

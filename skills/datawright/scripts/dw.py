@@ -47,6 +47,24 @@
       fails when a side that should be unique is not.
       Exit 0 = matches the expectation, 1 = it does not, 2 = usage or input error.
 
+  dw.py series FILE --time COL [--key COL] [--json]
+      Time column health per series: empty and unparsed timestamps,
+      duplicates, out-of-order rows, median interval, gaps over 2x the
+      median, mixed UTC offsets, integer epoch unit (s/ms/us/ns), and the
+      longest run of one value in each numeric column (warn at 10% of rows).
+      Exit 0 = ok, 1 = duplicates, unparsed or out-of-order rows, 2 = input error.
+
+  dw.py corr FILE [--cols a,b] [--min 0.9] [--perm 0] [--json]
+      Pearson and Spearman for each numeric pair; lists pairs with |r| >= --min
+      and the column a greedy filter would drop (higher mean |r| to the rest);
+      warns when the two differ by > 0.1. For pruning predictors, not cause.
+      Exit 0 = no pair at --min, 1 = pairs listed, 2 = input error.
+
+  dw.py range TRAIN NEW [--cols a,b] [--key COL] [--json]
+      NEW values below TRAIN's min or above its max (numeric columns) and
+      categories unseen in TRAIN (text columns with <= 50 distinct values).
+      Exit 0 = none, 1 = some (predictions there extrapolate), 2 = input error.
+
   Every command takes --encoding before the command name (default utf-8-sig),
   e.g. dw.py --encoding cp1252 profile export.csv. A decode error names the
   byte offset.
@@ -56,6 +74,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import csv
+from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -615,7 +634,10 @@ def compare(rows: list[dict], group: str, value: str, ratio: list[float] | None 
         rng.shuffle(pool)
         if abs(f(pool[na:]) - f(pool[:na])) >= abs(d) - 1e-12:
             hits += 1
-    res["perm_p"] = (hits + 1) / (perm + 1)
+    res["perm_p"], res["perm_hits"] = (hits + 1) / (perm + 1), hits
+    sa, sb = (statistics.variance(x) if len(x) > 1 else 0.0 for x in (a, b))
+    sp = math.sqrt(((len(a) - 1) * sa + (len(b) - 1) * sb) / max(1, len(a) + len(b) - 2))
+    res["cohens_d"] = (statistics.fmean(b) - statistics.fmean(a)) / sp if sp else None
     ds = sorted(f(rng.choices(b, k=len(b))) - f(rng.choices(a, k=len(a))) for _ in range(boot))
     res["ci95"] = [ds[int(0.025 * boot)], ds[int(0.975 * boot) - 1]]
     if res["srm"]:
@@ -643,8 +665,9 @@ def cmd_compare(a) -> int:
         if r["keys_in_both"] is not None:
             print(f"keys in both groups: {r['keys_in_both']}")
         pct = f" ({r['pct']:+.1f}%)" if r["pct"] is not None else ""
+        pfmt = "not run" if not a.perm else f"< 1/{a.perm}" if r["perm_hits"] == 0 else f"{r['perm_p']:.3g}"
         print(f"difference {r['diff']:+.4g}{pct}, 95% bootstrap CI [{r['ci95'][0]:.4g}, {r['ci95'][1]:.4g}], "
-              f"permutation p {r['perm_p']:.3g}")
+              f"permutation p {pfmt}" + (f", Cohen's d {r['cohens_d']:+.2f}" if r["cohens_d"] is not None else ""))
         print(r["verdict"])
     return 1 if r["srm"] or r["keys_in_both"] else 0
 
@@ -707,6 +730,242 @@ def cmd_join(a) -> int:
     return 1 if r["problems"] else 0
 
 
+def parse_time(v):
+    """(epoch seconds, utc offset minutes or None, epoch unit or None), or None if unparsable."""
+    s = str(v).strip()
+    if len(s) == 8 and s.isdigit() and 1800 <= int(s[:4]) <= 2200:
+        try:  # compact YYYYMMDD, not epoch seconds in 1970
+            return datetime.strptime(s, "%Y%m%d").replace(tzinfo=timezone.utc).timestamp(), None, None
+        except ValueError:
+            pass
+    m = s.lstrip("-")
+    if m.replace(".", "", 1).isdigit() and m[:1].isdigit():
+        n = float(s) if "." in s else int(s)
+        unit = next((u for u, lim in (("s", 1e11), ("ms", 1e14), ("us", 1e17)) if abs(n) < lim), "ns")
+        return n / {"s": 1, "ms": 1e3, "us": 1e6, "ns": 1e9}[unit], 0, unit
+    try:
+        d = datetime.fromisoformat(s[:-1] + "+00:00" if s[-1:] in "Zz" else s)
+    except ValueError:
+        return None
+    if d.tzinfo is None:
+        return d.replace(tzinfo=timezone.utc).timestamp(), None, None
+    return d.timestamp(), int(d.utcoffset().total_seconds() // 60), None
+
+
+def series(rows: list[dict], time: str, key: list[str] | None = None, show: int = 5) -> dict:
+    if rows and time not in rows[0]:
+        raise ValueError(f"no column {time!r}")
+    by: dict[str, list] = {}
+    for i, r in enumerate(rows, 1):
+        by.setdefault("|".join(norm(r.get(k)) for k in key) if key else "", []).append((i, r))
+    numeric = [c for c in (rows[0] if rows else {}) if c != time and c not in (key or [])
+               and sum(num(r.get(c)) is not None for r in rows) >= 0.9 * max(1, sum(not is_null(r.get(c)) for r in rows)) > 0]
+    out, bad = {}, False
+    for g, items in by.items():
+        empty, unparsed, pts, offs, units = 0, [], [], Counter(), Counter()
+        for i, r in items:
+            if is_null(r.get(time)):
+                empty += 1
+                continue
+            pt = parse_time(r[time])
+            if pt is None:
+                unparsed.append(i)
+                continue
+            pts.append((pt[0], i, r))
+            offs["naive" if pt[1] is None else pt[1]] += 1
+            if pt[2]:
+                units[pt[2]] += 1
+        seen, dups, ooo, last = set(), [], [], None
+        for t, i, _ in pts:
+            if t in seen:
+                dups.append(i)
+            seen.add(t)
+            if last is not None and t < last:
+                ooo.append(i)
+            last = t if last is None else max(last, t)
+        ts = sorted(seen)
+        gaps = [b - a for a, b in zip(ts, ts[1:])]
+        med = statistics.median(gaps) if gaps else None
+        big = [x for x in gaps if med and x > 2 * med]
+        runs, order = {}, [r for _, _, r in sorted(pts, key=lambda x: x[0])]
+        for c in numeric:
+            best = cur = 0
+            prev = object()
+            for r in order:
+                v = num(r.get(c))
+                cur = cur + 1 if v is not None and v == prev else 1
+                prev, best = v, max(best, cur if v is not None else 0)
+            runs[c] = {"longest_run": best, "warn": len(order) >= 10 and best >= max(3, 0.1 * len(order))}
+        s = {"rows": len(items), "parsed": len(pts), "empty": empty, "unparsed": len(unparsed),
+             "unparsed_rows": unparsed[:show], "duplicates": len(dups), "duplicate_rows": dups[:show],
+             "out_of_order": len(ooo), "out_of_order_rows": ooo[:show], "median_interval_s": med,
+             "gaps_over_2x": len(big), "largest_gap_s": max(gaps) if gaps else None,
+             "offsets": {str(k): n for k, n in offs.items()}, "mixed_offsets": len(offs) > 1,
+             "epoch_unit": units.most_common(1)[0][0] if units else None, "runs": runs}
+        bad = bad or bool(dups or unparsed or ooo)
+        out[g] = s
+    return {"time": time, "key": key, "series": out, "problems": bad}
+
+
+def cmd_series(a) -> int:
+    key = [k.strip() for k in a.key.split(",")] if a.key else None
+    r = series(load(a.file), a.time, key)
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 1 if r["problems"] else 0
+    for g, s in r["series"].items():
+        print(f"{(g + ': ') if key else ''}{s['rows']} rows, {s['parsed']} parsed, {s['empty']} empty, "
+              f"{s['unparsed']} unparsed" + (f" (rows {s['unparsed_rows']})" if s["unparsed"] else ""))
+        if s["epoch_unit"]:
+            print(f"  integer epoch, unit looks like {s['epoch_unit']}")
+        print(f"  duplicates {s['duplicates']}" + (f" (rows {s['duplicate_rows']})" if s["duplicates"] else "")
+              + f", out of order {s['out_of_order']}" + (f" (rows {s['out_of_order_rows']})" if s["out_of_order"] else ""))
+        if s["median_interval_s"] is not None:
+            print(f"  median interval {s['median_interval_s']:g}s, {s['gaps_over_2x']} gaps over 2x median, "
+                  f"largest {s['largest_gap_s']:g}s")
+        if s["mixed_offsets"]:
+            print(f"  warn mixed UTC offsets {s['offsets']}: localize, then store UTC")
+        for c, x in s["runs"].items():
+            if x["warn"]:
+                print(f"  warn {c}: {x['longest_run']} identical values in a row (stuck sensor or filled gap?)")
+    return 1 if r["problems"] else 0
+
+
+def ranks(xs: list[float]) -> list[float]:
+    o = sorted(range(len(xs)), key=lambda i: xs[i])
+    r = [0.0] * len(xs)
+    i = 0
+    while i < len(o):
+        j = i
+        while j + 1 < len(o) and xs[o[j + 1]] == xs[o[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            r[o[k]] = (i + j) / 2 + 1
+        i = j + 1
+    return r
+
+
+def pearson(x: list[float], y: list[float]) -> float | None:
+    if len(x) < 3:
+        return None
+    mx, my = statistics.fmean(x), statistics.fmean(y)
+    sxy = sum((a - mx) * (b - my) for a, b in zip(x, y))
+    sxx, syy = sum((a - mx) ** 2 for a in x), sum((b - my) ** 2 for b in y)
+    return None if sxx == 0 or syy == 0 else sxy / math.sqrt(sxx * syy)
+
+
+def numeric_cols(rows: list[dict], cols: list[str] | None = None) -> list[str]:
+    cols = cols or list(rows[0]) if rows else []
+    out = []
+    for c in cols:
+        present = [r.get(c) for r in rows if not is_null(r.get(c))]
+        if present and sum(num(v) is not None for v in present) >= 0.9 * len(present):
+            out.append(c)
+    return out
+
+
+def corr(rows: list[dict], cols: list[str] | None = None, min_r: float = 0.9, perm: int = 0,
+         seed: int = 0) -> dict:
+    cs = numeric_cols(rows, cols)
+    rng = random.Random(seed)
+    pairs, absr = [], {c: [] for c in cs}
+    for i, a in enumerate(cs):
+        for b in cs[i + 1:]:
+            xy = [(num(r.get(a)), num(r.get(b))) for r in rows]
+            xy = [(x, y) for x, y in xy if x is not None and y is not None]
+            x, y = [p[0] for p in xy], [p[1] for p in xy]
+            pr = pearson(x, y)
+            if pr is None:
+                continue
+            sr = pearson(ranks(x), ranks(y)) or 0.0
+            absr[a].append(abs(pr)); absr[b].append(abs(pr))
+            pp = None
+            if perm:
+                ys, hits = y[:], 0
+                for _ in range(perm):
+                    rng.shuffle(ys)
+                    hits += abs(pearson(x, ys) or 0) >= abs(pr) - 1e-12
+                pp = (hits + 1) / (perm + 1)
+            pairs.append({"a": a, "b": b, "n": len(x), "pearson": pr, "spearman": sr, "perm_p": pp,
+                          "nonlinear": abs(pr - sr) > 0.1 and max(abs(pr), abs(sr)) >= 0.3})
+    mean = {c: statistics.fmean(v) if v else 0.0 for c, v in absr.items()}
+    high = [p for p in pairs if max(abs(p["pearson"]), abs(p["spearman"])) >= min_r]
+    for p in high:
+        p["drop"] = p["a"] if mean[p["a"]] >= mean[p["b"]] else p["b"]
+    return {"columns": cs, "pairs": pairs, "high": high, "min": min_r,
+            "nonlinear": [p for p in pairs if p["nonlinear"]], "mean_abs_corr": mean}
+
+
+def cmd_corr(a) -> int:
+    cols = [c.strip() for c in a.cols.split(",")] if a.cols else None
+    if a.perm < 0:
+        raise ValueError("--perm must be at least 0")
+    r = corr(load(a.file), cols, a.min, a.perm, a.seed)
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 1 if r["high"] else 0
+    fmt = lambda p: (f"{p['a']} ~ {p['b']}: pearson {p['pearson']:+.3f} spearman {p['spearman']:+.3f} n {p['n']}"
+                     + (f" perm p {p['perm_p']:.3g}" if p["perm_p"] is not None else ""))
+    print(f"{len(r['columns'])} numeric columns, {len(r['pairs'])} pairs, {len(r['high'])} with |r| >= {a.min:g}")
+    for p in r["high"]:
+        print(f"  {fmt(p)} -> a greedy filter drops {p['drop']}")
+    for p in r["nonlinear"]:
+        print(f"  warn {fmt(p)}: Pearson and Spearman differ by > 0.1 (nonlinear or outliers)")
+    return 1 if r["high"] else 0
+
+
+def range_check(train: list[dict], new: list[dict], cols: list[str] | None = None,
+                key: list[str] | None = None, show: int = 5) -> dict:
+    cols = cols or [c for c in (train[0] if train else {}) if new and c in new[0] and c not in (key or [])]
+    nums = set(numeric_cols(train, cols))
+    lab = lambda i, r: "|".join(norm(r.get(k)) for k in key) if key else str(i)
+    out, hits = {}, 0
+    for c in cols:
+        tv = [r.get(c) for r in train if not is_null(r.get(c))]
+        if c in nums:
+            xs = [num(v) for v in tv if num(v) is not None]
+            lo, hi = min(xs), max(xs)
+            below = [lab(i, r) for i, r in enumerate(new, 1) if num(r.get(c)) is not None and num(r.get(c)) < lo]
+            above = [lab(i, r) for i, r in enumerate(new, 1) if num(r.get(c)) is not None and num(r.get(c)) > hi]
+            out[c] = {"type": "number", "train_min": lo, "train_max": hi, "below": len(below), "above": len(above),
+                      "sample": (below + above)[:show]}
+            hits += len(below) + len(above)
+        else:
+            known = {str(v).strip() for v in tv}
+            if len(known) > 50:
+                out[c] = {"type": "text", "skipped": f"{len(known)} distinct in train (> 50)"}
+                continue
+            un = [(lab(i, r), str(r[c]).strip()) for i, r in enumerate(new, 1)
+                  if not is_null(r.get(c)) and str(r[c]).strip() not in known]
+            out[c] = {"type": "text", "unseen": len(un), "unseen_values": sorted({v for _, v in un})[:show],
+                      "sample": [k for k, _ in un][:show]}
+            hits += len(un)
+    return {"columns": out, "problems": hits}
+
+
+def cmd_range(a) -> int:
+    cols = [c.strip() for c in a.cols.split(",")] if a.cols else None
+    key = [k.strip() for k in a.key.split(",")] if a.key else None
+    train = load(a.train)
+    if not train:
+        raise ValueError(f"{a.train} has no rows; nothing to compare against")
+    r = range_check(train, load(a.new), cols, key)
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 1 if r["problems"] else 0
+    for c, x in r["columns"].items():
+        if x.get("skipped"):
+            print(f"{c}: skipped, {x['skipped']}")
+        elif x["type"] == "number":
+            print(f"{c}: train [{x['train_min']:g}, {x['train_max']:g}], {x['below']} below, {x['above']} above"
+                  + (f", e.g. {', '.join(x['sample'])}" if x["sample"] else ""))
+        else:
+            print(f"{c}: {x['unseen']} rows with categories unseen in train"
+                  + (f" {x['unseen_values']}, e.g. {', '.join(x['sample'])}" if x["unseen"] else ""))
+    print(f"{r['problems']} new rows/values outside train; predictions for them are extrapolation")
+    return 1 if r["problems"] else 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="dw.py", description=__doc__.split("\n")[0])
     ap.add_argument("--encoding", default="utf-8-sig", help="text encoding of input files")
@@ -763,12 +1022,30 @@ def main(argv=None) -> int:
     j.add_argument("--right-key")
     j.add_argument("--expect", choices=["one-to-one", "many-to-one", "one-to-many"])
     j.add_argument("--json", action="store_true")
+    t = sub.add_parser("series", help="time column health: duplicates, order, gaps, offsets, stuck values")
+    t.add_argument("file")
+    t.add_argument("--time", required=True)
+    t.add_argument("--key", help="series key column(s); checks each series apart")
+    t.add_argument("--json", action="store_true")
+    o = sub.add_parser("corr", help="Pearson and Spearman pairs, for pruning predictors (not cause)")
+    o.add_argument("file")
+    o.add_argument("--cols", help="columns to test (default: all numeric)")
+    o.add_argument("--min", type=float, default=0.9, help="list pairs with |r| at or above this")
+    o.add_argument("--perm", type=int, default=0, help="permutations for a p-value per pair")
+    o.add_argument("--seed", type=int, default=0)
+    o.add_argument("--json", action="store_true")
+    n = sub.add_parser("range", help="NEW rows outside TRAIN's numeric range or categories")
+    n.add_argument("train"); n.add_argument("new")
+    n.add_argument("--cols")
+    n.add_argument("--key", help="key column(s) for sample labels (default: row number)")
+    n.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     global ENCODING
     ENCODING = a.encoding
     try:
         return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check,
-                "groups": cmd_groups, "join": cmd_join, "compare": cmd_compare}[a.cmd](a)
+                "groups": cmd_groups, "join": cmd_join, "compare": cmd_compare,
+                "series": cmd_series, "corr": cmd_corr, "range": cmd_range}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
