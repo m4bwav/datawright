@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 # harvestwright: book elements-of-statistical-learning, islp-website, statistical-rethinking, python-for-data-analysis (Hastie et al.; James et al.; McElreath; McKinney) - 2026-12-04
+# harvestwright: book data-science-for-business-foster-provost, hands-on-machine-learning-with-scikit, interpretable-ai-building-explainable-machine-learning, weapons-of-math-destruction-cathy-o (Provost and Fawcett; Geron; Thampi; O'Neil) - 2026-12-05
 """dw.py - datawright helpers, standard library only.
 
   dw.py diff OLD NEW --key COL [--fields a,b] [--move 0.10] [--json] [--min-rows 30]
@@ -64,6 +65,28 @@
       NEW values below TRAIN's min or above its max (numeric columns) and
       categories unseen in TRAIN (text columns with <= 50 distinct values).
       Exit 0 = none, 1 = some (predictions there extrapolate), 2 = input error.
+
+  dw.py lift FILE --score COL --label COL [--depths 0.05,0.1,0.2]
+              [--benefit TP,FP,FN,TN] [--budget N] [--deploy-rate R] [--json]
+      Ranking quality of a scored file: base rate, majority-class accuracy,
+      AUC (rank sum, ties averaged), hit rate and lift at each depth. With a
+      benefit matrix (value per row of each outcome against doing nothing):
+      expected profit per row at every cut-off, the best one, and the best
+      within --budget targeted rows. --deploy-rate re-weights to the class
+      rate expected in use. Warns on a 0.5 cut-off that predicts nobody, a
+      deploy rate unlike the file's, and a matrix that counts a gain twice.
+      Exit 0 = ok, 1 = warnings, 2 = usage or input error.
+
+  dw.py drift OLD NEW [--cols a,b] [--psi 0.2] [--json]
+      Per column: change in empty share; numeric PSI over OLD's deciles and
+      the centre shift in OLD standard deviations; categorical PSI and new
+      categories. PSI over 0.2 is an industry convention, not a test.
+      Exit 0 = no warnings, 1 = a column warns, 2 = usage or input error.
+
+  dw.py split FILE --key COL --test 0.2 [--seed S] --out-train A --out-test B
+      Stable train/test split by a hash of seed + key: adding rows never
+      moves an existing key, and repeated keys stay on one side.
+      Exit 0 = ok, 1 = duplicate or empty keys reported, 2 = input error.
 
   Every command takes --encoding before the command name (default utf-8-sig),
   e.g. dw.py --encoding cp1252 profile export.csv. A decode error names the
@@ -251,6 +274,12 @@ def warnings_for(present: list, nums: list[float], min_rows: int) -> list[str]:
             w.append(f"outliers:{out} beyond 1.5 IQR (skew {sk:.1f}; skewed columns flag real values too)")
         if abs(sk) > 2 * math.sqrt(6 / n) and n < 355 * sk * sk:
             w.append(f"skewed:skew {sk:.1f} needs about {math.ceil(355 * sk * sk)} rows before a mean is near normal")
+        vc = Counter(nums)
+        mf = statistics.median(vc.values())
+        for side, ext in (("max", max(nums)), ("min", min(nums))):
+            c = vc[ext]
+            if c >= 3 and c >= 0.02 * n and c >= 5 * mf:
+                w.append(f"pile-up:{c} rows ({c / n:.0%}) at the exact {side} {ext:g}; capped or clipped?")
     return w
 
 
@@ -966,6 +995,288 @@ def cmd_range(a) -> int:
     return 1 if r["problems"] else 0
 
 
+POS_LABELS = {"1", "true", "yes", "y", "pos", "positive"}
+NEG_LABELS = {"0", "false", "no", "n", "neg", "negative"}
+
+
+def label01(v):
+    if is_null(v):
+        return None
+    t = str(v).strip().lower()
+    if t in POS_LABELS:
+        return 1
+    if t in NEG_LABELS:
+        return 0
+    n = num(v)
+    return int(n) if n in (0.0, 1.0) else None
+
+
+def auc_ranksum(scores: list[float], labels: list[int]) -> float | None:
+    """Area under the ROC curve from the rank sum of the positives; tied scores share their mean rank."""
+    p = sum(labels)
+    q = len(labels) - p
+    if not p or not q:
+        return None
+    r = ranks(scores)
+    return (sum(x for x, y in zip(r, labels) if y) - p * (p + 1) / 2) / (p * q)
+
+
+def lift(rows: list[dict], score: str, label: str, depths: list[float] | None = None,
+         benefit: list[float] | None = None, budget: int | None = None,
+         deploy_rate: float | None = None) -> dict:
+    pairs, skipped, bad_label, bad_score = [], 0, 0, 0
+    for r in rows:
+        s, y = num(r.get(score)), label01(r.get(label))
+        if s is not None and not math.isfinite(s):
+            s = None
+            bad_score += 1
+        if y is None and not is_null(r.get(label)):
+            bad_label += 1
+        if s is None or y is None:
+            skipped += 1
+        else:
+            pairs.append((s, y))
+    if not pairs:
+        raise ValueError(f"no rows with a numeric {score!r} and a 0/1 {label!r}")
+    n = len(pairs)
+    pos = sum(y for _, y in pairs)
+    base = pos / n
+    out = {"rows": n, "skipped": skipped, "positives": pos, "base_rate": base,
+           "majority_accuracy": max(base, 1 - base),
+           "auc": auc_ranksum([s for s, _ in pairs], [y for _, y in pairs]), "warnings": []}
+    if bad_label:
+        out["warnings"].append(f"label:{bad_label} rows have a label other than 0/1, yes/no or true/false; skipped")
+    if bad_score:
+        out["warnings"].append(f"score:{bad_score} rows have an infinite or NaN score; skipped")
+    if pos in (0, n):
+        out["warnings"].append("one-class:only one class present; AUC, lift and cut-offs mean nothing")
+    pairs.sort(key=lambda t: -t[0])
+    out["depths"] = []
+    for d in depths or [0.05, 0.1, 0.2]:
+        k = max(1, min(n, round(d * n)))
+        # rows tied at the boundary score share credit: take their mean label for the slots left
+        edge = pairs[k - 1][0]
+        above = [y for s, y in pairs if s > edge]
+        tied = [y for s, y in pairs if s == edge]
+        hits = sum(above) + (k - len(above)) * sum(tied) / len(tied)
+        out["depths"].append({"depth": d, "rows": k, "hits": hits, "hit_rate": hits / k,
+                              "lift": (hits / k) / base if base else None})
+    scores = [s for s, _ in pairs]
+    if 0 <= min(scores) and max(scores) <= 1 and max(scores) < 0.5:
+        out["warnings"].append("cutoff-0.5:no row scores 0.5 or more, so a 0.5 cut-off predicts no positives; "
+                               "rank by score or pick the cut-off from costs")
+    rate = base if deploy_rate is None else deploy_rate
+    out["rate_used"] = rate
+    if deploy_rate is not None and abs(deploy_rate - base) > 0.01 and abs(deploy_rate - base) > 0.1 * base:
+        out["warnings"].append(f"deploy-rate:deployment rate {deploy_rate:g} differs from this file's "
+                               f"{base:.3g} (balanced or oversampled file?); profits use {deploy_rate:g}")
+    # one cut-off per distinct score: predict positive when score >= cut
+    cuts, tp, fp, i = [], 0, 0, 0
+    neg = n - pos
+    while i < n:
+        s = pairs[i][0]
+        while i < n and pairs[i][0] == s:
+            tp += pairs[i][1]
+            fp += 1 - pairs[i][1]
+            i += 1
+        cuts.append({"cutoff": s, "predicted": tp + fp, "tp": tp, "fp": fp, "fn": pos - tp, "tn": neg - fp})
+    if benefit:
+        btp, bfp, bfn, btn = benefit
+        if bfn and btp:
+            out["warnings"].append("double-count:FN is nonzero while TP already earns the benefit; a miss is "
+                                   "usually 0 against doing nothing, else the gain is counted twice")
+        if btn and bfp:
+            out["warnings"].append("double-count:TN is nonzero while FP already carries the cost; a correct "
+                                   "pass is usually 0 against doing nothing")
+        for c in cuts:
+            tpr = c["tp"] / pos if pos else 0.0
+            fpr = c["fp"] / neg if neg else 0.0
+            c["profit_per_row"] = (rate * (tpr * btp + (1 - tpr) * bfn)
+                                   + (1 - rate) * (fpr * bfp + (1 - fpr) * btn))
+        nothing = rate * bfn + (1 - rate) * btn
+        best = max(cuts, key=lambda c: c["profit_per_row"])
+        out["best"] = best if best["profit_per_row"] > nothing else None
+        out["target_nobody_profit"] = nothing
+    if budget is not None:
+        ok = [c for c in cuts if c["predicted"] <= budget]
+        if ok:
+            out["budget_cut"] = max(ok, key=lambda c: c["profit_per_row"]) if benefit else ok[-1]
+        else:
+            out["budget_cut"] = None
+            out["warnings"].append(f"budget:{cuts[0]['predicted']} rows tie at the top score, over the budget of {budget}")
+    out["cutoffs"] = cuts
+    return out
+
+
+def cmd_lift(a) -> int:
+    depths = [float(x) for x in a.depths.split(",")] if a.depths else None
+    benefit = [float(x) for x in a.benefit.split(",")] if a.benefit else None
+    if benefit is not None and len(benefit) != 4:
+        raise ValueError("--benefit takes four numbers: TP,FP,FN,TN")
+    if a.deploy_rate is not None and not 0 < a.deploy_rate < 1:
+        raise ValueError("--deploy-rate must be between 0 and 1")
+    r = lift(load(a.file), a.score, a.label, depths, benefit, a.budget, a.deploy_rate)
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 1 if r["warnings"] else 0
+    auc = "n/a (one class)" if r["auc"] is None else f"{r['auc']:.3f}"
+    print(f"{r['rows']} rows ({r['skipped']} skipped), {r['positives']} positive, base rate {r['base_rate']:.3f}")
+    print(f"baseline: always predicting the majority class is {r['majority_accuracy']:.1%} accurate; AUC {auc} (0.5 = chance)")
+    for d in r["depths"]:
+        lf = "n/a" if d["lift"] is None else f"{d['lift']:.2f}"
+        print(f"top {d['depth']:.0%} ({d['rows']} rows): {d['hits']:g} hits, hit rate {d['hit_rate']:.3f}, lift {lf}")
+    if "best" in r:
+        b = r["best"]
+        if b:
+            print(f"best cut-off: score >= {b['cutoff']:g} targets {b['predicted']} rows, "
+                  f"expected profit {b['profit_per_row']:.4g} per row (targeting nobody: {r['target_nobody_profit']:.4g})")
+        else:
+            print("best: target nobody; no cut-off beats doing nothing")
+    if "budget_cut" in r and r["budget_cut"]:
+        c = r["budget_cut"]
+        extra = f", profit {c['profit_per_row']:.4g} per row" if "profit_per_row" in c else ""
+        print(f"under budget {a.budget}: score >= {c['cutoff']:g} targets {c['predicted']} rows, {c['tp']} hits{extra}")
+    for w in r["warnings"]:
+        print(f"warn {w}")
+    return 1 if r["warnings"] else 0
+
+
+def psi(expected: list[float], actual: list[float], eps: float = 1e-4) -> float:
+    return sum((max(a, eps) - max(e, eps)) * math.log(max(a, eps) / max(e, eps)) for e, a in zip(expected, actual))
+
+
+def drift(old: list[dict], new: list[dict], cols: list[str] | None = None, warn_psi: float = 0.2) -> dict:
+    oc = list(old[0]) if old else []
+    nc = list(new[0]) if new else []
+    cols = cols or [c for c in oc if c in nc]
+    if not cols:
+        raise ValueError("OLD and NEW share no columns")
+    out = {"old_rows": len(old), "new_rows": len(new), "columns": {},
+           "only_old": [c for c in oc if c not in nc], "only_new": [c for c in nc if c not in oc], "warnings": 0}
+    for c in cols:
+        ov = [r.get(c) for r in old]
+        nv = [r.get(c) for r in new]
+        op = [v for v in ov if not is_null(v)]
+        np_ = [v for v in nv if not is_null(v)]
+        x = {"empty_old": 1 - len(op) / len(ov) if ov else 0.0, "empty_new": 1 - len(np_) / len(nv) if nv else 0.0,
+             "warn": []}
+        x["empty_change"] = x["empty_new"] - x["empty_old"]
+        if abs(x["empty_change"]) > 0.1:
+            x["warn"].append(f"empty share moved {x['empty_change']:+.1%}")
+        onum = [y for y in (num(v) for v in op) if y is not None]
+        nnum = [y for y in (num(v) for v in np_) if y is not None]
+        if not op or not np_:
+            x["type"] = "empty"
+        elif len(onum) == len(op) and nnum and len(set(onum)) > 10:
+            x["type"] = "number"
+            x["unparsed_old"], x["unparsed_new"] = 0, len(np_) - len(nnum)
+            if x["unparsed_new"]:
+                share = x["unparsed_new"] / len(nv)
+                x["warn"].append(f"{x['unparsed_new']} new values ({share:.1%}) do not parse as numbers"
+                                 + ("; share jumped over 10%" if share > 0.1 else ""))
+            edges = sorted(set(statistics.quantiles(onum, n=10, method="inclusive")))
+
+            def shares(xs):
+                cnt = [0] * (len(edges) + 1)
+                for v in xs:
+                    cnt[sum(v > e for e in edges)] += 1
+                return [k / len(xs) for k in cnt]
+            x["psi"] = psi(shares(onum), shares(nnum))
+            sd = statistics.pstdev(onum)
+            x["shift_sd"] = (statistics.fmean(nnum) - statistics.fmean(onum)) / sd if sd else None
+        else:
+            x["type"] = "category"
+            oc_, nc_ = Counter(norm(v) for v in op), Counter(norm(v) for v in np_)
+            cats = sorted(set(oc_) | set(nc_))
+            x["psi"] = psi([oc_[k] / len(op) for k in cats], [nc_[k] / len(np_) for k in cats])
+            newc = {k: v for k, v in nc_.items() if k not in oc_}
+            x["new_categories"] = sorted(newc)[:10]
+            x["new_category_rows"] = sum(newc.values())
+            if newc and sum(newc.values()) >= max(1, 0.01 * len(np_)):
+                x["warn"].append(f"{len(newc)} new categories in {sum(newc.values())} rows")
+        if x.get("psi") is not None and x["psi"] > warn_psi:
+            x["warn"].append(f"PSI {x['psi']:.2f} > {warn_psi:g}")
+        out["warnings"] += bool(x["warn"])
+        out["columns"][c] = x
+    return out
+
+
+def cmd_drift(a) -> int:
+    cols = [c.strip() for c in a.cols.split(",")] if a.cols else None
+    old, new = load(a.old), load(a.new)
+    if not old or not new:
+        raise ValueError("both files need rows")
+    r = drift(old, new, cols, a.psi)
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 1 if r["warnings"] else 0
+    print(f"old {r['old_rows']} rows, new {r['new_rows']} rows")
+    for k in ("only_old", "only_new"):
+        if r[k]:
+            print(f"columns {k.replace('_', ' ')}: {', '.join(r[k])}")
+    for c, x in r["columns"].items():
+        parts = [f"empty {x['empty_old']:.1%} -> {x['empty_new']:.1%}"]
+        if "psi" in x:
+            parts.append(f"PSI {x['psi']:.3f}")
+        if x.get("shift_sd") is not None:
+            parts.append(f"centre {x['shift_sd']:+.2f} old sd")
+        if x.get("new_categories"):
+            parts.append(f"new {x['new_categories']}")
+        print(f"{c} ({x['type']}): " + ", ".join(parts) + ("  WARN " + "; ".join(x["warn"]) if x["warn"] else ""))
+    print(f"{r['warnings']} columns warn (PSI over {a.psi:g} is an industry convention, not a test)")
+    return 1 if r["warnings"] else 0
+
+
+def split_bucket(key: str, seed: str) -> float:
+    h = hashlib.sha256(f"{seed}\x1f{key}".encode("utf-8")).digest()
+    return int.from_bytes(h[:8], "big") / 2 ** 64
+
+
+def split(rows: list[dict], key: list[str], test: float, seed: str = "0") -> dict:
+    train, tst, empty = [], [], 0
+    seen = Counter()
+    for r in rows:
+        k = "\x1f".join(norm(r.get(c)) for c in key)
+        if not k.strip("\x1f"):
+            empty += 1
+        seen[k] += 1
+        (tst if split_bucket(k, seed) < test else train).append(r)
+    dups = {k: v for k, v in seen.items() if v > 1}
+    return {"train": train, "test": tst, "empty_keys": empty, "duplicate_keys": len(dups),
+            "duplicate_rows": sum(dups.values()), "duplicate_sample": sorted(dups)[:5]}
+
+
+def write_rows(path: str, rows: list[dict]) -> None:
+    cols = []
+    for r in rows:
+        cols += [c for c in r if c not in cols]
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        w.writeheader()
+        w.writerows(rows)
+
+
+def cmd_split(a) -> int:
+    if not 0 < a.test < 1:
+        raise ValueError("--test must be between 0 and 1")
+    key = [k.strip() for k in a.key.split(",")]
+    rows = load(a.file)
+    if rows and any(k not in rows[0] for k in key):
+        raise ValueError(f"key {a.key!r} not in {a.file}")
+    r = split(rows, key, a.test, str(a.seed))
+    write_rows(a.out_train, r["train"])
+    write_rows(a.out_test, r["test"])
+    n = len(rows)
+    print(f"{n} rows -> train {len(r['train'])}, test {len(r['test'])} "
+          f"({len(r['test']) / n if n else 0:.1%}; target {a.test:.0%}); stable per key and seed {a.seed}")
+    if r["duplicate_keys"]:
+        print(f"warn {r['duplicate_keys']} keys repeat over {r['duplicate_rows']} rows (kept on one side), "
+              f"e.g. {[s.replace(chr(31), ',') for s in r['duplicate_sample']]}")
+    if r["empty_keys"]:
+        print(f"warn {r['empty_keys']} rows have an empty key; they all land on one side")
+    return 1 if r["duplicate_keys"] or r["empty_keys"] else 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="dw.py", description=__doc__.split("\n")[0])
     ap.add_argument("--encoding", default="utf-8-sig", help="text encoding of input files")
@@ -1039,13 +1350,35 @@ def main(argv=None) -> int:
     n.add_argument("--cols")
     n.add_argument("--key", help="key column(s) for sample labels (default: row number)")
     n.add_argument("--json", action="store_true")
+    f = sub.add_parser("lift", help="AUC, lift by depth and best cut-off of a scored file")
+    f.add_argument("file")
+    f.add_argument("--score", required=True)
+    f.add_argument("--label", required=True, help="0/1, yes/no or true/false outcome column")
+    f.add_argument("--depths", help="fractions of rows, e.g. 0.05,0.1,0.2")
+    f.add_argument("--benefit", help="value per row of TP,FP,FN,TN against doing nothing, e.g. 10,-2,0,0")
+    f.add_argument("--budget", type=int, help="most rows you can target")
+    f.add_argument("--deploy-rate", type=float, help="positive rate expected in use")
+    f.add_argument("--json", action="store_true")
+    v = sub.add_parser("drift", help="PSI, empty share and new categories between two snapshots")
+    v.add_argument("old"); v.add_argument("new")
+    v.add_argument("--cols")
+    v.add_argument("--psi", type=float, default=0.2, help="warn above this PSI (convention, default 0.2)")
+    v.add_argument("--json", action="store_true")
+    s = sub.add_parser("split", help="stable hash train/test split by key")
+    s.add_argument("file")
+    s.add_argument("--key", required=True)
+    s.add_argument("--test", type=float, default=0.2)
+    s.add_argument("--seed", default="0")
+    s.add_argument("--out-train", required=True)
+    s.add_argument("--out-test", required=True)
     a = ap.parse_args(argv)
     global ENCODING
     ENCODING = a.encoding
     try:
         return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check,
                 "groups": cmd_groups, "join": cmd_join, "compare": cmd_compare,
-                "series": cmd_series, "corr": cmd_corr, "range": cmd_range}[a.cmd](a)
+                "series": cmd_series, "corr": cmd_corr, "range": cmd_range,
+                "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

@@ -38,6 +38,9 @@ python skills/datawright/scripts/dw.py compare ab.csv --group arm --value spend 
 python skills/datawright/scripts/dw.py series readings.csv --time ts [--key sensor]
 python skills/datawright/scripts/dw.py corr features.csv [--min 0.9] [--perm 999]
 python skills/datawright/scripts/dw.py range train.csv new.csv [--key id]
+python skills/datawright/scripts/dw.py lift scored.csv --score p --label bought [--benefit 10,-2,0,0] [--budget 500]
+python skills/datawright/scripts/dw.py drift old.csv new.csv [--cols a,b]
+python skills/datawright/scripts/dw.py split data.csv --key id --test 0.2 --out-train train.csv --out-test test.csv
 python skills/datawright/scripts/dw.py --encoding cp1252 profile export.csv
 ```
 
