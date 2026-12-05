@@ -54,6 +54,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import csv
 import hashlib
 import json
@@ -187,6 +188,53 @@ def diff(old: list[dict], new: list[dict], key: list[str], fields: list[str] | N
     return res
 
 
+PLACEHOLDERS = {"-", "--", "..", "...", "?", "unknown", "missing", "not available", "tbd", "-99", "-999", "-9999"}
+
+
+def quartiles(xs: list[float]) -> tuple[float, float]:
+    q = statistics.quantiles(xs, n=4, method="inclusive")
+    return q[0], q[2]
+
+
+def skewness(xs: list[float]) -> float:
+    m, sd = statistics.fmean(xs), statistics.pstdev(xs)
+    return 0.0 if sd == 0 else sum((x - m) ** 3 for x in xs) / (len(xs) * sd ** 3)
+
+
+def warnings_for(present: list, nums: list[float], min_rows: int) -> list[str]:
+    """Prompts to look, never failures: each names what a person should check."""
+    w = []
+    n = len(present)
+    if n == 0:
+        return w
+    texts = [str(v).strip() for v in present]
+    ph = sum(t.lower() in PLACEHOLDERS for t in texts)
+    if ph and ph < n:
+        w.append(f"placeholder:{ph} values like '-', '..', 'unknown' or -99 may mean missing")
+    if len(nums) != n and len(nums) >= 0.9 * n:
+        w.append(f"numeric-as-text:{n - len(nums)} of {n} values do not parse as numbers")
+    if len(nums) != n:
+        spell: dict[str, set] = {}
+        for t in texts:
+            spell.setdefault(" ".join(t.lower().split()), set()).add(t)
+        variants = sorted(k for k, v in spell.items() if len(v) > 1)
+        if variants:
+            w.append(f"spelling:{len(variants)} values differ only by case or spaces, e.g. {variants[0]!r}")
+    counts = sorted(Counter(texts).values(), reverse=True)
+    if n >= min_rows and len(counts) >= 2 and counts[0] / counts[1] > 19 and len(counts) / n < 0.1:
+        w.append(f"near-zero-variance:top value {counts[0] / counts[1]:.0f}x the next; little signal")
+    if len(nums) == n and n >= min_rows and len(set(nums)) > 2:
+        q1, q3 = quartiles(nums)
+        iqr = q3 - q1
+        out = sum(x < q1 - 1.5 * iqr or x > q3 + 1.5 * iqr for x in nums) if iqr else 0
+        sk = skewness(nums)
+        if out:
+            w.append(f"outliers:{out} beyond 1.5 IQR (skew {sk:.1f}; skewed columns flag real values too)")
+        if abs(sk) > 2 * math.sqrt(6 / n) and n < 355 * sk * sk:
+            w.append(f"skewed:skew {sk:.1f} needs about {math.ceil(355 * sk * sk)} rows before a mean is near normal")
+    return w
+
+
 def profile(rows: list[dict], min_rows: int = 30) -> dict:
     cols = []
     for r in rows:
@@ -200,12 +248,16 @@ def profile(rows: list[dict], min_rows: int = 30) -> dict:
                 "non_null": len(present)}
         if present and len(nums) == len(present):
             info.update(type="number", min=min(nums), max=max(nums), median=statistics.median(nums))
+            if len(nums) >= 4:
+                q1, q3 = quartiles(nums)
+                info["iqr"] = q3 - q1
         elif present:
             s = sorted(str(v) for v in present)
             info.update(type="text", min=s[0], max=s[-1])
         else:
             info.update(type="empty")
         info["status"] = "thin" if len(present) < min_rows else "ok"
+        info["warnings"] = warnings_for(present, nums, min_rows)
         out["columns"][c] = info
     return out
 
@@ -249,6 +301,11 @@ def check(rows: list[dict], schema: dict, min_rows: int = 30, key: list[str] | N
             for n, r, v in vals:
                 if is_null(v):
                     hit("not_null", n, r)
+        share = rule.get("max_null_share")
+        if share is not None and vals and (len(vals) - len(present)) / len(vals) > share:
+            for n, r, v in vals:
+                if is_null(v):
+                    hit("max_null_share", n, r)
         if rule.get("type") == "number":
             for n, r, v in present:
                 x = num(v)
@@ -395,6 +452,8 @@ def cmd_profile(a) -> int:
         if "median" in i:
             extra += f" median {i['median']:g}"
         print(f"  {c}: {i['type']} nulls {i['nulls']} distinct {i['distinct']}{extra} [{i['status']}]")
+        for w in i["warnings"]:
+            print(f"    warn {w}")
     return 0
 
 
@@ -498,6 +557,98 @@ def cmd_groups(a) -> int:
     return 1 if r["flagged"] else 0
 
 
+def chi2_sf(x: float, df: int) -> float:
+    """Survival function of chi-square for small integer df (series for the regularized gamma)."""
+    if x <= 0:
+        return 1.0
+    a, t = df / 2, x / 2
+    term = total = 1 / a
+    k = 0
+    while term > 1e-12 * total and k < 1000:
+        k += 1
+        term *= t / (a + k)
+        total += term
+    return max(0.0, 1 - math.exp(-t + a * math.log(t) - math.lgamma(a)) * total)
+
+
+def compare(rows: list[dict], group: str, value: str, ratio: list[float] | None = None,
+            key: list[str] | None = None, stat: str = "mean", perm: int = 2000, boot: int = 2000,
+            min_rows: int = 30, seed: int = 0) -> dict:
+    by: dict[str, list[float]] = {}
+    seen: dict[str, set] = {}
+    for r in rows:
+        if is_null(r.get(group)):
+            continue
+        g = str(r[group]).strip()
+        if key:
+            seen.setdefault("|".join(norm(r.get(k)) for k in key), set()).add(g)
+        v = num(r.get(value))
+        by.setdefault(g, [])
+        if v is not None:
+            by[g].append(v)
+    if len(by) != 2:
+        raise ValueError(f"compare needs exactly two groups in {group!r}, found {len(by)}: {sorted(by)[:5]}")
+    (ga, a), (gb, b) = sorted(by.items())
+    counts = [sum(1 for r in rows if str(r.get(group, "")).strip() == g) for g in (ga, gb)]
+    w = ratio or [1.0, 1.0]
+    if len(w) != 2 or min(w) <= 0:
+        raise ValueError("--ratio needs two positive parts, e.g. 50:50")
+    if boot < 1 or perm < 0:
+        raise ValueError("--boot must be at least 1 and --perm at least 0")
+    exp = [sum(counts) * x / sum(w) for x in w]
+    chi = sum((o - e) ** 2 / e for o, e in zip(counts, exp))
+    srm_p = chi2_sf(chi, 1)
+    f = statistics.median if stat == "median" else statistics.fmean
+    res = {"groups": {ga: {"rows": counts[0], "values": len(a)}, gb: {"rows": counts[1], "values": len(b)}},
+           "srm_p": srm_p, "srm": srm_p < 0.001,
+           "keys_in_both": sum(len(v) > 1 for v in seen.values()) if key else None,
+           "stat": stat}
+    if not a or not b:
+        raise ValueError(f"no numeric values in {value!r} for one group")
+    res["thin"] = min(len(a), len(b)) < min_rows
+    d = f(b) - f(a)
+    res.update(**{ga: f(a), gb: f(b)}, diff=d, pct=(d / f(a) * 100) if f(a) else None)
+    rng = random.Random(seed)
+    pool, na = a + b, len(a)
+    hits = 0
+    for _ in range(perm):
+        rng.shuffle(pool)
+        if abs(f(pool[na:]) - f(pool[:na])) >= abs(d) - 1e-12:
+            hits += 1
+    res["perm_p"] = (hits + 1) / (perm + 1)
+    ds = sorted(f(rng.choices(b, k=len(b))) - f(rng.choices(a, k=len(a))) for _ in range(boot))
+    res["ci95"] = [ds[int(0.025 * boot)], ds[int(0.975 * boot) - 1]]
+    if res["srm"]:
+        res["verdict"] = "untrustworthy: group sizes do not match the planned split"
+    elif res["keys_in_both"]:
+        res["verdict"] = "untrustworthy: some keys appear in both groups"
+    elif res["perm_p"] < 0.05:
+        res["verdict"] = "difference unlikely by chance"
+    else:
+        res["verdict"] = "inconclusive: not 'no effect'" + ("; groups are thin" if res["thin"] else "")
+    return res
+
+
+def cmd_compare(a) -> int:
+    ratio = [float(x) for x in a.ratio.split(":")] if a.ratio else None
+    key = [k.strip() for k in a.key.split(",")] if a.key else None
+    r = compare(load(a.file), a.group, a.value, ratio, key, a.stat, a.perm, a.boot, a.min_rows, a.seed)
+    if a.json:
+        print(json.dumps(r, indent=2))
+    else:
+        (ga, ia), (gb, ib) = r["groups"].items()
+        print(f"{ga}: {ia['rows']} rows, {a.stat} {r[ga]:g}; {gb}: {ib['rows']} rows, {a.stat} {r[gb]:g}")
+        print(f"planned split {ga}:{gb} = {':'.join(f'{x:g}' for x in (ratio or [1, 1]))} (groups in name order)")
+        print(f"sample ratio test p {r['srm_p']:.3g}" + (" SRM: stop and find the cause" if r["srm"] else ""))
+        if r["keys_in_both"] is not None:
+            print(f"keys in both groups: {r['keys_in_both']}")
+        pct = f" ({r['pct']:+.1f}%)" if r["pct"] is not None else ""
+        print(f"difference {r['diff']:+.4g}{pct}, 95% bootstrap CI [{r['ci95'][0]:.4g}, {r['ci95'][1]:.4g}], "
+              f"permutation p {r['perm_p']:.3g}")
+        print(r["verdict"])
+    return 1 if r["srm"] or r["keys_in_both"] else 0
+
+
 def join_report(left: list[dict], right: list[dict], lkey: list[str], rkey: list[str],
                 expect: str | None = None, show: int = 5) -> dict:
     def counts(rows, key):
@@ -594,6 +745,18 @@ def main(argv=None) -> int:
     g.add_argument("--boot", type=int, default=1000)
     g.add_argument("--seed", type=int, default=0)
     g.add_argument("--json", action="store_true")
+    c = sub.add_parser("compare", help="two groups: sample ratio check, permutation p, bootstrap CI")
+    c.add_argument("file")
+    c.add_argument("--group", required=True)
+    c.add_argument("--value", required=True)
+    c.add_argument("--ratio", help="planned split, e.g. 50:50, in alphabetical order of group names (default equal)")
+    c.add_argument("--key", help="unit key column(s); flags keys found in both groups")
+    c.add_argument("--stat", choices=["mean", "median"], default="mean")
+    c.add_argument("--perm", type=int, default=2000)
+    c.add_argument("--boot", type=int, default=2000)
+    c.add_argument("--min-rows", type=int, default=30)
+    c.add_argument("--seed", type=int, default=0)
+    c.add_argument("--json", action="store_true")
     j = sub.add_parser("join", help="report key cardinality and row counts before a join")
     j.add_argument("left"); j.add_argument("right")
     j.add_argument("--key", required=True)
@@ -605,7 +768,7 @@ def main(argv=None) -> int:
     ENCODING = a.encoding
     try:
         return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check,
-                "groups": cmd_groups, "join": cmd_join}[a.cmd](a)
+                "groups": cmd_groups, "join": cmd_join, "compare": cmd_compare}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

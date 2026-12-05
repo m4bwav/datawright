@@ -96,6 +96,52 @@ class UpsertTests(unittest.TestCase):
         self.assertEqual(dw.main(["upsert", str(f), self.db, "--table", "t", "--key", "id"]), 0)
         self.assertEqual(dw.main(["upsert", str(f), self.db, "--table", "t", "--key", "nope"]), 2)
 
+class BookHarvestTests(unittest.TestCase):
+    """Kohavi, Bruce, Kuhn, Walker round: profile warnings, max_null_share, compare."""
+
+    def warns(self, rows, col):
+        return [w.split(":")[0] for w in dw.profile(rows)["columns"][col]["warnings"]]
+
+    def test_profile_flags_planted_problems(self):
+        rows = [{"amt": str(i), "state": "TX", "flag": "0", "sqft": str(1000 + i)} for i in range(60)]
+        rows[0]["amt"] = "12k"           # numeric stored as text
+        rows[1]["amt"] = "-"             # placeholder
+        rows[2]["state"] = "tx "         # spelling variant
+        rows[3]["flag"] = "1"            # near-zero variance
+        rows[4]["sqft"] = "90000"        # outlier
+        self.assertIn("numeric-as-text", self.warns(rows, "amt"))
+        self.assertIn("placeholder", self.warns(rows, "amt"))
+        self.assertIn("spelling", self.warns(rows, "state"))
+        self.assertIn("near-zero-variance", self.warns(rows, "flag"))
+        self.assertIn("outliers", self.warns(rows, "sqft"))
+
+    def test_clean_columns_have_no_warnings(self):
+        rows = [{"id": str(i), "cat": "abc"[i % 3]} for i in range(60)]
+        self.assertEqual(self.warns(rows, "id"), [])
+        self.assertEqual(self.warns(rows, "cat"), [])
+
+    def test_max_null_share(self):
+        rows = [{"x": "" if i < 10 else "1"} for i in range(40)]
+        r = dw.check(rows, {"columns": {"x": {"max_null_share": 0.1}}})
+        self.assertEqual([f["rule"] for f in r["failed"]], ["max_null_share"])
+        self.assertEqual(dw.check(rows, {"columns": {"x": {"max_null_share": 0.3}}})["failed"], [])
+
+    def test_compare_srm_and_keys_and_effect(self):
+        rows = [{"u": str(i), "g": "a", "v": str(10 + i % 5)} for i in range(100)]
+        rows += [{"u": str(1000 + i), "g": "b", "v": str(13 + i % 5)} for i in range(100)]
+        r = dw.compare(rows, "g", "v", key=["u"], perm=500, boot=500)
+        self.assertFalse(r["srm"])
+        self.assertEqual(r["keys_in_both"], 0)
+        self.assertLess(r["perm_p"], 0.01)
+        self.assertGreater(r["ci95"][0], 0)
+        skew = rows + [{"u": str(5000 + i), "g": "b", "v": "13"} for i in range(60)]
+        self.assertTrue(dw.compare(skew, "g", "v", perm=200, boot=200)["srm"])
+        same = [{"g": "ab"[i % 2], "v": str(i % 7)} for i in range(200)]
+        self.assertTrue(dw.compare(same, "g", "v", perm=500, boot=500)["verdict"].startswith("inconclusive"))
+
+    def test_chi2_sf_known_value(self):
+        self.assertAlmostEqual(dw.chi2_sf(3.841, 1), 0.05, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -17,7 +17,7 @@ Read [evergreen.json](evergreen.json). If `contradiction` is set or today is on 
 
 ## Step 1: profile before trusting
 
-Run `DW profile FILE [--min-rows 30]` on every input you did not make. It prints rows, nulls, distinct, min/max/median per column and marks columns with fewer non-null values than `--min-rows` as `thin`. A thin column is reported as thin, never as a pass or a fail: a median of six values is not a finding.
+Run `DW profile FILE [--min-rows 30]` on every input you did not make. It prints rows, nulls, distinct, min/max/median per column and marks columns with fewer non-null values than `--min-rows` as `thin`. A thin column is reported as thin, never as a pass or a fail: a median of six values is not a finding. Under a column, `warn` lines are prompts to look, not failures: placeholder values that mean missing (`-`, `..`, `unknown`, -99), numbers stored as text, spellings that differ only by case or spaces, near-zero variance (top value over 19 times the next; expected for rare 0/1 flags), values beyond 1.5 IQR, and skew too strong for a mean at this row count. Settle each before trusting the column; outlier counts on skewed columns include real values. A schema rule `max_null_share` (e.g. 0.05) fails a column whose empty share grows past it.
 
 For a source you will pull again, save its expectations once: `DW profile FILE --schema-out schema.json` writes a draft (type, nullable, unique, min/max, allowed values when 20 or fewer), which you hand-edit (widen ranges, set `min` 0 for prices, set a bound to `null` to drop it). Then `DW check NEW --schema schema.json [--key id] [--json]` tests every rule at once and lists each failing column and rule with its row count and sample keys; exit 1 on any failure. Profile only describes, so a stray category or a negative price passes it unnoticed; check catches them. Thin columns report `thin`, not pass. pandas users who want the heavy version: pandera or great-expectations.
 
@@ -54,6 +54,8 @@ A regression or hedonic model learns whatever its target is. Fit it to another m
 - More columns than rows: use a regularised model, choose its penalty by inner cross-validation, and report error only from nested cross-validation.
 - Missing values in a modelled column: compare rows with and without them before dropping any, never fill with the mean or zero silently, and report how many rows each fit used.
 - Flag predictions for inputs outside the range the model was trained on.
+- Comparing two groups (an A/B split, before/after, two zones): `DW compare FILE --group COL --value COL [--ratio 50:50] [--key unit] [--stat median]`. `--ratio` parts follow the group names in alphabetical order. It first tests the group sizes against the planned split (sample ratio mismatch, p < 0.001) and counts keys found in both groups; either one makes the result untrustworthy (exit 1), so find the cause before reading any difference. Then it gives the difference, a bootstrap 95% interval and a permutation p. A non-significant result is "inconclusive", never "no effect". Fix the smallest difference worth acting on before looking, do not stop the moment p dips under 0.05, and do not pool periods run at different splits.
+- A surprising number (a huge lift, a group far from the rest) is more often a bug than a finding: check for duplicate rows, missing rows and a changed definition before writing it up. Top groups on thin counts fall back toward the middle on the next pull.
 - Scanning many groups or columns for hits (underpriced zones, unusual parcels): `DW groups FILE --group COL --value COL [--min-rows 30] [--fdr 0.10]`. It tests each group's median against the overall median with an exact sign test, corrects across groups (Benjamini-Hochberg), gives each a bootstrap standard error, never tests thin groups, and prints how many hits chance alone would give at p < 0.05. Report flagged groups with their q-values; a raw ratio past a cut-off is not a finding. The sign test is cautious: in an independent check a 25 percent shift in 60 rows was missed on 3 of 9 seeds, so an unflagged group is "not shown", never "no difference". It also reports rows skipped for a non-numeric value or empty group.
 
 ## Step 5: light tools first
@@ -62,7 +64,7 @@ For one machine and data that fits on its disk, use, in order of weight: CSV or 
 
 ## Report
 
-Say what was run, the counts, which checks proved the run (no-change rerun, planted change), and which columns or groups were thin.
+Say what was run, the counts, which checks proved the run (no-change rerun, planted change), which columns or groups were thin, and which `warn` lines you settled and how.
 
 ## While working: capture learnings
 

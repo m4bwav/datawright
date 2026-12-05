@@ -60,6 +60,9 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261205-1 · 2026-12-05 · Four books: experiments, practical statistics, feature engineering, cleaning
+Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-practical-statistics, kuhn-feature-engineering, walker-data-cleaning-cookbook). Adopted: sample ratio check before any group comparison and "inconclusive, not no effect" (Kohavi ch. 3, 17, 21); permutation test and bootstrap interval as the small-data default (Bruce ch. 2-3); near-zero-variance ratio (Kuhn ch. 5); placeholder, numeric-as-text and spelling checks, IQR outliers labelled as prompts (Walker ch. 4, 6, 7). Kohavi's thresholds assume very large groups; on small files the permutation p is the one to read. Book rules unverified beyond the held-out fixture test.
+
 ### R-20261204-3 · 2026-12-04 · dlt and pandera as heavier options; schema check adopted
 - Summary: harvestwright notes ap-dlt (verdict note: dlt is the pipeline library to call; three gaps recorded in Current understanding) and ap-pandera (adopt-partly: infer draft schema, hand-edit, validate later pulls lazily, built as dw.py check in stdlib; pandera needs pandas+numpy+pydantic, ~60 MB). Sources: https://github.com/dlt-hub/dlt, https://github.com/unionai-oss/pandera (docs and READMEs; no code read).
 - Track: tooling, practice

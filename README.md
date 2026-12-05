@@ -34,6 +34,7 @@ python skills/datawright/scripts/dw.py check new.csv --schema schema.json [--key
 python skills/datawright/scripts/dw.py upsert new.csv store.db --table items --key id [--json]
 python skills/datawright/scripts/dw.py groups sales.csv --group zone --value ratio [--min-rows 30] [--fdr 0.10]
 python skills/datawright/scripts/dw.py join parcels.csv zones.csv --key zone --expect many-to-one
+python skills/datawright/scripts/dw.py compare ab.csv --group arm --value spend --key user [--ratio 50:50]
 python skills/datawright/scripts/dw.py --encoding cp1252 profile export.csv
 ```
 
