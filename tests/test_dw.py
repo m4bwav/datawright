@@ -132,3 +132,41 @@ class SchemaCheckTests(unittest.TestCase):
         r = dw.check(rows, dw.make_schema(rows), min_rows=30)
         self.assertEqual(r["passed"], 0)
         self.assertEqual(sorted(r["thin"]), ["cat", "id", "price"])
+
+
+class GroupsJoinTests(unittest.TestCase):
+    def test_bh_and_sign_test(self):
+        self.assertAlmostEqual(dw.sign_test_p(5, 5), 1.0)
+        self.assertLess(dw.sign_test_p(20, 0), 1e-5)
+        self.assertEqual(dw.bh_adjust([0.01, 0.04, 0.03]), [0.03, 0.04, 0.04])
+
+    def test_groups_flags_planted_and_keeps_thin_untested(self):
+        import random
+        r = random.Random(3)
+        rows = [{"g": f"z{i}", "v": r.lognormvariate(0, 0.2)} for i in range(10) for _ in range(50)]
+        rows += [{"g": "hot", "v": r.lognormvariate(0, 0.2) * 1.5} for _ in range(50)]
+        rows += [{"g": "tiny", "v": 9.0} for _ in range(4)]
+        out = dw.groups(rows, "g", "v", min_rows=30)
+        self.assertIn("hot", out["flagged"])
+        self.assertLessEqual(len(out["flagged"]), 2)  # FDR 0.10 allows a rare false hit
+        self.assertEqual([x["status"] for x in out["groups"] if x["group"] == "tiny"], ["thin"])
+
+    def test_join_counts_and_expectation(self):
+        left = [{"k": "a"}, {"k": "a"}, {"k": "b"}, {"k": ""}]
+        right = [{"k": "a"}, {"k": "b"}, {"k": "b"}, {"k": "c"}]
+        r = dw.join_report(left, right, ["k"], ["k"], "many-to-one")
+        self.assertEqual((r["inner_join_rows"], r["left_join_rows"]), (4, 5))
+        self.assertEqual((r["left_empty_keys"], r["right_only"]), (1, 1))
+        self.assertTrue(r["problems"])
+        self.assertFalse(dw.join_report(left, [{"k": "a"}, {"k": "b"}], ["k"], ["k"], "many-to-one")["problems"])
+
+    def test_encoding_error_names_byte(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "x.csv"
+            f.write_bytes(bytes([110, 97, 109, 101, 10, 99, 97, 102, 0xE9, 10]))
+            with self.assertRaisesRegex(ValueError, "byte 8"):
+                dw.load(str(f))
+            try:
+                self.assertEqual(dw.main(["--encoding", "cp1252", "profile", str(f)]), 0)
+            finally:
+                dw.ENCODING = "utf-8-sig"

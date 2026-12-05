@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
+# harvestwright: book elements-of-statistical-learning, islp-website, statistical-rethinking, python-for-data-analysis (Hastie et al.; James et al.; McElreath; McKinney) - 2026-12-04
 """dw.py - datawright helpers, standard library only.
 
   dw.py diff OLD NEW --key COL [--fields a,b] [--move 0.10] [--json] [--min-rows 30]
@@ -28,6 +29,27 @@
       Rows whose values did not change are left alone, so a rerun of the
       same file reports 0 inserted, 0 updated.
       Exit 0 = ok, 2 = usage or input error (duplicate or empty key).
+  dw.py groups FILE --group COL --value COL [--min-rows 30] [--fdr 0.10]
+              [--boot 1000] [--seed 0] [--json]
+      Scan groups for ones whose median differs from the overall median.
+      Per group: rows, median, ratio to the overall median, a bootstrap
+      standard error of the median, and an exact two-sided sign test against
+      the overall median. p-values are corrected across all groups tested
+      (Benjamini-Hochberg false discovery rate); thin groups are reported
+      thin and never tested. Prints how many hits chance alone would give.
+      Exit 0 = no group flagged, 1 = groups flagged, 2 = usage or input error.
+
+  dw.py join LEFT RIGHT --key COL [--right-key COL] [--expect many-to-one] [--json]
+      Report what a join on KEY would do before you run it: rows and
+      duplicate keys on each side, keys found on one side only, empty keys,
+      and the row count an inner join would produce (duplicate keys on both
+      sides multiply rows). --expect one-to-one|many-to-one|one-to-many
+      fails when a side that should be unique is not.
+      Exit 0 = matches the expectation, 1 = it does not, 2 = usage or input error.
+
+  Every command takes --encoding before the command name (default utf-8-sig),
+  e.g. dw.py --encoding cp1252 profile export.csv. A decode error names the
+  byte offset.
 """
 from __future__ import annotations
 
@@ -35,17 +57,25 @@ import argparse
 import csv
 import hashlib
 import json
+import math
+import random
 import sqlite3
 import statistics
 import sys
 from pathlib import Path
 
+ENCODING = "utf-8-sig"
 NULLS = {"", "null", "none", "na", "n/a", "nan"}
 
 
 def load(path: str) -> list[dict]:
     p = Path(path)
-    text = p.read_text(encoding="utf-8-sig")
+    raw = p.read_bytes()
+    try:
+        text = raw.decode(ENCODING)
+    except UnicodeDecodeError as e:
+        raise ValueError(f"{path}: not {ENCODING} at byte {e.start} "
+                         f"({raw[max(0, e.start - 10):e.start + 10]!r}); try --encoding cp1252") from None
     if p.suffix.lower() in (".json", ".jsonl", ".ndjson"):
         s = text.strip()
         if p.suffix.lower() != ".json" or (s and s[0] != "["):
@@ -384,8 +414,143 @@ def cmd_check(a) -> int:
     return 1 if r["failed"] else 0
 
 
+def sign_test_p(above: int, below: int) -> float:
+    """Exact two-sided binomial sign test, ties dropped."""
+    n = above + below
+    if n == 0:
+        return 1.0
+    k = min(above, below)
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n
+    return min(1.0, 2 * tail)
+
+
+def bh_adjust(ps: list[float]) -> list[float]:
+    """Benjamini-Hochberg adjusted p-values, same order as the input."""
+    m = len(ps)
+    order = sorted(range(m), key=lambda i: ps[i])
+    adj = [1.0] * m
+    best = 1.0
+    for rank in range(m, 0, -1):
+        i = order[rank - 1]
+        best = min(best, ps[i] * m / rank)
+        adj[i] = best
+    return adj
+
+
+def groups(rows: list[dict], group: str, value: str, min_rows: int = 30, fdr: float = 0.10,
+           boot: int = 1000, seed: int = 0) -> dict:
+    by: dict[str, list[float]] = {}
+    for r in rows:
+        v = num(r.get(value))
+        if v is None or is_null(r.get(group)):
+            continue
+        by.setdefault(str(r[group]).strip(), []).append(v)
+    allv = [v for vs in by.values() for v in vs]
+    if not allv:
+        raise ValueError(f"no numeric values in column {value!r}")
+    overall = statistics.median(allv)
+    rng = random.Random(seed)
+    out, tested = [], []
+    for g, vs in sorted(by.items()):
+        med = statistics.median(vs)
+        row = {"group": g, "rows": len(vs), "median": med,
+               "ratio": (med / overall) if overall else None}
+        if len(vs) < min_rows:
+            row["status"] = "thin"
+        else:
+            meds = [statistics.median(rng.choices(vs, k=len(vs))) for _ in range(boot)]
+            row["se"] = statistics.pstdev(meds)
+            row["p"] = sign_test_p(sum(v > overall for v in vs), sum(v < overall for v in vs))
+            tested.append(row)
+        out.append(row)
+    for row, q in zip(tested, bh_adjust([r["p"] for r in tested])):
+        row["q"] = q
+        row["status"] = "flagged" if q <= fdr else "ok"
+    return {"rows": len(allv), "overall_median": overall, "groups": out, "tested": len(tested),
+            "thin": sum(r["status"] == "thin" for r in out),
+            "flagged": [r["group"] for r in out if r["status"] == "flagged"],
+            "chance_hits_at_05": round(0.05 * len(tested), 1), "fdr": fdr}
+
+
+def cmd_groups(a) -> int:
+    r = groups(load(a.file), a.group, a.value, a.min_rows, a.fdr, a.boot, a.seed)
+    if a.json:
+        print(json.dumps(r, indent=2))
+    else:
+        print(f"{r['rows']} rows, overall median {r['overall_median']:g}; {r['tested']} groups tested, "
+              f"{r['thin']} thin (below {a.min_rows} rows, not tested)")
+        print(f"at p<0.05 uncorrected, about {r['chance_hits_at_05']} groups would pass by chance; "
+              f"flagged below use a false discovery rate of {a.fdr:g}")
+        for g in r["groups"]:
+            if g["status"] == "thin":
+                print(f"  {g['group']}: n {g['rows']} median {g['median']:g} [thin]")
+            else:
+                print(f"  {g['group']}: n {g['rows']} median {g['median']:g} ratio {g['ratio']:.3f} "
+                      f"se {g['se']:.3g} p {g['p']:.3g} q {g['q']:.3g} [{g['status']}]")
+    return 1 if r["flagged"] else 0
+
+
+def join_report(left: list[dict], right: list[dict], lkey: list[str], rkey: list[str],
+                expect: str | None = None, show: int = 5) -> dict:
+    def counts(rows, key):
+        c: dict[tuple, int] = {}
+        empty = 0
+        for r in rows:
+            k = tuple(norm(r.get(x)) for x in key)
+            if any(v == "" for v in k):
+                empty += 1
+                continue
+            c[k] = c.get(k, 0) + 1
+        return c, empty
+    lc, le = counts(left, lkey)
+    rc, re_ = counts(right, rkey)
+    ldup = {k: n for k, n in lc.items() if n > 1}
+    rdup = {k: n for k, n in rc.items() if n > 1}
+    shared = lc.keys() & rc.keys()
+    inner = sum(lc[k] * rc[k] for k in shared)
+    lab = lambda ks: ["|".join(k) for k in sorted(ks)[:show]]
+    need = {"one-to-one": (True, True), "many-to-one": (False, True), "one-to-many": (True, False)}
+    problems = []
+    if expect:
+        lu, ru = need[expect]
+        if lu and ldup:
+            problems.append(f"left has {len(ldup)} duplicate keys")
+        if ru and rdup:
+            problems.append(f"right has {len(rdup)} duplicate keys")
+    return {"left_rows": len(left), "right_rows": len(right), "left_empty_keys": le, "right_empty_keys": re_,
+            "left_duplicate_keys": len(ldup), "right_duplicate_keys": len(rdup),
+            "left_duplicate_sample": lab(ldup), "right_duplicate_sample": lab(rdup),
+            "left_only": len(lc.keys() - rc.keys()), "right_only": len(rc.keys() - lc.keys()),
+            "left_only_sample": lab(lc.keys() - rc.keys()), "right_only_sample": lab(rc.keys() - lc.keys()),
+            "shared_keys": len(shared), "inner_join_rows": inner,
+            "left_join_rows": inner + sum(n for k, n in lc.items() if k not in rc) + le,
+            "expect": expect, "problems": problems}
+
+
+def cmd_join(a) -> int:
+    lk = [k.strip() for k in a.key.split(",")]
+    rk = [k.strip() for k in a.right_key.split(",")] if a.right_key else lk
+    r = join_report(load(a.left), load(a.right), lk, rk, a.expect)
+    if a.json:
+        print(json.dumps(r, indent=2))
+    else:
+        print(f"left {r['left_rows']} rows, right {r['right_rows']} rows, {r['shared_keys']} shared keys")
+        print(f"inner join -> {r['inner_join_rows']} rows, left join -> {r['left_join_rows']} rows")
+        for side in ("left", "right"):
+            if r[f"{side}_duplicate_keys"]:
+                print(f"  {side}: {r[side + '_duplicate_keys']} duplicate keys, e.g. {', '.join(r[side + '_duplicate_sample'])}")
+            if r[f"{side}_empty_keys"]:
+                print(f"  {side}: {r[side + '_empty_keys']} rows with an empty key")
+            if r[f"{side}_only"]:
+                print(f"  {side} only: {r[side + '_only']} keys, e.g. {', '.join(r[side + '_only_sample'])}")
+        for pr in r["problems"]:
+            print(f"  FAIL {a.expect}: {pr}")
+    return 1 if r["problems"] else 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="dw.py", description=__doc__.split("\n")[0])
+    ap.add_argument("--encoding", default="utf-8-sig", help="text encoding of input files")
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("diff", help="change data capture between two snapshots")
     d.add_argument("old"); d.add_argument("new")
@@ -412,9 +577,27 @@ def main(argv=None) -> int:
     u.add_argument("--table", required=True)
     u.add_argument("--key", required=True, help="key column(s), comma separated")
     u.add_argument("--json", action="store_true")
+    g = sub.add_parser("groups", help="scan groups for medians that differ, with FDR correction")
+    g.add_argument("file")
+    g.add_argument("--group", required=True)
+    g.add_argument("--value", required=True)
+    g.add_argument("--min-rows", type=int, default=30)
+    g.add_argument("--fdr", type=float, default=0.10)
+    g.add_argument("--boot", type=int, default=1000)
+    g.add_argument("--seed", type=int, default=0)
+    g.add_argument("--json", action="store_true")
+    j = sub.add_parser("join", help="report key cardinality and row counts before a join")
+    j.add_argument("left"); j.add_argument("right")
+    j.add_argument("--key", required=True)
+    j.add_argument("--right-key")
+    j.add_argument("--expect", choices=["one-to-one", "many-to-one", "one-to-many"])
+    j.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+    global ENCODING
+    ENCODING = a.encoding
     try:
-        return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check}[a.cmd](a)
+        return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check,
+                "groups": cmd_groups, "join": cmd_join}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
