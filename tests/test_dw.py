@@ -1,6 +1,7 @@
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 import json
 import math
+import statistics
 import sys
 import tempfile
 import unittest
@@ -316,3 +317,80 @@ class BooksTenTests(unittest.TestCase):
             self.assertEqual(dw.main(["corr", tr, "--min", "0.9"]), 1)
             self.assertEqual(dw.main(["range", tr, nw, "--key", "id", "--json"]), 1)
             self.assertEqual(dw.main(["series", tr, "--time", "nope"]), 2)
+
+
+SCORED = [(0.9, 1), (0.8, 1), (0.7, 0), (0.6, 1), (0.5, 0), (0.4, 1), (0.3, 0), (0.2, 0), (0.1, 0), (0.05, 0)]
+
+
+def scored_rows(pairs=SCORED):
+    return [{"id": str(i), "score": str(s), "bought": str(y)} for i, (s, y) in enumerate(pairs)]
+
+
+class Books11Tests(unittest.TestCase):
+    def test_lift_planted_auc_and_best_cutoff(self):
+        r = dw.lift(scored_rows(), "score", "bought", [0.2], [10, -2, 0, 0], budget=4)
+        self.assertAlmostEqual(r["auc"], 21 / 24)
+        self.assertAlmostEqual(r["base_rate"], 0.4)
+        self.assertAlmostEqual(r["majority_accuracy"], 0.6)
+        self.assertEqual(r["depths"][0]["hits"], 2)
+        self.assertAlmostEqual(r["depths"][0]["lift"], 2.5)
+        self.assertEqual(r["best"]["cutoff"], 0.4)            # 4 hits, 2 false alarms: 36 / 10 rows
+        self.assertAlmostEqual(r["best"]["profit_per_row"], 3.6)
+        self.assertEqual(r["budget_cut"]["cutoff"], 0.6)      # best with at most 4 rows targeted
+        self.assertEqual(r["warnings"], [])
+
+    def test_lift_ties_cutoff_deploy_rate_and_double_count(self):
+        r = dw.lift(scored_rows([(0.3, 1), (0.3, 0), (0.1, 0), (0.2, 1)]), "score", "bought",
+                    benefit=[10, -2, -10, 0], deploy_rate=0.05)
+        self.assertAlmostEqual(r["auc"], (0.5 + 1 + 0 + 1) / 4)  # tie counts half
+        kinds = {w.split(":")[0] for w in r["warnings"]}
+        self.assertEqual(kinds, {"cutoff-0.5", "deploy-rate", "double-count"})
+        self.assertAlmostEqual(r["rate_used"], 0.05)
+
+    def test_drift_fixture(self):
+        old = [{"x": str(i), "y": str(i % 50), "c": "ab"[i % 2], "e": str(i)} for i in range(200)]
+        new = [{"x": str(i + 60), "y": str(i % 50), "c": "abz"[i % 3], "e": "" if i % 3 == 0 else str(i)}
+               for i in range(200)]
+        r = dw.drift(old, new)
+        cols = r["columns"]
+        self.assertGreater(cols["x"]["psi"], 0.2)
+        self.assertAlmostEqual(cols["x"]["shift_sd"], 60 / statistics.pstdev(range(200)))
+        self.assertLess(cols["y"]["psi"], 0.01)
+        self.assertEqual(cols["y"]["warn"], [])
+        self.assertEqual(cols["c"]["new_categories"], ["z"])
+        self.assertTrue(cols["e"]["warn"])
+        self.assertEqual(r["warnings"], 3)
+
+    def test_split_stable_when_rows_added(self):
+        rows = [{"id": str(i)} for i in range(500)]
+        a = dw.split(rows, ["id"], 0.2, "7")
+        b = dw.split(rows + [{"id": str(i)} for i in range(500, 900)] + [{"id": "3"}], ["id"], 0.2, "7")
+        before = {r["id"] for r in a["test"]}
+        after = {r["id"] for r in b["test"] if int(r["id"]) < 500}
+        self.assertEqual(before, after)
+        self.assertTrue(80 < len(a["test"]) < 120)
+        self.assertEqual(b["duplicate_keys"], 1)
+        self.assertNotEqual(before, {r["id"] for r in dw.split(rows, ["id"], 0.2, "8")["test"]})
+
+    def test_profile_pile_up_at_cap(self):
+        rows = [{"v": str(min(i * 7 % 101, 90))} for i in range(200)]
+        w = dw.profile(rows)["columns"]["v"]["warnings"]
+        self.assertTrue(any(x.startswith("pile-up:") and "max 90" in x for x in w), w)
+        clean = dw.profile([{"v": str(i)} for i in range(200)])["columns"]["v"]["warnings"]
+        self.assertFalse(any(x.startswith("pile-up:") for x in clean))
+
+    def test_cli_exit_codes_books11(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "s.csv"
+            dw.write_rows(str(f), scored_rows())
+            self.assertEqual(dw.main(["lift", str(f), "--score", "score", "--label", "bought",
+                                      "--benefit", "10,-2,0,0", "--budget", "4"]), 0)
+            self.assertEqual(dw.main(["lift", str(f), "--score", "score", "--label", "bought",
+                                      "--benefit", "1,2"]), 2)
+            self.assertEqual(dw.main(["drift", str(f), str(f)]), 0)
+            tr, te = Path(d) / "tr.csv", Path(d) / "te.csv"
+            self.assertEqual(dw.main(["split", str(f), "--key", "id", "--test", "0.3",
+                                      "--out-train", str(tr), "--out-test", str(te)]), 0)
+            self.assertEqual(len(dw.load(str(tr))) + len(dw.load(str(te))), 10)
+            self.assertEqual(dw.main(["split", str(f), "--key", "nope", "--out-train", str(tr),
+                                      "--out-test", str(te)]), 2)

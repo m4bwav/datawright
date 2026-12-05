@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261205-4 · 2026-12-05 · 0.8.0: dw.py lift, drift, split; profile pile-up (book round)
+- because: harvestwright books data-science-for-business-foster-provost, hands-on-machine-learning-with-scikit, interpretable-ai-building-explainable-machine-learning, weapons-of-math-destruction-cathy-o (Data Science for Business (Provost and Fawcett), Hands-On Machine Learning 3rd ed. (Geron), Interpretable AI (Thampi), Weapons of Math Destruction (O'Neil)); R-20261205-2
+- files: scripts/dw.py (lift, drift, split, profile pile-up warning), SKILL.md (description, Step 1, Step 4, Step 4b), README, .claude-plugin/plugin.json, tests/test_dw.py
+
+`lift` reports base rate, majority accuracy, rank-sum AUC with ties averaged, hit rate and lift by depth, and with a benefit matrix the expected profit per cut-off, the best cut-off and the best under a budget; it warns on a 0.5 cut-off that predicts nobody, a deploy rate unlike the file's and a matrix that counts a gain twice (Provost ch. 7-8). `drift` gives PSI over OLD's deciles, centre shift in OLD sd, new categories and empty-share change (Thampi ch. 1, Geron ch. 2). `split` is a stable hash split by key. `profile` warns on a pile-up at the exact max or min. SKILL.md: baselines beside every score, inputs known at decision time, selective labels, proxies, test set aside early, 95% interval, datasheet. Held-out fixture (capped column, drifted column, new category, scored file with a known best cut-off, snapshot pair with rows added): 0.7.0 catches 1/5 (new category, via range), 0.8.0 catches 5/5. Tests 29 to 35.
+
 ### C-20261205-3 · 2026-12-05 · 0.7.0: dw.py series, corr, range; Cohen's d (book round)
 - because: harvestwright books think-stats-allen-downey (Think Stats, Downey), applied-predictive-modeling (Applied Predictive Modeling, Kuhn and Johnson), interpretable-machine-learning-python-2nd (Interpretable Machine Learning with Python 2e, Masis), time-series-analysis-python-cookbook-engineering (Time Series Analysis with Python Cookbook 2e, Atwan)
 - files: scripts/dw.py (series, corr, range, compare Cohen's d and `< 1/N` p), SKILL.md (description, Step 1, Step 4b), README, tests/test_dw.py
