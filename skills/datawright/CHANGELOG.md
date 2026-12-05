@@ -4,6 +4,14 @@ Every change to [SKILL.md](SKILL.md) and its companions, newest first, each with
 
 Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (IDs or "user request"), `files:` (file and section), and a sentence on what changed. Cite section headings, not line numbers.
 
+<!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
+
+### C-20261204-7 · 2026-12-04 · 0.4.0: dw.py check and profile --schema-out
+- because: harvestwright ap-pandera (unionai-oss/pandera, pattern only), R-20261204-3
+- files: scripts/dw.py, SKILL.md (description, Step 1), README, RESEARCH.md, tests/test_dw.py
+
+`profile --schema-out` drafts a per-column schema; `check FILE --schema` validates all rules lazily with counts and sample keys, thin columns reported as thin. 3 tests. RESEARCH.md gains the dlt and pandera/great-expectations notes.
+
 ### C-20261204-6 · 2026-12-04 · Step 2: cross-source matching and enrichment rules
 - because: harvestwright fredy-fp-dedup, fredy-host-pacer, fredy-geocode-guard (orangecoding/fredy, ideas only)
 - files: SKILL.md (Step 2)

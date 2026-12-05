@@ -98,3 +98,37 @@ class UpsertTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
+class SchemaCheckTests(unittest.TestCase):
+    ROWS = [{"id": str(i), "price": str(10 + i), "cat": "abc"[i % 3]} for i in range(40)]
+
+    def test_profile_schema_out_then_check_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "a.csv"
+            src.write_text("id,price,cat\n" + "".join(f"{r['id']},{r['price']},{r['cat']}\n" for r in self.ROWS))
+            sch = Path(d) / "s.json"
+            self.assertEqual(dw.main(["profile", str(src), "--schema-out", str(sch)]), 0)
+            s = json.loads(sch.read_text())
+            self.assertTrue(s["columns"]["id"]["unique"])
+            self.assertEqual(s["columns"]["cat"]["allowed"], ["a", "b", "c"])
+            self.assertEqual(dw.main(["check", str(src), "--schema", str(sch)]), 0)
+
+    def test_planted_negative_and_new_category_fail_exactly(self):
+        s = dw.make_schema(self.ROWS)
+        s["columns"]["price"]["min"] = 0
+        s["columns"]["price"]["max"] = None
+        bad = [dict(r) for r in self.ROWS]
+        bad[3]["price"] = "-5"
+        bad[7]["cat"] = "z"
+        r = dw.check(bad, s, key=["id"])
+        got = sorted((f["column"], f["rule"], f["count"]) for f in r["failed"])
+        self.assertEqual(got, [("cat", "allowed", 1), ("price", "min", 1)])
+        self.assertEqual([f["sample"] for f in r["failed"] if f["rule"] == "min"], [["3"]])
+
+    def test_thin_column_reports_thin_not_pass(self):
+        rows = self.ROWS[:5]
+        r = dw.check(rows, dw.make_schema(rows), min_rows=30)
+        self.assertEqual(r["passed"], 0)
+        self.assertEqual(sorted(r["thin"]), ["cat", "id", "price"])
