@@ -18,12 +18,14 @@ Agents doing data work tend to make the same mistakes: they rewrite a whole tabl
 
 ## Install
 
+New to this? Start with [Getting started](https://github.com/m4bwav/datawright/wiki/Getting-Started): it walks through installing Python and the plugin, step by step per OS.
+
 ```
 claude plugin marketplace add m4bwav/datawright
 claude plugin install datawright@datawright
 ```
 
-The script needs Python 3.10 or later and nothing else. Other agents (Copilot, Codex, Cursor, Gemini CLI) can read `skills/datawright/SKILL.md` and run the script directly.
+The script needs [Python 3.10 or later](https://github.com/m4bwav/datawright/wiki/Install-Python) and nothing else. Other agents (Copilot, Codex, Cursor, Gemini CLI) can read `skills/datawright/SKILL.md` and run the script directly.
 
 ## Try it
 
