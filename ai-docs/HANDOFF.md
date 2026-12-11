@@ -1,5 +1,7 @@
 # Handoff: datawright
 
+State 2026-12-11: branch learnings-two-machine-run adds six lessons to skills/datawright/LEARNINGS.md (L-003 to L-008), in a pull request, not merged. No change to SKILL.md or dw.py, no version change. 39 unit tests pass. Possible builds they point to, none started: `dw.py join --weight COL` (rows and summed measure behind each unmatched key, largest first; L-003), an as-of field in the snapshot helper already listed under Next (L-004), and a tagged-run compare on top of `diff` (L-005).
+
 State 2026-12-05: branch books11 builds 0.8.0 (dw.py lift, drift, split; profile pile-up; SKILL.md Step 4/4b rules from Data Science for Business (Provost and Fawcett), Hands-On Machine Learning 3rd ed. (Geron), Interpretable AI (Thampi), Weapons of Math Destruction (O'Neil)). 39 unit tests pass (4 added for independent-review bugs: lift ties, label/score validation, drift unparsed share, one-class/no-shared-columns exits). Merged as PR #14 and released v0.8.0. Held-out fixture and measure script: technique-harvest/ai-docs/books/batch11-scratch (`python measure.py DW_PY`): 0.7.0 1/5, 0.8.0 5/5.
 
 State 2026-12-04: v0.3.1 public at m4bwav/datawright (MIT, wiki incl. Upsert page). Installed locally from the `datawright` marketplace (m4bwav/datawright). dw.py diff + profile + upsert (sqlite, keyed, idempotent), 9 unit tests pass. Evals: 21/21 (T-20261204-4, 7 cases x 3 runs, headless `claude -p`, incl. upsert action-2). Versions confirmed on PyPI: DuckDB 2.0.1, polars 2.2.0, deltalake 1.7.0 (R-20261204-2).

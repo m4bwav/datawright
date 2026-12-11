@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261211-1 · 2026-12-11 · Six lessons from a two-machine research run (no version change)
+- because: user request; L-003 to L-008
+- files: LEARNINGS.md (Active), evergreen.json (counts), ai-docs/HANDOFF.md, ai-docs/log
+
+Six lessons recorded from a run split between a hosted session with the repository and a PC with the data: count the measure behind unread categories (L-003), as-of dates per source and per column (L-004), rules in a file with tagged runs and a diff (L-005), licensed values as pass or fail with a scan before a merge (L-006), the repository as the channel between two machines (L-007), and a checked list of hosts that refuse scripts (L-008). SKILL.md and dw.py are unchanged; two possible commands are noted in the handoff.
+
 ### C-20261205-4 · 2026-12-05 · 0.8.0: dw.py lift, drift, split; profile pile-up (book round)
 - because: harvestwright books data-science-for-business-foster-provost, hands-on-machine-learning-with-scikit, interpretable-ai-building-explainable-machine-learning, weapons-of-math-destruction-cathy-o (Data Science for Business (Provost and Fawcett), Hands-On Machine Learning 3rd ed. (Geron), Interpretable AI (Thampi), Weapons of Math Destruction (O'Neil)); R-20261205-2
 - files: scripts/dw.py (lift, drift, split, profile pile-up warning), SKILL.md (description, Step 1, Step 4, Step 4b), README, .claude-plugin/plugin.json, tests/test_dw.py
