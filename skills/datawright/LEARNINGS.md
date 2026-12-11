@@ -6,6 +6,54 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-008 · 2026-12-11 · A source that refuses a script is out for every tool: keep a list the fetch step checks
+- Trigger: one research run of 2026-12-09 to 12-11 met about 25 hosts that turned a script or a fetch tool away. Before a list existed, helper sessions tried a browser tool, an unofficial copy and a content delivery address for the same pages.
+- Hypothesis: a refusal read as a technical fault invites a second route; read as the site's decision it ends the matter. A hold that lives in prose never reaches the brief a helper actually gets.
+- Rule: record the refusing host the same day in one list file; have the fetch step check every address against it before any request; try no other tool, cache, archive or mirror; name the step for a person instead. A hold covers the whole host until its owner narrows it.
+- Evidence: a private land-records project, 2026-12-11: a host list of 28 entries with a checker script and tests
+- Scope: global
+- Status: active · helpful 0 · harmful 0 · last_confirmed 2026-12-11
+
+### L-007 · 2026-12-11 · When the code session and the data sit on different machines, the repository is the only channel
+- Trigger: on 2026-12-11 a hosted session had the repository and web search but could not reach the data servers; a PC had the data and the licensed files. Eight request parts went across and came back in about four hours once the pattern settled. Before that, prompts that held state went stale after one commit, the hosted clone was shallow so a comparison with main failed, and its remote refs for the other side's branches were stale because the clone tracked only main.
+- Hypothesis: two sessions that cannot talk will each rebuild what the other has unless one written request and one written answer pass between them; anything that needs a person's hands gets found last unless it is named first.
+- Rule: the data machine pushes each dated snapshot to an orphan branch and its answers as files on its own branch; the code session writes one request file a day, parts lettered, and never edits the answers. Each side pushes only its own branch. Fetch the other side's branches by name and unshallow before comparing with main. Keep one standing prompt per job that holds no state. Say in the first message of a plan which steps only the data machine, or only a person, can do.
+- Evidence: a private land-records project, 2026-12-11: request file, standing prompt and eight answer notes
+- Scope: env:hosted-session
+- Status: active · helpful 0 · harmful 0 · last_confirmed 2026-12-11
+
+### L-006 · 2026-12-11 · Licensed values cross a boundary as pass or fail and a count, and a scan that errors has not run
+- Trigger: on 2026-12-11 research notes written beside a vendor-licensed workbook were merged into a shared history. The first scan for licensed figures, one long search pattern, stopped with an error and printed nothing, which looks the same as a clean result. Rewritten as a short script over the added lines of the diff, it gave 32 hits to read, none of them licensed. Seven files looked like whole-file changes until their line endings on the target branch were compared.
+- Hypothesis: an empty result and a failed command both print nothing; a merge is the last point where licensed data can still be kept out of a history.
+- Rule: a check against licensed data records pass or fail and the number of rows behind it, never the value. Before a merge, list every added line that holds a figure near a word for the licensed measure, read each hit and say what it is; treat an error or an empty run as not run. Compare line endings with the target branch before calling a file changed.
+- Evidence: a private land-records project, 2026-12-11: two merges scanned by script (32 hits and 3 hits read, none licensed); tests run on each merge result
+- Scope: global
+- Status: active · helpful 0 · harmful 0 · last_confirmed 2026-12-11
+
+### L-005 · 2026-12-11 · Keep the rules in a file, rerun them on a saved snapshot, and diff two tagged runs
+- Trigger: over 2026-12-10 and 12-11 the thresholds of a screening funnel changed more than once. They lived in script flags and in prose, so each change meant edits in several scripts, and nobody could say which rows a change had moved without reading two whole lists.
+- Hypothesis: when fetch, rules and output are one step, a rule change costs a fetch and its effect is invisible; split, the fetch is paid once and the effect is a diff.
+- Rule: fetch once into a dated snapshot. Keep every threshold in one dated rules file. Tag each run with its snapshot and its rules file, write its output under that tag, and `dw.py diff` two tagged outputs by key before anyone reads the new list: rows in, rows out, rows whose verdict moved.
+- Evidence: a private land-records project, 2026-12-11: a runner with a rules file and a run comparison, 15 tests
+- Scope: skill
+- Status: active · helpful 0 · harmful 0 · last_confirmed 2026-12-11
+
+### L-004 · 2026-12-11 · A fresh file can hold a stale column: record an as-of date per source and per column
+- Trigger: on 2026-12-11 one day of checking records turned up three stale facts inside sources that were themselves current: a case layer that still showed a decision as pending two years after it was made, a yearly layer whose older year gave an older class than the newest year for the same record, and a watch-list line that was true on the day it was written. A point lookup also placed one record in the wrong area until its outline was used. Each read as a present fact.
+- Hypothesis: a snapshot is dated by its fetch, but a column inside it can be loaded on its own schedule, and a derived list is true only on the day it was made.
+- Rule: store with each snapshot the source's own as-of date, and a separate one for any column or table with its own refresh. When two sources disagree, take the newest dated one and say which. Report "not covered after DATE", never "no change". Re-read any carried-over status at its source before it reaches a result.
+- Evidence: a private land-records project, 2026-12-11: vetting notes
+- Scope: skill
+- Status: active · helpful 0 · harmful 0 · last_confirmed 2026-12-11
+
+### L-003 · 2026-12-11 · Count the measure behind every category a rule table has never read
+- Trigger: on 2026-12-11 a filter keyed on a category label kept rows whose label was in a rule table and filed every other row as "check later". A hand count of the unread labels, weighted by the measure the work cared about instead of by rows, found one unread label that held a material amount and should have passed, and showed the rest held nothing worth a read. `dw.py join --expect many-to-one` reports unmatched keys as a count of keys ("left only: 1 keys"), which hides both cases.
+- Hypothesis: a key with no rule reads as "nothing there"; a count of keys or rows hides it when a few rows carry most of the measure.
+- Rule: after every load, list each key value that has no rule with its rows and its summed measure, largest first. Read the top ones before trusting the filter. Report the rest as unread, never as a fail or a pass.
+- Evidence: a private land-records project, 2026-12-11: a label census script with tests
+- Scope: skill
+- Status: active · helpful 0 · harmful 0 · last_confirmed 2026-12-11
+
 ### L-002 · 2026-12-04 · A description that names the CLI's subcommands lets the model skip the skill
 - Trigger: T-20261204-2; the model ran or reimplemented dw.py without loading SKILL.md, and a regression prompt missed 'fit a model to these values'
 - Hypothesis: a description that already says what the script does reads as enough; matching needs the user's words (regression, assessor, diff X by id)
