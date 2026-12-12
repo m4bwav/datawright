@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261212-2 · 2026-12-12 · 0.10.0: dw.py schema-diff; check pattern, required, min_rows, fresh, contract header (book round)
+- because: harvestwright book building-data-products-by-jean-georges (Building Data Products, Perrin)
+- files: scripts/dw.py (check, schema-diff), SKILL.md (description, Step 1), README, .claude-plugin/plugin.json, tests/test_dw.py
+
+`check` gains a per-column `pattern` with `max_invalid_share`, `required: false` for optional columns (a missing column already failed and still does), dataset rules `min_rows` and `fresh` (newest time in a column within `max_age_days`; unreadable times are skipped with a warning), and an optional header (id, version, status, owner, description) that turns on a warning for undescribed columns. A bad regex or an out-of-range share exits 2 naming the column. `schema-diff` labels changes major, minor or patch, suggests the next version and exits 1 on a major change. Before: a file with two malformed emails, a missing column, 40 of 100 required rows and data 2,511 days old failed 1 of 4 planted problems (the missing column); after: 4 of 4. Held-out schema pair (looser null share, tighter invalid share, required turned on, shorter freshness; not used while building): 4 of 4 changes labelled as expected, bump 3.0.1 to 4.0.0, and check under the new schema caught the three planted failures; the only miss was in the test's own expectation (fresh reported under its column name). The major/minor split follows the book's contract-versioning rule, unverified beyond these cases; a changed pattern counts as major because a wider regex cannot be proven. The SKILL.md paragraph on keeping superseded schemas and pinning versions is a book rule, unverified. Tests 49 to 55.
+
 ### C-20261212-1 · 2026-12-12 · 0.9.0: dw.py sim, calibrate, rate (book round)
 - because: harvestwright book measure-cybersecurity-risk-2nd (How to Measure Anything in Cybersecurity Risk 2e, Hubbard and Seiersen)
 - files: scripts/dw.py (sim, calibrate, rate), SKILL.md (description, new Step 4c), README, .claude-plugin/plugin.json, tests/test_dw.py

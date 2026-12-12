@@ -2,6 +2,7 @@
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 # harvestwright: book elements-of-statistical-learning, islp-website, statistical-rethinking, python-for-data-analysis (Hastie et al.; James et al.; McElreath; McKinney) - 2026-12-04
 # harvestwright: book measure-cybersecurity-risk-2nd (Hubbard and Seiersen) - 2026-12-12
+# harvestwright: book building-data-products-by-jean-georges (Building Data Products, Perrin) - 2026-12-12
 # harvestwright: book data-science-for-business-foster-provost, hands-on-machine-learning-with-scikit, interpretable-ai-building-explainable-machine-learning, weapons-of-math-destruction-cathy-o (Provost and Fawcett; Geron; Thampi; O'Neil) - 2026-12-05
 """dw.py - datawright helpers, standard library only.
 
@@ -24,6 +25,20 @@
       column/rule with its count and sample keys (row numbers by default).
       Columns with fewer than --min-rows non-null values report "thin".
       Exit 0 = pass, 1 = a rule failed, 2 = usage or input error.
+      Column rules: type, nullable, unique, min, max, allowed, max_null_share,
+      pattern (full-match regex) with max_invalid_share (default 0), and
+      required (default true; false lets the column be absent). Dataset
+      rules under "dataset": min_rows, fresh {column, max_age_days}. An
+      optional header (id, version, status, owner, description) turns on
+      a warning for columns without a "description".
+
+  dw.py schema-diff OLD.json NEW.json [--json]
+      Label each change between two schema versions major (removed or
+      retyped column, narrowed min/max/allowed, nullable or required turned
+      off/on, tighter share or dataset rule, changed pattern), minor (new
+      column or rule, loosened rule) or patch (description, tags, header
+      text), and suggest the version bump.
+      Exit 0 = no major change, 1 = a major change, 2 = usage or input error.
 
   dw.py upsert FILE DB --table T --key COL [--json]
       Insert or update FILE's rows into a sqlite table by key. Creates the
@@ -123,9 +138,11 @@ import hashlib
 import json
 import math
 import random
+import re
 import sqlite3
 import statistics
 import sys
+import time
 from pathlib import Path
 
 ENCODING = "utf-8-sig"
@@ -353,12 +370,77 @@ def make_schema(rows: list[dict], min_rows: int = 30) -> dict:
     return sch
 
 
+HEADER = ("id", "version", "status", "owner", "description")
+
+
+def share_of(rule: dict, k: str, where: str) -> float | None:
+    v = rule.get(k)
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 1:
+        raise ValueError(f"{where}: {k} must be a number from 0 to 1, got {v!r}")
+    return float(v)
+
+
+def compile_patterns(schema: dict) -> dict:
+    out = {}
+    for c, rule in schema.get("columns", {}).items():
+        if rule.get("pattern") is not None:
+            try:
+                out[c] = re.compile(str(rule["pattern"]))
+            except re.error as e:
+                raise ValueError(f"column {c}: bad pattern {rule['pattern']!r}: {e}") from None
+    return out
+
+
 def check(rows: list[dict], schema: dict, min_rows: int = 30, key: list[str] | None = None,
-          show: int = 5) -> dict:
+          show: int = 5, now: float | None = None) -> dict:
     def label(n, r):
         return "|".join(norm(r.get(k)) for k in key) if key else str(n + 1)
-    out = {"rows": len(rows), "failed": [], "thin": [], "passed": 0}
+    out = {"rows": len(rows), "failed": [], "thin": [], "passed": 0, "warnings": []}
+    pats = compile_patterns(schema)
+    if any(h in schema for h in HEADER):
+        out["header"] = {h: schema[h] for h in HEADER if h in schema}
+        undescribed = [c for c, rule in schema.get("columns", {}).items()
+                       if not str(rule.get("description") or "").strip()]
+        if undescribed:
+            out["warnings"].append(f"{len(undescribed)} column(s) without a description: {', '.join(undescribed)}")
+    ds = schema.get("dataset") or {}
+    if ds.get("min_rows") is not None:
+        need = ds["min_rows"]
+        if isinstance(need, bool) or not isinstance(need, int) or need < 0:
+            raise ValueError(f"dataset: min_rows must be a whole number >= 0, got {need!r}")
+        if len(rows) < need:
+            out["failed"].append({"column": "(dataset)", "rule": "min_rows", "count": len(rows),
+                                  "sample": [f"{len(rows)} rows < {need}"]})
+    if ds.get("fresh"):
+        fr = ds["fresh"]
+        col, age = fr.get("column"), fr.get("max_age_days")
+        if not col or isinstance(age, bool) or not isinstance(age, (int, float)) or not 0 <= age < 1e6:
+            raise ValueError(f"dataset: fresh needs a column and max_age_days from 0 to 1e6, got {fr!r}")
+        times, skipped = [], 0
+        for r in rows:
+            v = r.get(col)
+            if is_null(v):
+                continue
+            t = parse_time(v)
+            if t is None:
+                skipped += 1
+            else:
+                times.append(t[0])
+        if skipped:
+            out["warnings"].append(f"fresh: {skipped} value(s) in {col} not readable as a time, skipped")
+        ref = time.time() if now is None else now
+        if not times:
+            out["failed"].append({"column": col, "rule": "fresh", "count": 0, "sample": ["no readable times"]})
+        elif (ref - max(times)) / 86400 > age:
+            newest = datetime.fromtimestamp(max(times), timezone.utc).strftime("%Y-%m-%d")
+            out["failed"].append({"column": col, "rule": "fresh", "count": 1,
+                                  "sample": [f"newest {newest}, {(ref - max(times)) / 86400:.1f} days > {age:g}"]})
     for c, rule in schema.get("columns", {}).items():
+        if rows and rule.get("required") is False and all(c not in r for r in rows):
+            out["passed"] += 1
+            continue
         vals = [(n, r, r.get(c)) for n, r in enumerate(rows)]
         present = [(n, r, v) for n, r, v in vals if not is_null(v)]
         bad = {}
@@ -370,7 +452,7 @@ def check(rows: list[dict], schema: dict, min_rows: int = 30, key: list[str] | N
             for n, r, v in vals:
                 if is_null(v):
                     hit("not_null", n, r)
-        share = rule.get("max_null_share")
+        share = share_of(rule, "max_null_share", f"column {c}")
         if share is not None and vals and (len(vals) - len(present)) / len(vals) > share:
             for n, r, v in vals:
                 if is_null(v):
@@ -390,6 +472,12 @@ def check(rows: list[dict], schema: dict, min_rows: int = 30, key: list[str] | N
             for n, r, v in present:
                 if norm(v) not in ok:
                     hit("allowed", n, r)
+        if c in pats:
+            inv = [(n, r) for n, r, v in present if not pats[c].fullmatch(str(v).strip())]
+            limit = share_of(rule, "max_invalid_share", f"column {c}") or 0.0
+            if present and len(inv) / len(present) > limit:
+                for n, r in inv:
+                    hit("pattern", n, r)
         if rule.get("unique"):
             seen = {}
             for n, r, v in present:
@@ -539,7 +627,119 @@ def cmd_check(a) -> int:
             print(f"  FAIL {f['column']}.{f['rule']}: {f['count']} rows, e.g. {', '.join(f['sample'])}")
         for c in r["thin"]:
             print(f"  thin {c}")
+        for w in r["warnings"]:
+            print(f"  warn {w}")
     return 1 if r["failed"] else 0
+
+
+LEVELS = {"major": 3, "minor": 2, "patch": 1}
+
+
+def schema_diff(old: dict, new: dict) -> dict:
+    ch = []
+
+    def add(level, where, what):
+        ch.append({"level": level, "where": where, "change": what})
+
+    def bound(where, k, a, b, tighter):
+        if a == b:
+            return
+        if b is None:
+            add("minor", where, f"{k} {a} removed")
+        elif a is None or tighter(a, b):
+            add("major", where, f"{k} {a} -> {b}")
+        else:
+            add("minor", where, f"{k} {a} -> {b}")
+    for h in HEADER + ("tags",):
+        if h != "version" and old.get(h) != new.get(h):
+            add("patch", "(header)", f"{h} changed")
+    oc, nc = old.get("columns", {}), new.get("columns", {})
+    for c in oc:
+        if c not in nc:
+            add("major", c, "column removed")
+    for c in nc:
+        if c not in oc:
+            add("minor", c, "column added")
+    for c in oc:
+        if c not in nc:
+            continue
+        a, b = oc[c], nc[c]
+        if a.get("type") != b.get("type"):
+            add("major", c, f"type {a.get('type')} -> {b.get('type')}")
+        if a.get("nullable") is not False and b.get("nullable") is False:
+            add("major", c, "nullable turned off")
+        elif a.get("nullable") is False and b.get("nullable") is not False:
+            add("minor", c, "nullable turned on")
+        if a.get("required") is False and b.get("required") is not False:
+            add("major", c, "required turned on")
+        elif a.get("required") is not False and b.get("required") is False:
+            add("minor", c, "required turned off")
+        if bool(a.get("unique")) != bool(b.get("unique")):
+            add("minor", c, "unique " + ("added" if b.get("unique") else "removed"))
+        bound(c, "min", a.get("min"), b.get("min"), lambda x, y: y > x)
+        bound(c, "max", a.get("max"), b.get("max"), lambda x, y: y < x)
+        bound(c, "max_null_share", a.get("max_null_share"), b.get("max_null_share"), lambda x, y: y < x)
+        if "pattern" in a and "pattern" in b:
+            bound(c, "max_invalid_share", a.get("max_invalid_share") or 0.0, b.get("max_invalid_share") or 0.0,
+                  lambda x, y: y < x)
+        al, bl = a.get("allowed"), b.get("allowed")
+        if al != bl:
+            if bl is None:
+                add("minor", c, "allowed set removed")
+            elif al is None:
+                add("major", c, "allowed set added")
+            else:
+                gone = sorted({norm(v) for v in al} - {norm(v) for v in bl})
+                more = sorted({norm(v) for v in bl} - {norm(v) for v in al})
+                if gone:
+                    add("major", c, f"allowed narrowed, dropped {', '.join(gone)}")
+                if more:
+                    add("minor", c, f"allowed widened, added {', '.join(more)}")
+        if a.get("pattern") != b.get("pattern"):
+            if a.get("pattern") is None:
+                add("minor", c, "pattern added")
+            elif b.get("pattern") is None:
+                add("minor", c, "pattern removed")
+            else:
+                add("major", c, "pattern changed (cannot prove it is wider)")
+        for k in ("description", "tags"):
+            if a.get(k) != b.get(k):
+                add("patch", c, f"{k} changed")
+    od, nd = old.get("dataset") or {}, new.get("dataset") or {}
+    bound("(dataset)", "min_rows", od.get("min_rows"), nd.get("min_rows"), lambda x, y: y > x)
+    of, nf = od.get("fresh") or {}, nd.get("fresh") or {}
+    if of and nf and of.get("column") != nf.get("column"):
+        add("major", "(dataset)", f"fresh column {of.get('column')} -> {nf.get('column')}")
+    bound("(dataset)", "fresh.max_age_days", of.get("max_age_days"), nf.get("max_age_days"), lambda x, y: y < x)
+    level = max((LEVELS[x["level"]] for x in ch), default=0)
+    bump = {3: "major", 2: "minor", 1: "patch", 0: "none"}[level]
+    out = {"changes": ch, "bump": bump, "old_version": old.get("version"), "new_version": new.get("version")}
+    m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(old.get("version") or ""))
+    if m and level:
+        x, y, z = map(int, m.groups())
+        out["suggested"] = {3: f"{x + 1}.0.0", 2: f"{x}.{y + 1}.0", 1: f"{x}.{y}.{z + 1}"}[level]
+    return out
+
+
+def cmd_schema_diff(a) -> int:
+    def read(path):
+        d = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        if not isinstance(d, dict) or not isinstance(d.get("columns", {}), dict):
+            raise ValueError(f"{path}: expected a schema object with a columns map")
+        return d
+    r = schema_diff(read(a.old), read(a.new))
+    if a.json:
+        print(json.dumps(r, indent=2))
+    else:
+        for x in sorted(r["changes"], key=lambda x: -LEVELS[x["level"]]):
+            print(f"  {x['level']:5} {x['where']}: {x['change']}")
+        line = f"bump: {r['bump']}"
+        if r.get("suggested"):
+            line += f" ({r['old_version']} -> {r['suggested']})"
+            if r.get("new_version") and str(r["new_version"]).lstrip("v") != r["suggested"]:
+                line += f"; NEW says {r['new_version']}"
+        print(f"{len(r['changes'])} change(s); {line}")
+    return 1 if r["bump"] == "major" else 0
 
 
 def sign_test_p(above: int, below: int) -> float:
@@ -1653,6 +1853,10 @@ def main(argv=None) -> int:
     k.add_argument("--key", help="key column(s) for sample labels (default: row number)")
     k.add_argument("--show", type=int, default=5)
     k.add_argument("--json", action="store_true")
+    sd = sub.add_parser("schema-diff", help="label schema changes major/minor/patch and suggest a bump")
+    sd.add_argument("old")
+    sd.add_argument("new")
+    sd.add_argument("--json", action="store_true")
     u = sub.add_parser("upsert", help="insert or update rows into sqlite by key")
     u.add_argument("file"); u.add_argument("db")
     u.add_argument("--table", required=True)
@@ -1746,6 +1950,7 @@ def main(argv=None) -> int:
     ENCODING = a.encoding
     try:
         return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check,
+                "schema-diff": cmd_schema_diff,
                 "groups": cmd_groups, "join": cmd_join, "compare": cmd_compare,
                 "series": cmd_series, "corr": cmd_corr, "range": cmd_range,
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,

@@ -34,6 +34,7 @@ The script needs [Python 3.10 or later](https://github.com/m4bwav/datawright/wik
 python skills/datawright/scripts/dw.py diff old.csv new.json --key id [--fields price,owner] [--move 0.10] [--json]
 python skills/datawright/scripts/dw.py profile data.csv [--min-rows 30] [--schema-out schema.json]
 python skills/datawright/scripts/dw.py check new.csv --schema schema.json [--key id] [--json]
+python skills/datawright/scripts/dw.py schema-diff schema-1.0.0.json schema-1.1.0.json [--json]
 python skills/datawright/scripts/dw.py upsert new.csv store.db --table items --key id [--json]
 python skills/datawright/scripts/dw.py groups sales.csv --group zone --value ratio [--min-rows 30] [--fdr 0.10]
 python skills/datawright/scripts/dw.py join parcels.csv zones.csv --key zone --expect many-to-one
@@ -50,7 +51,7 @@ python skills/datawright/scripts/dw.py rate --hits 0 --misses 20
 python skills/datawright/scripts/dw.py --encoding cp1252 profile export.csv
 ```
 
-`diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it; `check` exits 1 when any schema rule fails. Numbers compare by value, so `101` and `101.0` are the same.
+`diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it; `check` exits 1 when any schema rule fails (column rules include `pattern`, `required`, and dataset rules `min_rows` and `fresh`); `schema-diff` exits 1 when a schema change is major. Numbers compare by value, so `101` and `101.0` are the same.
 
 ## Keeping current
 
