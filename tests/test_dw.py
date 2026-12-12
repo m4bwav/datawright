@@ -509,3 +509,88 @@ class CalibrateRateTests(unittest.TestCase):
         self.assertAlmostEqual(r["P95"], 1 - 0.05 ** (1 / 21), places=4)
         self.assertAlmostEqual(r["succession"], 1 / 22)
         self.assertEqual(dw.main(["rate", "--hits", "1", "--misses", "2", "--prior-lo", "0.5", "--prior-hi", "0.2"]), 2)
+
+
+class ContractTests(unittest.TestCase):
+    ROWS = [{"id": str(i), "email": ("bad" if i in (3, 7) else f"u{i}@x.org"), "day": f"2020-01-{1 + i % 28:02d}"}
+            for i in range(40)]
+    NOW = 1580515200.0  # 2020-02-01 UTC
+
+    def rules(self, r):
+        return {(f["column"], f["rule"]) for f in r["failed"]}
+
+    def test_pattern_share_required_min_rows_fresh(self):
+        sch = {"columns": {"email": {"type": "text", "pattern": r"[^@\s]+@[^@\s]+\.\w+"},
+                           "zip": {"type": "text", "required": True}, "opt": {"required": False}},
+               "dataset": {"min_rows": 100, "fresh": {"column": "day", "max_age_days": 2}}}
+        r = dw.check(self.ROWS, sch, now=self.NOW)
+        self.assertEqual(self.rules(r), {("email", "pattern"), ("zip", "missing"),
+                                         ("(dataset)", "min_rows"), ("day", "fresh")})
+        sch["columns"]["email"]["max_invalid_share"] = 0.05
+        sch["dataset"] = {"min_rows": 40, "fresh": {"column": "day", "max_age_days": 5}}
+        del sch["columns"]["zip"]
+        r = dw.check(self.ROWS, sch, now=self.NOW)
+        self.assertEqual(r["failed"], [])
+        self.assertEqual(r["warnings"], [])
+
+    def test_bad_regex_and_share_are_input_errors(self):
+        with self.assertRaisesRegex(ValueError, "column email"):
+            dw.check(self.ROWS, {"columns": {"email": {"pattern": "(["}}})
+        with self.assertRaisesRegex(ValueError, "max_invalid_share"):
+            dw.check(self.ROWS, {"columns": {"email": {"pattern": ".*", "max_invalid_share": 2}}})
+        with self.assertRaises(ValueError):
+            dw.check(self.ROWS, {"columns": {}, "dataset": {"min_rows": -1}})
+
+    def test_header_turns_on_description_warning_and_unreadable_times_warn(self):
+        rows = self.ROWS + [{"id": "x", "email": "a@b.co", "day": "soon"}]
+        sch = {"columns": {"id": {"description": "row id"}, "email": {}},
+               "dataset": {"fresh": {"column": "day", "max_age_days": 30}}}
+        self.assertEqual(dw.check(rows, sch, now=self.NOW)["warnings"][-1:],
+                         ["fresh: 1 value(s) in day not readable as a time, skipped"])
+        sch["version"] = "1.0.0"
+        w = dw.check(rows, sch, now=self.NOW)["warnings"]
+        self.assertIn("1 column(s) without a description: email", w)
+
+    def test_schema_diff_levels_and_bump(self):
+        old = {"version": "1.2.3", "columns": {"a": {"type": "number", "min": 0, "max": 10},
+                                               "b": {"type": "text", "allowed": ["x", "y"]}}}
+        new = json.loads(json.dumps(old))
+        new["columns"]["a"]["description"] = "amount"
+        self.assertEqual((dw.schema_diff(old, new)["bump"], dw.schema_diff(old, new)["suggested"]), ("patch", "1.2.4"))
+        new["columns"]["c"] = {"type": "text"}
+        new["columns"]["a"]["max"] = 20
+        self.assertEqual(dw.schema_diff(old, new)["suggested"], "1.3.0")
+        new["columns"]["b"]["allowed"] = ["x"]
+        r = dw.schema_diff(old, new)
+        self.assertEqual((r["bump"], r["suggested"]), ("major", "2.0.0"))
+        self.assertEqual(dw.schema_diff(old, old)["bump"], "none")
+
+    def test_schema_diff_cli_exit_codes(self):
+        with tempfile.TemporaryDirectory() as d:
+            o, n = Path(d, "o.json"), Path(d, "n.json")
+            o.write_text(json.dumps({"columns": {"a": {"type": "number"}}}))
+            n.write_text(json.dumps({"columns": {"a": {"type": "number"}, "b": {}}}))
+            self.assertEqual(dw.main(["schema-diff", str(o), str(n), "--json"]), 0)
+            self.assertEqual(dw.main(["schema-diff", str(n), str(o)]), 1)
+            n.write_text("[1]")
+            self.assertEqual(dw.main(["schema-diff", str(o), str(n)]), 2)
+
+    def test_held_out_schema_pair(self):
+        # built after the rules were written; not used while building
+        old = {"version": "3.0.1", "dataset": {"min_rows": 10, "fresh": {"column": "t", "max_age_days": 7}},
+               "columns": {"s": {"type": "text", "nullable": True, "max_null_share": 0.2},
+                           "z": {"type": "text", "pattern": r"\d{5}", "max_invalid_share": 0.1, "required": False}}}
+        new = json.loads(json.dumps(old))
+        new["columns"]["s"]["max_null_share"] = 0.3      # looser: minor
+        new["columns"]["z"]["max_invalid_share"] = 0.0   # tighter: major
+        new["columns"]["z"]["required"] = True           # major
+        new["dataset"]["fresh"]["max_age_days"] = 1      # major
+        r = dw.schema_diff(old, new)
+        got = sorted((x["where"], x["level"]) for x in r["changes"])
+        self.assertEqual(got, [("(dataset)", "major"), ("s", "minor"), ("z", "major"), ("z", "major")])
+        self.assertEqual(r["suggested"], "4.0.0")
+        rows = [{"s": "", "t": str(int(self.NOW) - 3 * 86400), "z": "7870" + str(i % 10)} for i in range(9)]
+        rows.append({"s": "a", "t": "", "z": "ABCDE"})
+        f = self.rules(dw.check(rows, new, min_rows=1, now=self.NOW))
+        self.assertEqual(f, {("s", "max_null_share"), ("z", "pattern"), ("t", "fresh")})
+        self.assertEqual(self.rules(dw.check(rows, old, min_rows=1, now=self.NOW)), {("s", "max_null_share")})
