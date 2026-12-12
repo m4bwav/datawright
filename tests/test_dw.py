@@ -463,6 +463,12 @@ class SimTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 dw.simulate(LOGS, bad, n=100)
 
+    def test_huge_constant_power_fails_fast(self):
+        t = __import__("time").time()
+        with self.assertRaises(ValueError):
+            dw.simulate(LOGS, "10**10**10", n=50)
+        self.assertLess(__import__("time").time() - t, 5)
+
     def test_bad_rows_skipped_and_flags_checked(self):
         rows = LOGS + [{"name": "w", "dist": "lognormal", "lo": "0", "hi": "5"},
                        {"name": "v", "dist": "normal", "lo": "5", "hi": "1"},

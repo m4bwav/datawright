@@ -1377,6 +1377,7 @@ def safe_expr(expr: str, names: set):
         raise ValueError(f"--expr does not parse: {e.msg}") from None
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            node.value = float(node.value)  # float math overflows fast; int powers like 10**10**10 would hang
             continue
         if isinstance(node, ast.Name):
             if node.id not in names:
