@@ -428,3 +428,78 @@ class Books11ReviewFixes(unittest.TestCase):
             dw.write_rows(str(a), old)
             dw.write_rows(str(b), [{"y": "1"}])
             self.assertEqual(dw.main(["drift", str(a), str(b)]), 2)
+
+
+# harvestwright: book measure-cybersecurity-risk-2nd (Hubbard and Seiersen) - 2026-12-12
+LOGS = [{"name": "x", "dist": "lognormal", "lo": "10", "hi": "100"},
+        {"name": "y", "dist": "lognormal", "lo": "2", "hi": "8"}]
+
+
+class SimTests(unittest.TestCase):
+    def test_product_of_lognormals_median_within_2_percent(self):
+        r = dw.simulate(LOGS, "x*y", n=20000, seed=0)
+        analytic = math.sqrt(10 * 100) * math.sqrt(2 * 8)
+        self.assertLess(abs(r["percentiles"]["P50"] / analytic - 1), 0.02)
+        self.assertAlmostEqual(r["at_input_medians"], analytic, places=6)
+        self.assertIsNotNone(r["flaw_gap"])
+
+    def test_planted_range_puts_5_percent_past_each_bound(self):
+        for dist in ("lognormal", "normal"):
+            r = dw.simulate([{"name": "x", "dist": dist, "lo": "10", "hi": "100"}], "x", n=40000, seed=1)
+            self.assertAlmostEqual(r["percentiles"]["P5"], 10, delta=1.0)
+            self.assertAlmostEqual(r["percentiles"]["P95"], 100, delta=4.0)
+
+    def test_held_out_residual_shows_flaw_of_averages(self):
+        rows = [{"name": "rent", "dist": "uniform", "lo": "1500", "hi": "2500"},
+                {"name": "vacancy", "dist": "beta", "lo": "0.03", "hi": "0.12"},
+                {"name": "cap", "dist": "beta", "lo": "0.05", "hi": "0.08"},
+                {"name": "cost", "dist": "normal", "lo": "150000", "hi": "250000"}]
+        r = dw.simulate(rows, "rent*12*(1-vacancy)/cap - cost", n=20000, seed=0, over=[0])
+        self.assertGreater(r["flaw_gap"], 0.02)  # division by cap: value at mean inputs is low
+        self.assertGreater(r["exceed"][0]["p"], 0.9)
+
+    def test_expr_rejects_anything_but_arithmetic(self):
+        for bad in ("__import__('os')", "x.real", "[x]", "x if y else 1", "z*2", "lambda: 1"):
+            with self.assertRaises(ValueError):
+                dw.simulate(LOGS, bad, n=100)
+
+    def test_bad_rows_skipped_and_flags_checked(self):
+        rows = LOGS + [{"name": "w", "dist": "lognormal", "lo": "0", "hi": "5"},
+                       {"name": "v", "dist": "normal", "lo": "5", "hi": "1"},
+                       {"name": "u", "dist": "binary", "p": "1.5"},
+                       {"name": "t", "dist": "normal", "lo": "nan", "hi": "1"}]
+        r = dw.simulate(rows, "x+y", n=200)
+        self.assertEqual(len(r["skipped_rows"]), 4)
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "r.csv"
+            dw.write_rows(str(f), LOGS)
+            self.assertEqual(dw.main(["sim", str(f), "--expr", "x", "--n", "5"]), 2)
+            self.assertEqual(dw.main(["sim", str(f), "--expr", "x", "--tol", "2"]), 2)
+            self.assertEqual(dw.main(["sim", str(f), "--expr", "x", "--over", "inf"]), 2)
+
+
+class CalibrateRateTests(unittest.TestCase):
+    def test_narrow_ranges_read_overconfident(self):
+        rows = [{"lo": "0", "hi": "10", "actual": str(5 if i < 12 else 50)} for i in range(20)]
+        r = dw.calibrate(rows)
+        self.assertEqual(r["intervals"]["hits"], 12)
+        self.assertTrue(r["intervals"]["label"].startswith("overconfident"))
+        good = [{"lo": "0", "hi": "10", "actual": str(5 if i < 18 else 50)} for i in range(20)]
+        self.assertTrue(dw.calibrate(good)["intervals"]["label"].startswith("consistent"))
+
+    def test_brier_and_overconfident_probabilities(self):
+        rows = [{"p": "0.95", "outcome": str(int(i % 2 == 0))} for i in range(40)] + [{"x": "1"}]
+        r = dw.calibrate(rows)
+        self.assertAlmostEqual(r["probabilities"]["brier"], (0.05 ** 2 + 0.95 ** 2) / 2)
+        self.assertEqual(r["probabilities"]["label"], "overconfident")
+        self.assertEqual(r["skipped_rows"], 1)
+
+    def test_binomial_p_is_exact(self):
+        self.assertAlmostEqual(dw.binom_two_sided(5, 10, 0.5), 1.0)
+        self.assertAlmostEqual(dw.binom_two_sided(0, 10, 0.5), 2 / 1024)
+
+    def test_rate_posterior_and_succession(self):
+        r = dw.rate(0, 20)
+        self.assertAlmostEqual(r["P95"], 1 - 0.05 ** (1 / 21), places=4)
+        self.assertAlmostEqual(r["succession"], 1 / 22)
+        self.assertEqual(dw.main(["rate", "--hits", "1", "--misses", "2", "--prior-lo", "0.5", "--prior-hi", "0.2"]), 2)

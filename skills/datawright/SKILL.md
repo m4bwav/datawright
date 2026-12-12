@@ -1,6 +1,6 @@
 ---
 name: datawright
-description: "Data engineering and data science on one machine: diff snapshots by key, process only new or changed rows, upsert, profile or schema-check a CSV or JSON file, pick DuckDB or sqlite over Spark. Holds the bundled dw.py (diff, profile, check, upsert, series, corr, range, lift, drift, split): load it before hand-writing that code. Use on 'what changed since last pull', 'diff old.csv and new.csv by id', 'diff these two exports', 'profile this CSV', 'is this column trustworthy', 'build a small pipeline', 'should I use Spark', 'fit a regression or model to assessor values, estimates or scores', 'find underpriced items', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
+description: "Data engineering and data science on one machine: diff snapshots by key, process only new or changed rows, upsert, profile or schema-check a CSV or JSON file, pick DuckDB or sqlite over Spark. Holds the bundled dw.py (diff, profile, check, upsert, series, corr, range, lift, drift, split, sim, calibrate, rate): load it before hand-writing that code. Use on 'what changed since last pull', 'diff old.csv and new.csv by id', 'diff these two exports', 'profile this CSV', 'is this column trustworthy', 'build a small pipeline', 'should I use Spark', 'fit a regression or model to assessor values, estimates or scores', 'find underpriced items', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
 metadata:
   version: "0.1.0"
 ---
@@ -67,6 +67,14 @@ For each input, ask whether it is known at decision time; a field filled in late
 - Comparing two groups (an A/B split, before/after, two zones): `DW compare FILE --group COL --value COL [--ratio 50:50] [--key unit] [--stat median]`. `--ratio` parts follow the group names in alphabetical order. It first tests the group sizes against the planned split (sample ratio mismatch, p < 0.001) and counts keys found in both groups; either one makes the result untrustworthy (exit 1), so find the cause before reading any difference. Then it gives the difference, a bootstrap 95% interval, a permutation p and Cohen's d (difference in pooled standard deviations: the size, which p is not). A non-significant result is "inconclusive", never "no effect". Fix the smallest difference worth acting on before looking, do not stop the moment p dips under 0.05, and do not pool periods run at different splits.
 - A surprising number (a huge lift, a group far from the rest) is more often a bug than a finding: check for duplicate rows, missing rows and a changed definition before writing it up. Top groups on thin counts fall back toward the middle on the next pull.
 - Scanning many groups or columns for hits (underpriced zones, unusual parcels): `DW groups FILE --group COL --value COL [--min-rows 30] [--fdr 0.10]`. It tests each group's median against the overall median with an exact sign test, corrects across groups (Benjamini-Hochberg), gives each a bootstrap standard error, never tests thin groups, and prints how many hits chance alone would give at p < 0.05. Report flagged groups with their q-values; a raw ratio past a cut-off is not a finding. The sign test is cautious: in an independent check a 25 percent shift in 60 rows was missed on 3 of 9 seeds, so an unflagged group is "not shown", never "no difference". It also reports rows skipped for a non-numeric value or empty group.
+
+## Step 4c: estimates from ranges
+
+- Bounds before a point estimate: write each unknown as a 90% range (lo, hi) first, so the first number said does not anchor the rest.
+- `DW sim RANGES.csv --expr "rent*12*(1-vac)/cap - cost" [--over 0] [--seed S]` runs a Monte Carlo over those ranges (lognormal, normal, uniform, beta, binary) and prints percentiles, P(result > X) and the formula at input means beside the simulated mean: a gap there is the flaw of averages. Exit 1 when a second seed moves the tails past `--tol`; raise `--n`.
+- `DW calibrate FILE` scores past estimates: lo,hi,actual rows give the hit rate against 90% with an exact binomial p; p,outcome rows give the Brier score. Fix overconfidence before trusting anyone's ranges.
+- `DW rate --hits H --misses M [--prior-lo L --prior-hi U]` gives a beta interval for a rate seen only a few times, instead of calling it thin.
+- Value of information before more data: name the decision, estimate chance of being wrong times the cost of being wrong, and stop collecting once a lookup costs more than that (Hubbard and Seiersen; book rule, unverified).
 
 ## Step 5: light tools first
 

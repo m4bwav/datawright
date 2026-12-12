@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261212-1 · 2026-12-12 · 0.9.0: dw.py sim, calibrate, rate (book round)
+- because: harvestwright book measure-cybersecurity-risk-2nd (How to Measure Anything in Cybersecurity Risk 2e, Hubbard and Seiersen)
+- files: scripts/dw.py (sim, calibrate, rate), SKILL.md (description, new Step 4c), README, .claude-plugin/plugin.json, tests/test_dw.py
+
+`sim` turns 90% ranges into a Monte Carlo over an arithmetic-only formula (AST-checked), with percentiles, exceedance, a second-seed tail check and the formula at input means beside the simulated mean. `calibrate` gives the hit rate of past ranges with an exact binomial p and the Brier score of past probabilities. `rate` gives a beta posterior interval and the rule of succession at zero hits. Before: no such commands. Known case (product of two lognormals, 90% ranges 10-100 and 2-8): simulated median 126.5 against analytic 126.49 (0.0%), mean at input means 176.6 against simulated 177.4. Held-out residual value (rent uniform, vacancy and cap beta, cost normal; not used while building): formula at input means 141,500 against simulated mean 148,500, a +4.9% flaw-of-averages gap. The beta fit is a moment fit, and the value-of-information and bounds-first lines in Step 4c are book rules, unverified. Tests 40 to 48.
+
 ### C-20261211-1 · 2026-12-11 · Six lessons from a two-machine research run (no version change)
 - because: user request; L-003 to L-008
 - files: LEARNINGS.md (Active), evergreen.json (counts), ai-docs/HANDOFF.md, ai-docs/log
