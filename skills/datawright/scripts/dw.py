@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 # harvestwright: book elements-of-statistical-learning, islp-website, statistical-rethinking, python-for-data-analysis (Hastie et al.; James et al.; McElreath; McKinney) - 2026-12-04
+# harvestwright: book measure-cybersecurity-risk-2nd (Hubbard and Seiersen) - 2026-12-12
 # harvestwright: book data-science-for-business-foster-provost, hands-on-machine-learning-with-scikit, interpretable-ai-building-explainable-machine-learning, weapons-of-math-destruction-cathy-o (Provost and Fawcett; Geron; Thampi; O'Neil) - 2026-12-05
 """dw.py - datawright helpers, standard library only.
 
@@ -87,6 +88,26 @@
       Stable train/test split by a hash of seed + key: adding rows never
       moves an existing key, and repeated keys stay on one side.
       Exit 0 = ok, 1 = duplicate or empty keys reported, 2 = input error.
+
+  dw.py sim RANGES.csv --expr FORMULA [--n 10000] [--seed 0] [--over X ...] [--tol 0.02] [--json]
+      Monte Carlo from 90% ranges: RANGES has name,dist,lo,hi (dist lognormal,
+      normal, uniform, beta on 0..1) or name,dist,p (binary). FORMULA is
+      arithmetic over the names only. Prints P5/P10/P50/P90/P95, the mean,
+      the formula at input means and medians beside it (flaw of averages),
+      P(result > X) per --over, and whether a second seed moves P5/P95 more
+      than --tol. Exit 0 = ok, 1 = skipped rows, failed trials or unstable
+      tails, 2 = usage or input error.
+
+  dw.py calibrate FILE [--nominal 0.9] [--json]
+      Score an estimator: rows of lo,hi,actual (90% ranges) give the hit rate
+      against --nominal with an exact binomial p; rows of p,outcome (0/1) give
+      the Brier score and confidence against accuracy. Labels over- or
+      underconfident. Exit 0 = calibrated or thin, 1 = off, 2 = input error.
+
+  dw.py rate --hits H --misses M [--prior-lo L --prior-hi U] [--json]
+      Beta posterior mean and 90% interval for a rate seen a few times;
+      the prior is uniform or a 90% range. With no hits, also the rule of
+      succession. Exit 0 = ok, 2 = usage error.
 
   Every command takes --encoding before the command name (default utf-8-sig),
   e.g. dw.py --encoding cp1252 profile export.csv. A decode error names the
@@ -1277,6 +1298,337 @@ def cmd_split(a) -> int:
     return 1 if r["duplicate_keys"] or r["empty_keys"] else 0
 
 
+# harvestwright: book measure-cybersecurity-risk-2nd (How to Measure Anything in Cybersecurity Risk 2e, Hubbard and Seiersen) - 2026-12-12
+Z90 = 1.6448536269514722  # standard normal quantile at 0.95: a 90% interval spans +-Z90 sd
+DISTS = ("lognormal", "normal", "uniform", "beta", "binary")
+
+
+def finite(x: float, what: str) -> float:
+    if x is None or math.isnan(x) or math.isinf(x):
+        raise ValueError(f"{what} must be a finite number")
+    return x
+
+
+def beta_from_range(lo: float, hi: float) -> tuple[float, float]:
+    """Beta(a, b) whose mean is the midpoint and sd the 90%-interval width / 2*Z90 (moment fit)."""
+    m, sd = (lo + hi) / 2, (hi - lo) / (2 * Z90)
+    k = m * (1 - m) / (sd * sd) - 1
+    if not 0 < m < 1 or k <= 0:
+        raise ValueError(f"beta range {lo}..{hi} is too wide for a beta on 0..1")
+    return m * k, (1 - m) * k
+
+
+def sim_input(row: dict) -> dict:
+    """One input row -> a sampler spec; raises ValueError naming the bad field."""
+    name = (row.get("name") or "").strip()
+    dist = (row.get("dist") or "").strip().lower()
+    if not name.isidentifier():
+        raise ValueError(f"name {name!r} is not a plain identifier")
+    if dist not in DISTS:
+        raise ValueError(f"{name}: dist {dist!r} not one of {', '.join(DISTS)}")
+    if dist == "binary":
+        p = finite(num(row.get("p")), f"{name}: p")
+        if not 0 <= p <= 1:
+            raise ValueError(f"{name}: p must be between 0 and 1")
+        return {"name": name, "dist": dist, "p": p, "mean": p, "median": float(p >= 0.5)}
+    lo, hi = finite(num(row.get("lo")), f"{name}: lo"), finite(num(row.get("hi")), f"{name}: hi")
+    if not lo < hi:
+        raise ValueError(f"{name}: lo must be below hi")
+    s = {"name": name, "dist": dist, "lo": lo, "hi": hi}
+    if dist == "lognormal":
+        if lo <= 0:
+            raise ValueError(f"{name}: lognormal needs lo > 0")
+        mu, sg = (math.log(lo) + math.log(hi)) / 2, (math.log(hi) - math.log(lo)) / (2 * Z90)
+        s.update(mu=mu, sd=sg, mean=math.exp(mu + sg * sg / 2), median=math.exp(mu), ratio=hi / lo)
+    elif dist == "normal":
+        mu = (lo + hi) / 2
+        s.update(mu=mu, sd=(hi - lo) / (2 * Z90), mean=mu, median=mu)
+    elif dist == "uniform":
+        s.update(mean=(lo + hi) / 2, median=(lo + hi) / 2)
+    else:
+        if not 0 <= lo < hi <= 1:
+            raise ValueError(f"{name}: beta needs 0 <= lo < hi <= 1")
+        a, b = beta_from_range(lo, hi)
+        s.update(a=a, b=b, mean=a / (a + b), median=(a - 1 / 3) / (a + b - 2 / 3) if a > 1 and b > 1 else a / (a + b))
+    return s
+
+
+def draw(s: dict, rng: random.Random) -> float:
+    d = s["dist"]
+    if d == "binary":
+        return 1.0 if rng.random() < s["p"] else 0.0
+    if d == "lognormal":
+        return math.exp(rng.gauss(s["mu"], s["sd"]))
+    if d == "normal":
+        return rng.gauss(s["mu"], s["sd"])
+    if d == "uniform":
+        return rng.uniform(s["lo"], s["hi"])
+    return rng.betavariate(s["a"], s["b"])
+
+
+def safe_expr(expr: str, names: set):
+    """Compile an arithmetic-only formula: numbers, input names, + - * / // % **, unary +/-, brackets."""
+    import ast
+    ok = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv,
+          ast.Mod, ast.Pow, ast.USub, ast.UAdd, ast.Load)
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as e:
+        raise ValueError(f"--expr does not parse: {e.msg}") from None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            node.value = float(node.value)  # float math overflows fast; int powers like 10**10**10 would hang
+            continue
+        if isinstance(node, ast.Name):
+            if node.id not in names:
+                raise ValueError(f"--expr uses {node.id!r}, which is not an input name (or its row was skipped)")
+            continue
+        if not isinstance(node, ok):
+            raise ValueError(f"--expr may hold only arithmetic; {type(node).__name__} is not allowed")
+    return compile(tree, "<expr>", "eval")
+
+
+def pct(xs: list[float], q: float) -> float:
+    """Linear-interpolated percentile of a sorted list, q in 0..1."""
+    i = q * (len(xs) - 1)
+    lo = int(i)
+    return xs[lo] if lo + 1 >= len(xs) else xs[lo] + (xs[lo + 1] - xs[lo]) * (i - lo)
+
+
+QS = (0.05, 0.10, 0.50, 0.90, 0.95)
+
+
+def run_sim(specs: list[dict], code, n: int, seed: int) -> tuple[list[float], int]:
+    rng = random.Random(seed)
+    out, bad = [], 0
+    for _ in range(n):
+        env = {s["name"]: draw(s, rng) for s in specs}
+        try:
+            v = float(eval(code, {"__builtins__": {}}, env))  # noqa: S307 - AST checked by safe_expr
+        except (ZeroDivisionError, OverflowError, ValueError, TypeError):
+            bad += 1
+            continue
+        if math.isfinite(v):
+            out.append(v)
+        else:
+            bad += 1
+    out.sort()
+    return out, bad
+
+
+def simulate(rows: list[dict], expr: str, n: int = 10000, seed: int = 0, over: list[float] | None = None,
+             tol: float = 0.02) -> dict:
+    specs, skipped = [], []
+    for i, row in enumerate(rows, 2):
+        try:
+            specs.append(sim_input(row))
+        except ValueError as e:
+            skipped.append(f"row {i}: {e}")
+    if not specs:
+        raise ValueError("no usable input rows (need name,dist,lo,hi or p)")
+    names = [s["name"] for s in specs]
+    if len(set(names)) != len(names):
+        raise ValueError("input names repeat")
+    code = safe_expr(expr, set(names))
+    xs, bad = run_sim(specs, code, n, seed)
+    if not xs:
+        raise ValueError("every trial failed (division by zero or overflow?)")
+    ys, _ = run_sim(specs, code, n, seed + 1)
+    q = {f"P{int(round(p * 100))}": pct(xs, p) for p in QS}
+    q2 = {f"P{int(round(p * 100))}": pct(ys, p) for p in QS} if ys else {}
+    moved = {k: abs(q2[k] - q[k]) / max(abs(q[k]), 1e-12) for k in ("P5", "P95") if k in q2}
+    mean = statistics.fmean(xs)
+    at = {}
+    for kind in ("mean", "median"):
+        try:
+            at[kind] = float(eval(code, {"__builtins__": {}}, {s["name"]: s[kind] for s in specs}))  # noqa: S307
+        except (ZeroDivisionError, OverflowError, ValueError):
+            at[kind] = None
+    r = {"trials": len(xs), "failed_trials": bad, "skipped_rows": skipped, "percentiles": q, "mean": mean,
+         "at_input_means": at["mean"], "at_input_medians": at["median"],
+         "flaw_gap": (mean - at["mean"]) / abs(at["mean"]) if at["mean"] else None,
+         "second_seed": q2, "tail_moved": moved, "tolerance": tol,
+         "stable": bool(moved) and all(v <= tol for v in moved.values()),
+         "exceed": [{"over": x, "p": sum(v > x for v in xs) / len(xs)} for x in (over or [])]}
+    wide = [s["name"] for s in specs if s.get("ratio", 0) > 100]
+    if wide:
+        r["wide_lognormal"] = wide
+        r["P99.9"] = pct(xs, 0.999)
+    return r
+
+
+def cmd_sim(a) -> int:
+    if a.n < 100:
+        raise ValueError("--n must be at least 100")
+    if not 0 < a.tol < 1:
+        raise ValueError("--tol must be between 0 and 1")
+    for x in a.over or []:
+        finite(x, "--over")
+    r = simulate(load(a.file), a.expr, a.n, a.seed, a.over, a.tol)
+    if a.json:
+        print(json.dumps(r, indent=2))
+    else:
+        print(f"{r['trials']} trials (seed {a.seed}) of {a.expr}")
+        print("  " + "  ".join(f"{k} {v:,.4g}" for k, v in r["percentiles"].items()) + f"  mean {r['mean']:,.4g}")
+        if r["at_input_means"] is not None:
+            gap = f" ({r['flaw_gap']:+.1%})" if r["flaw_gap"] is not None else ""
+            print(f"  formula at input means {r['at_input_means']:,.4g}, at input medians "
+                  f"{r['at_input_medians']:,.4g}; simulated mean {r['mean']:,.4g}{gap} (flaw of averages)")
+        for e in r["exceed"]:
+            print(f"  P(result > {e['over']:,.4g}) = {e['p']:.1%}")
+        moved = ", ".join(f"{k} {v:.1%}" for k, v in r["tail_moved"].items())
+        print(f"  seed {a.seed + 1}: tails moved {moved}; " +
+              ("stable" if r["stable"] else f"over {a.tol:.0%}: raise --n"))
+        if r.get("wide_lognormal"):
+            print(f"warn lognormal hi/lo over 100 for {r['wide_lognormal']}; P99.9 = {r['P99.9']:,.4g}, check it is not absurd")
+    for s in r["skipped_rows"]:
+        print(f"warn skipped {s}", file=sys.stderr)
+    if r["failed_trials"]:
+        print(f"warn {r['failed_trials']} trials failed (division by zero, overflow) and were dropped", file=sys.stderr)
+    return 1 if r["skipped_rows"] or r["failed_trials"] or not r["stable"] else 0
+
+
+def binom_two_sided(k: int, n: int, p: float) -> float:
+    """Exact two-sided binomial p: total probability of outcomes no likelier than k."""
+    pmf = [math.comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(n + 1)]
+    return min(1.0, sum(x for x in pmf if x <= pmf[k] * (1 + 1e-9)))
+
+
+def calibrate(rows: list[dict], nominal: float = 0.9) -> dict:
+    ints, probs, skipped = [], [], 0
+    for row in rows:
+        lo, hi, act = num(row.get("lo")), num(row.get("hi")), num(row.get("actual"))
+        p, out = num(row.get("p")), num(row.get("outcome"))
+        used = False
+        if None not in (lo, hi, act) and all(math.isfinite(x) for x in (lo, hi, act)) and lo <= hi:
+            ints.append(lo <= act <= hi)
+            used = True
+        if p is not None and out in (0.0, 1.0) and 0 <= p <= 1:
+            probs.append((p, int(out)))
+            used = True
+        skipped += not used
+    r = {"skipped_rows": skipped, "nominal": nominal}
+    if ints:
+        k, n = sum(ints), len(ints)
+        pv = binom_two_sided(k, n, nominal)
+        lab = ("overconfident (ranges too narrow)" if k / n < nominal and pv < 0.05 else
+               "underconfident (ranges too wide)" if k / n > nominal and pv < 0.05 else
+               "consistent with calibrated" if n >= 10 else "thin (under 10 ranges)")
+        r["intervals"] = {"n": n, "hits": k, "rate": k / n, "p": pv, "label": lab}
+    if probs:
+        n = len(probs)
+        brier = sum((p - o) ** 2 for p, o in probs) / n
+        conf = [max(p, 1 - p) for p, _ in probs]
+        right = sum((p >= 0.5) == bool(o) for p, o in probs if p != 0.5)
+        decided = sum(p != 0.5 for p, _ in probs)
+        exp_right = sum(c for (p, _), c in zip(probs, conf) if p != 0.5)
+        var = sum(c * (1 - c) for (p, _), c in zip(probs, conf) if p != 0.5)
+        z = (right - exp_right) / math.sqrt(var) if var > 0 else 0.0
+        pv = math.erfc(abs(z) / math.sqrt(2))
+        acc = right / decided if decided else None
+        mc = exp_right / decided if decided else None
+        lab = ("thin (under 10 answers)" if decided < 10 else
+               "overconfident" if z < 0 and pv < 0.05 else
+               "underconfident" if z > 0 and pv < 0.05 else "consistent with calibrated")
+        r["probabilities"] = {"n": n, "brier": brier, "brier_coinflip": 0.25, "mean_confidence": mc,
+                              "accuracy": acc, "p": pv, "label": lab}
+    if not ints and not probs:
+        raise ValueError("no usable rows: need lo,hi,actual and/or p,outcome (0/1) columns")
+    return r
+
+
+def cmd_calibrate(a) -> int:
+    if not 0 < a.nominal < 1:
+        raise ValueError("--nominal must be between 0 and 1")
+    r = calibrate(load(a.file), a.nominal)
+    if a.json:
+        print(json.dumps(r, indent=2))
+    else:
+        if "intervals" in r:
+            i = r["intervals"]
+            print(f"ranges: {i['hits']}/{i['n']} contain the actual ({i['rate']:.0%} vs nominal {a.nominal:.0%}), "
+                  f"exact binomial p {i['p']:.3g}: {i['label']}")
+        if "probabilities" in r:
+            q = r["probabilities"]
+            acc = f"{q['accuracy']:.0%}" if q["accuracy"] is not None else "n/a"
+            mc = f"{q['mean_confidence']:.0%}" if q["mean_confidence"] is not None else "n/a"
+            print(f"probabilities: {q['n']} answers, Brier {q['brier']:.3f} (0.25 = always 50%), "
+                  f"mean confidence {mc} vs right {acc}, p {q['p']:.3g}: {q['label']}")
+    if r["skipped_rows"]:
+        print(f"warn skipped {r['skipped_rows']} rows with no usable range or probability", file=sys.stderr)
+    labs = [r[k]["label"] for k in ("intervals", "probabilities") if k in r]
+    return 1 if any(l.startswith(("over", "under")) for l in labs) else 0
+
+
+def betacf(a: float, b: float, x: float) -> float:
+    """Continued fraction for the regularized incomplete beta (modified Lentz)."""
+    tiny, c, d = 1e-300, 1.0, 1 - (a + b) * x / (a + 1)
+    d = 1 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 300):
+        for num_ in (m * (b - m) * x / ((a + 2 * m - 1) * (a + 2 * m)),
+                     -(a + m) * (a + b + m) * x / ((a + 2 * m) * (a + 2 * m + 1))):
+            d = 1 + num_ * d
+            d = 1 / (d if abs(d) > tiny else tiny)
+            c = 1 + num_ / c
+            c = c if abs(c) > tiny else tiny
+            h *= d * c
+        if abs(d * c - 1) < 1e-12:
+            break
+    return h
+
+
+def beta_cdf(x: float, a: float, b: float) -> float:
+    if x <= 0:
+        return 0.0
+    if x >= 1:
+        return 1.0
+    lb = math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log(1 - x)
+    if x < (a + 1) / (a + b + 2):
+        return math.exp(lb) * betacf(a, b, x) / a
+    return 1 - math.exp(lb) * betacf(b, a, 1 - x) / b
+
+
+def beta_ppf(q: float, a: float, b: float) -> float:
+    lo, hi = 0.0, 1.0
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if beta_cdf(mid, a, b) < q else (lo, mid)
+    return (lo + hi) / 2
+
+
+def rate(hits: int, misses: int, prior_lo: float | None = None, prior_hi: float | None = None) -> dict:
+    a0, b0 = beta_from_range(prior_lo, prior_hi) if prior_lo is not None else (1.0, 1.0)
+    a, b = a0 + hits, b0 + misses
+    r = {"hits": hits, "misses": misses, "prior": [a0, b0], "posterior": [a, b], "mean": a / (a + b),
+         "P5": beta_ppf(0.05, a, b), "P50": beta_ppf(0.5, a, b), "P95": beta_ppf(0.95, a, b)}
+    if hits == 0:
+        r["succession"] = 1 / (hits + misses + 2)
+    return r
+
+
+def cmd_rate(a) -> int:
+    if a.hits < 0 or a.misses < 0:
+        raise ValueError("--hits and --misses must be 0 or more")
+    if (a.prior_lo is None) != (a.prior_hi is None):
+        raise ValueError("--prior-lo and --prior-hi go together")
+    if a.prior_lo is not None:
+        finite(a.prior_lo, "--prior-lo"); finite(a.prior_hi, "--prior-hi")
+        if not 0 <= a.prior_lo < a.prior_hi <= 1:
+            raise ValueError("--prior-lo and --prior-hi need 0 <= lo < hi <= 1")
+    r = rate(a.hits, a.misses, a.prior_lo, a.prior_hi)
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 0
+    pa, pb = r["prior"]
+    print(f"{a.hits} hits / {a.hits + a.misses} tries; prior Beta({pa:.3g}, {pb:.3g}) -> posterior "
+          f"Beta({r['posterior'][0]:.3g}, {r['posterior'][1]:.3g})")
+    print(f"  rate mean {r['mean']:.2%}, 90% interval {r['P5']:.2%} to {r['P95']:.2%} (median {r['P50']:.2%})")
+    if "succession" in r:
+        print(f"  no hits yet: rule of succession gives {r['succession']:.2%}, not zero")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="dw.py", description=__doc__.split("\n")[0])
     ap.add_argument("--encoding", default="utf-8-sig", help="text encoding of input files")
@@ -1371,6 +1723,24 @@ def main(argv=None) -> int:
     s.add_argument("--seed", default="0")
     s.add_argument("--out-train", required=True)
     s.add_argument("--out-test", required=True)
+    m = sub.add_parser("sim", help="Monte Carlo from 90% ranges with the flaw-of-averages gap")
+    m.add_argument("file")
+    m.add_argument("--expr", required=True, help="arithmetic over input names, e.g. rent*12/cap")
+    m.add_argument("--n", type=int, default=10000)
+    m.add_argument("--seed", type=int, default=0)
+    m.add_argument("--over", type=float, action="append", help="report P(result > X); repeatable")
+    m.add_argument("--tol", type=float, default=0.02, help="largest P5/P95 move between seeds")
+    m.add_argument("--json", action="store_true")
+    b = sub.add_parser("calibrate", help="hit rate of 90% ranges and Brier score of probabilities")
+    b.add_argument("file")
+    b.add_argument("--nominal", type=float, default=0.9)
+    b.add_argument("--json", action="store_true")
+    r = sub.add_parser("rate", help="beta posterior interval for a rate from few hits")
+    r.add_argument("--hits", type=int, required=True)
+    r.add_argument("--misses", type=int, required=True)
+    r.add_argument("--prior-lo", type=float)
+    r.add_argument("--prior-hi", type=float)
+    r.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     global ENCODING
     ENCODING = a.encoding
@@ -1378,7 +1748,8 @@ def main(argv=None) -> int:
         return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check,
                 "groups": cmd_groups, "join": cmd_join, "compare": cmd_compare,
                 "series": cmd_series, "corr": cmd_corr, "range": cmd_range,
-                "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split}[a.cmd](a)
+                "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
+                "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

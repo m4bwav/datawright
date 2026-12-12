@@ -14,6 +14,7 @@ Agents doing data work tend to make the same mistakes: they rewrite a whole tabl
 - **Upserts** by key with idempotent reruns instead of table rewrites.
 - **Profiling with thin-data flags.** A statistic needs a minimum sample before it counts; thin columns are reported as thin, never as a pass or a fail.
 - **Model sanity.** A regression needs real outcomes (sales, rents, conversions), not another model's estimates.
+- **Estimates from ranges.** `sim` runs a Monte Carlo over 90% ranges and shows the flaw of averages; `calibrate` scores past ranges and probabilities; `rate` gives an interval for a rate seen a few times.
 - **Light tools first.** DuckDB, polars, delta-rs, sqlite and CSV before Spark.
 
 ## Install
@@ -43,6 +44,9 @@ python skills/datawright/scripts/dw.py range train.csv new.csv [--key id]
 python skills/datawright/scripts/dw.py lift scored.csv --score p --label bought [--benefit 10,-2,0,0] [--budget 500]
 python skills/datawright/scripts/dw.py drift old.csv new.csv [--cols a,b]
 python skills/datawright/scripts/dw.py split data.csv --key id --test 0.2 --out-train train.csv --out-test test.csv
+python skills/datawright/scripts/dw.py sim ranges.csv --expr "rent*12*(1-vac)/cap - cost" --over 0
+python skills/datawright/scripts/dw.py calibrate past-estimates.csv
+python skills/datawright/scripts/dw.py rate --hits 0 --misses 20
 python skills/datawright/scripts/dw.py --encoding cp1252 profile export.csv
 ```
 
