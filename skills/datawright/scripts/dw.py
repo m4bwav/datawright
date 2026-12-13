@@ -48,6 +48,7 @@
       Exit 0 = no major change, 1 = a major change, 2 = usage or input error.
 
   dw.py upsert FILE DB --table T --key COL [--json]
+  dw.py index build DB --root RUNS --key COL [--glob '*.csv'] | runs DB | new DB --since RUN | history DB KEY.. | seen DB KEY..
       Insert or update FILE's rows into a sqlite table by key. Creates the
       table (TEXT columns, unique key) and adds new columns as they appear.
       Rows whose values did not change are left alone, so a rerun of the
@@ -157,6 +158,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import os
 import random
 import re
 import sqlite3
@@ -2842,6 +2844,154 @@ def qreg_line(x, y, tau, it=100):
     return b[0], b[1]
 
 
+def _index_runs(root: Path, pattern: str) -> list[tuple[str, list[Path]]]:
+    runs = []
+    for p in sorted(root.iterdir()):
+        if p.is_dir():
+            files = sorted(f for f in p.rglob(pattern) if f.is_file())
+            if files:
+                runs.append((p.name, files))
+        elif p.is_file() and p.match(pattern):
+            runs.append((p.stem, [p]))
+    return runs
+
+
+def index_build(root: str, db: str, key: list[str], pattern: str = "*.csv") -> dict:
+    """Rebuild a sqlite index of many run folders: drop and reload, never migrate.
+
+    Each subfolder of ROOT holding files that match PATTERN is one run (its name is
+    the run id, sorted by name, so date-prefixed names sort in time); a matching file
+    directly in ROOT is a run of its own. One row per key per run."""
+    rp = Path(root)
+    if not rp.is_dir():
+        raise ValueError(f"{root} is not a folder")
+    runs = _index_runs(rp, pattern)
+    if not runs:
+        raise ValueError(f"no files matching {pattern} under {root}")
+    tmp = db + ".tmp"
+    for f in (tmp, tmp + "-wal", tmp + "-shm"):
+        Path(f).unlink(missing_ok=True)
+    con = sqlite3.connect(tmp)
+    res = {"db": db, "runs": 0, "rows": 0, "skipped_no_key": 0}
+    try:
+        con.executescript(
+            "CREATE TABLE runs (run TEXT PRIMARY KEY, path TEXT, files INTEGER, rows INTEGER);"
+            "CREATE TABLE rows (run TEXT NOT NULL, key TEXT NOT NULL, data TEXT, PRIMARY KEY (run, key));"
+            "CREATE INDEX rows_key ON rows (key);")
+        with con:
+            for name, files in runs:
+                n = 0
+                for f in files:
+                    for r in load(str(f)):
+                        if any(r.get(k) in (None, "") for k in key):
+                            res["skipped_no_key"] += 1
+                            continue
+                        k = "|".join(str(r[k]).strip() for k in key)
+                        con.execute("INSERT OR REPLACE INTO rows VALUES (?, ?, ?)",
+                                    (name, k, json.dumps(r, sort_keys=True, default=str)))
+                        n += 1
+                con.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", (name, str(files[0].parent), len(files), n))
+                res["runs"] += 1
+                res["rows"] += n
+        con.execute("PRAGMA journal_mode=WAL")
+    finally:
+        con.close()
+    for f in (db, db + "-wal", db + "-shm"):
+        Path(f).unlink(missing_ok=True)
+    os.replace(tmp, db)
+    return res
+
+
+def _index_con(db: str) -> sqlite3.Connection:
+    if not Path(db).is_file():
+        raise ValueError(f"{db} not found; run `dw.py index build` first")
+    return sqlite3.connect(db)
+
+
+def index_new(db: str, since: str) -> dict:
+    """Keys in runs after SINCE (by run name) never seen in SINCE or any earlier run."""
+    con = _index_con(db)
+    try:
+        if not con.execute("SELECT 1 FROM runs WHERE run = ?", (since,)).fetchone():
+            raise ValueError(f"no run named {since!r}")
+        rows = con.execute(
+            "SELECT key, MIN(run) FROM rows WHERE run > ? AND key NOT IN "
+            "(SELECT key FROM rows WHERE run <= ?) GROUP BY key ORDER BY MIN(run), key", (since, since)).fetchall()
+    finally:
+        con.close()
+    return {"since": since, "new": [{"key": k, "first_run": r} for k, r in rows]}
+
+
+def index_history(db: str, key: str) -> list[dict]:
+    con = _index_con(db)
+    try:
+        out, prev = [], None
+        for run, data in con.execute(
+                "SELECT runs.run, rows.data FROM runs LEFT JOIN rows ON rows.run = runs.run AND rows.key = ? "
+                "ORDER BY runs.run", (key,)):
+            d = json.loads(data) if data else None
+            ch = sorted(c for c in set(d or {}) | set(prev or {}) if (d or {}).get(c) != (prev or {}).get(c)) \
+                if d is not None and prev is not None else []
+            out.append({"run": run, "present": d is not None, "changed": ch, "row": d})
+            if d is not None:
+                prev = d
+    finally:
+        con.close()
+    return out
+
+
+def cmd_index(a) -> int:
+    if a.action == "build":
+        if not a.root or not a.key:
+            raise ValueError("build needs --root and --key")
+        r = index_build(a.root, a.db, [k.strip() for k in a.key.split(",") if k.strip()], a.glob)
+        print(json.dumps(r, indent=2) if a.json else
+              f"{r['db']}: {r['runs']} runs, {r['rows']} rows" + (f"  ({r['skipped_no_key']} rows without a key skipped)" if r["skipped_no_key"] else ""))
+        return 0
+    if a.action == "runs":
+        con = _index_con(a.db)
+        try:
+            rs = con.execute("SELECT run, files, rows FROM runs ORDER BY run").fetchall()
+        finally:
+            con.close()
+        print(json.dumps([dict(zip(("run", "files", "rows"), r)) for r in rs], indent=2) if a.json else
+              "\n".join(f"{r[0]}  files {r[1]}  rows {r[2]}" for r in rs))
+        return 0
+    if a.action == "new":
+        if not a.since:
+            raise ValueError("new needs --since RUN")
+        r = index_new(a.db, a.since)
+        if a.json:
+            print(json.dumps(r, indent=2))
+        else:
+            print(f"{len(r['new'])} keys first seen after {a.since}")
+            for x in r["new"][: a.show]:
+                print(f"  + {x['key']}  ({x['first_run']})")
+        return 1 if r["new"] else 0
+    if a.action in ("history", "seen"):
+        if not a.keys:
+            raise ValueError(f"{a.action} needs one or more keys")
+        out = {k: index_history(a.db, k) for k in a.keys}
+        if a.action == "seen":
+            out = {k: [h["run"] for h in v if h["present"]] for k, v in out.items()}
+            if a.json:
+                print(json.dumps(out, indent=2))
+            else:
+                for k, v in out.items():
+                    print(f"{k}: " + (f"{len(v)} runs, first {v[0]}, last {v[-1]}" if v else "never seen"))
+            return 0 if all(out.values()) else 1
+        if a.json:
+            print(json.dumps(out, indent=2, default=str))
+        else:
+            for k, hist in out.items():
+                print(k)
+                for h in hist:
+                    mark = ("changed " + ", ".join(h["changed"])) if h["changed"] else ("present" if h["present"] else "absent")
+                    print(f"  {h['run']}: {mark}")
+        return 0
+    raise ValueError(f"unknown action {a.action}")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="dw.py", description=__doc__.split("\n")[0])
     ap.add_argument("--encoding", default="utf-8-sig", help="text encoding of input files")
@@ -3052,6 +3202,16 @@ def main(argv=None) -> int:
     sv.add_argument("--conf", type=float, default=0.95)
     sv.add_argument("--curve", action="store_true", help="print the step curve with bands")
     sv.add_argument("--json", action="store_true")
+    ix = sub.add_parser("index", help="rebuildable sqlite index over many run folders: new --since, history, seen")
+    ix.add_argument("action", choices=["build", "runs", "new", "history", "seen"])
+    ix.add_argument("db", help="sqlite file (a cache: rebuilt, never migrated; keep it out of git)")
+    ix.add_argument("keys", nargs="*", help="keys for history or seen (joined with | when the key has several columns)")
+    ix.add_argument("--root", help="build: folder whose subfolders (or files) are the runs")
+    ix.add_argument("--key", help="build: key column(s), comma separated")
+    ix.add_argument("--glob", default="*.csv", help="build: file pattern inside each run (default *.csv)")
+    ix.add_argument("--since", help="new: run name; list keys never seen up to and including it")
+    ix.add_argument("--show", type=int, default=50)
+    ix.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     global ENCODING
     ENCODING = a.encoding
@@ -3064,7 +3224,7 @@ def main(argv=None) -> int:
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
-                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival}[a.cmd](a)
+                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "index": cmd_index}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
