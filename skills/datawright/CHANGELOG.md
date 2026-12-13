@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261213-2 · 2026-12-13 · 0.19.0: dw.py index (build, runs, new --since, history, seen)
+because: user request, L-002
+files: scripts/dw.py (index), SKILL.md (Step 5, description), tests/test_dw.py (IndexTests)
+The index advice of 0.18.2 now has a command: each subfolder of a runs folder is a run, one row per key per run in a stdlib sqlite file rebuilt whole into a temp file and swapped in (WAL, key index); `new --since RUN` lists keys never seen up to that run, `history KEY` marks present, absent and changed columns run by run, `seen KEY` exits 1 for keys never seen.
+
 ### C-20261213-1 · 2026-12-13 · 0.18.2: when to add a rebuildable sqlite index over many runs
 because: user request, L-002
 files: SKILL.md (Step 5), LEARNINGS.md

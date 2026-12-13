@@ -867,3 +867,29 @@ class CqrRepeatTests(unittest.TestCase):
             self.assertAlmostEqual(got, want, places=6)
         self.assertIn("error", dw.repeat_index([(1, "2024-01-01", 5), (1, "2024-04-01", 6),
                                                 (2, "2024-07-01", 5), (2, "2024-10-01", 6)], "quarter"))
+
+
+class IndexTests(unittest.TestCase):
+    def test_build_new_history_seen_and_rebuild(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "runs"
+            for run, rows in (("2026-01-01", [("a", "1"), ("b", "2")]),
+                              ("2026-02-01", [("a", "1"), ("c", "3")]),
+                              ("2026-03-01", [("a", "9"), ("b", "2"), ("d", "4")])):
+                (root / run / "sub").mkdir(parents=True)
+                (root / run / "sub" / "out.csv").write_text(
+                    "id,v\n" + "".join(f"{k},{v}\n" for k, v in rows) + ",orphan\n", encoding="utf-8")
+            db = str(Path(d) / "idx.sqlite")
+            r = dw.index_build(str(root), db, ["id"])
+            self.assertEqual((r["runs"], r["rows"], r["skipped_no_key"]), (3, 7, 3))
+            self.assertEqual([x["key"] for x in dw.index_new(db, "2026-01-01")["new"]], ["c", "d"])
+            self.assertEqual(dw.index_new(db, "2026-03-01")["new"], [])
+            h = dw.index_history(db, "a")
+            self.assertEqual([x["changed"] for x in h], [[], [], ["v"]])
+            b = dw.index_history(db, "b")
+            self.assertEqual([x["present"] for x in b], [True, False, True])
+            self.assertEqual(b[2]["changed"], [])  # compared with the last run it was present in
+            self.assertEqual(dw.main(["index", "seen", db, "zz"]), 1)
+            self.assertEqual(dw.index_build(str(root), db, ["id"])["rows"], 7)  # rebuild replaces
+            with self.assertRaises(ValueError):
+                dw.index_new(db, "nope")
