@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261212-3 · 2026-12-12 · 0.11.0: dw.py dedupe and normalize (book round)
+- because: harvestwright book python-for-ai-and-data-analysis (Python for AI and Data Analysis, Schildgen, ch. 5.4.3, 5.4.4, 5.4.6)
+- files: scripts/dw.py (dedupe, normalize), SKILL.md (description, Step 1), README, .claude-plugin/plugin.json, tests/test_dw.py
+
+`dedupe` keeps one row per key, separates exact repeats from conflicting rows, lists the differing columns (and which are blank on one side only), and with `--keep merge` prints every cell it filled; it warns when most keys conflict. `normalize` folds case and whitespace variants onto the most common spelling (ties: trimmed, then sort order, never row order), writes `column,from,to,code` and reapplies a saved map. Before: neither command existed (exit 2). Generated 100-row file with 3 exact repeats and 2 conflicting key pairs: exact 3, conflict 2, 95 rows out; rerun on OUT 0 and 0. Location Chicago/chicago/"Seattle "/Seattle: 4 distinct to 2, rerun with the map changes 0 rows. Held-out (not used while building): a 1,589-row playlist export keyed on track and artist gave 0 exact and 54 conflicting keys (the same song on a single and an album, different URI and date: real conflicts, not repeats), rerun 0 and 0; normalize on its label and album columns folded 315 to 311 and 815 to 814 labels, rerun with the map 0. Two fixes came from held-out runs: a 1,402-row bundle file keyed on the wrong column printed 57-line lists, so lines are capped at 5 and a wrong-key warning fires when most keys conflict. The album fold 'fade' to 'Fade' may join two different albums; SKILL.md says to read the folded list. Tests 55 to 61.
+
 ### C-20261212-2 · 2026-12-12 · 0.10.0: dw.py schema-diff; check pattern, required, min_rows, fresh, contract header (book round)
 - because: harvestwright book building-data-products-by-jean-georges (Building Data Products, Perrin)
 - files: scripts/dw.py (check, schema-diff), SKILL.md (description, Step 1), README, .claude-plugin/plugin.json, tests/test_dw.py

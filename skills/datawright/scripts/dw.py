@@ -3,6 +3,7 @@
 # harvestwright: book elements-of-statistical-learning, islp-website, statistical-rethinking, python-for-data-analysis (Hastie et al.; James et al.; McElreath; McKinney) - 2026-12-04
 # harvestwright: book measure-cybersecurity-risk-2nd (Hubbard and Seiersen) - 2026-12-12
 # harvestwright: book building-data-products-by-jean-georges (Building Data Products, Perrin) - 2026-12-12
+# harvestwright: book python-for-ai-and-data-analysis (Python for AI and Data Analysis, Schildgen) - 2026-12-12
 # harvestwright: book data-science-for-business-foster-provost, hands-on-machine-learning-with-scikit, interpretable-ai-building-explainable-machine-learning, weapons-of-math-destruction-cathy-o (Provost and Fawcett; Geron; Thampi; O'Neil) - 2026-12-05
 """dw.py - datawright helpers, standard library only.
 
@@ -123,6 +124,18 @@
       Beta posterior mean and 90% interval for a rate seen a few times;
       the prior is uniform or a 90% range. With no hits, also the rule of
       succession. Exit 0 = ok, 2 = usage error.
+
+  dw.py dedupe FILE --key a,b [--keep first|last|merge] --out OUT [--json]
+      One row per key. Exact repeats are dropped; keys whose rows differ are
+      listed as conflicts with the differing columns. merge fills the kept
+      row's blanks from later rows and lists every filled cell.
+      Exit 0 = already unique, 1 = repeats or conflicts found, 2 = input error.
+
+  dw.py normalize FILE --cols a,b [--map map.csv] --out OUT [--map-out map.csv] [--json]
+      Fold spellings that differ only by case or whitespace onto the most
+      common spelling (ties: trimmed, then sort order; never row order).
+      --map-out saves column,from,to,code (codes by sorted label); --map
+      reapplies it, so a rerun changes 0 rows. Exit 0 = no change, 1 = changed.
 
   Every command takes --encoding before the command name (default utf-8-sig),
   e.g. dw.py --encoding cp1252 profile export.csv. A decode error names the
@@ -1498,6 +1511,151 @@ def cmd_split(a) -> int:
     return 1 if r["duplicate_keys"] or r["empty_keys"] else 0
 
 
+# harvestwright: book python-for-ai-and-data-analysis (Python for AI and Data Analysis, Schildgen) - 2026-12-12
+def dedupe(rows: list[dict], key: list[str], keep: str = "first", show: int = 5) -> dict:
+    """One row per key. Exact repeats (every column equal after norm) are dropped quietly;
+    keys whose rows differ are conflicts, listed with the columns that differ. merge keeps
+    the first row and fills its blanks from later rows, listing every cell it filled."""
+    cols = []
+    for r in rows:
+        cols += [c for c in r if c not in cols]
+    groups: dict = {}
+    for i, r in enumerate(rows, start=2):  # CSV line numbers: header is line 1
+        groups.setdefault(tuple(norm(r.get(k)) for k in key), []).append((i, r))
+    out, exact, conflicts, filled = [], 0, [], []
+    for k, members in groups.items():
+        seen, distinct = set(), []
+        for i, r in members:
+            fp = tuple(norm(r.get(c)) for c in cols)
+            if fp in seen:
+                exact += 1
+                continue
+            seen.add(fp)
+            distinct.append((i, r))
+        if len(distinct) > 1:
+            differ = [c for c in cols if len({norm(r.get(c)) for _, r in distinct}) > 1]
+            clash = [c for c in differ if len({norm(r.get(c)) for _, r in distinct if not is_null(r.get(c))}) > 1]
+            conflicts.append({"key": list(k), "lines": [i for i, _ in distinct], "columns": differ, "clash": clash})
+        if keep == "last":
+            out.append(dict(distinct[-1][1]))
+            continue
+        row = dict(distinct[0][1])
+        if keep == "merge":
+            for i, r in distinct[1:]:
+                for c in cols:
+                    if is_null(row.get(c)) and not is_null(r.get(c)):
+                        row[c] = r[c]
+                        filled.append({"key": list(k), "column": c, "value": r[c], "from_line": i})
+        out.append(row)
+    return {"rows": len(rows), "out_rows": len(out), "exact": exact, "conflict": len(conflicts),
+            "conflicts": conflicts, "filled": filled, "keep": keep, "out": out,
+            "empty_keys": sum(len(m) for k, m in groups.items() if all(v == "" for v in k))}
+
+
+def cmd_dedupe(a) -> int:
+    key = [k.strip() for k in a.key.split(",") if k.strip()]
+    rows = load(a.file)
+    if rows and any(k not in rows[0] for k in key):
+        raise ValueError(f"key {a.key!r} not in {a.file} columns {list(rows[0])}")
+    r = dedupe(rows, key, a.keep)
+    write_rows(a.out, r.pop("out"))
+    if a.json:
+        print(json.dumps(r, indent=2, default=str))
+    else:
+        print(f"{r['rows']} rows -> {r['out_rows']} (keep {a.keep}); exact repeats {r['exact']}  conflicting keys {r['conflict']}")
+        for c in r["conflicts"][: a.show]:
+            gaps = [x for x in c["columns"] if x not in c["clash"]]
+            note = f" (blank on one side only: {','.join(gaps[:8])})" if gaps else ""
+            lines = c["lines"][:5] + (["..."] if len(c["lines"]) > 5 else [])
+            print(f"  conflict {','.join(c['key'])} ({len(c['lines'])} rows, lines {lines}): {','.join(c['columns'][:8])}"
+                  f"{' ...' if len(c['columns']) > 8 else ''}{note}")
+        if len(r["conflicts"]) > a.show:
+            print(f"  ... {len(r['conflicts']) - a.show} more (--json for all)")
+        for f in r["filled"]:  # never fill silently: every filled cell is listed
+            print(f"  filled {','.join(f['key'])} {f['column']} = {f['value']!r} from line {f['from_line']}")
+        clashing = sum(1 for c in r["conflicts"] if c["clash"])
+        if a.keep == "merge" and clashing:
+            print(f"warn {clashing} keys have two different values in one column; merge kept the first row's")
+        if r["conflict"] and r["conflict"] * 2 > r["out_rows"]:
+            print(f"warn {r['conflict']} of {r['out_rows']} keys conflict: {a.key} may not identify one row")
+        if r["empty_keys"]:
+            print(f"warn {r['empty_keys']} rows have an empty key and were treated as one key")
+    return 1 if r["exact"] or r["conflict"] else 0
+
+
+def fold(v: str) -> str:
+    return " ".join(str(v).split()).casefold()
+
+
+def normalize(rows: list[dict], cols: list[str], mapping: list[dict] | None = None) -> dict:
+    """Fold spellings that differ only by case or whitespace onto one spelling per column.
+    A saved mapping wins; otherwise the most common spelling, ties broken by preferring a
+    trimmed spelling, then by sort order, so the result never depends on row order."""
+    saved: dict = {}
+    for m in mapping or []:
+        saved.setdefault(m["column"], {})[m["from"]] = m["to"]
+    out = [dict(r) for r in rows]
+    report = {}
+    for c in cols:
+        counts = Counter(r[c] for r in rows if not is_null(r.get(c)))
+        fixed = saved.get(c, {})
+        target_by_fold = {fold(t): t for t in fixed.values()}
+        by_fold: dict = {}
+        for v, n in counts.items():
+            by_fold.setdefault(fold(v), []).append((v, n))
+        m, new = {}, []
+        for f, vs in by_fold.items():
+            if f in target_by_fold:
+                to = target_by_fold[f]
+            else:
+                to = min(vs, key=lambda x: (-x[1], " ".join(x[0].split()) != x[0], x[0]))[0]
+            for v, _ in vs:
+                m[v] = fixed.get(v, to)
+                if v not in fixed and mapping is not None and v != m[v]:
+                    new.append(v)
+        changed = 0
+        for r in out:
+            v = r.get(c)
+            if not is_null(v) and m[v] != v:
+                r[c] = m[v]
+                changed += 1
+        targets = sorted(set(m.values()))
+        report[c] = {"distinct_before": len(counts), "distinct_after": len(targets), "changed_rows": changed,
+                     "folded": {v: t for v, t in sorted(m.items()) if v != t}, "new_spellings": sorted(new),
+                     "map": [{"column": c, "from": v, "to": t, "code": targets.index(t)} for v, t in sorted(m.items())]}
+    return {"rows": len(rows), "columns": report, "out": out}
+
+
+def cmd_normalize(a) -> int:
+    cols = [c.strip() for c in a.cols.split(",") if c.strip()]
+    rows = load(a.file)
+    if rows and any(c not in rows[0] for c in cols):
+        raise ValueError(f"--cols {a.cols!r} not in {a.file} columns {list(rows[0])}")
+    mapping = None
+    if a.map:
+        mapping = load(a.map)
+        if mapping and any(k not in mapping[0] for k in ("column", "from", "to")):
+            raise ValueError(f"{a.map}: needs columns column,from,to")
+    r = normalize(rows, cols, mapping)
+    write_rows(a.out, r.pop("out"))
+    if a.map_out:
+        write_rows(a.map_out, [m for c in cols for m in r["columns"][c]["map"]])
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 0
+    total = 0
+    for c, i in r["columns"].items():
+        total += i["changed_rows"]
+        print(f"{c}: {i['distinct_before']} distinct -> {i['distinct_after']}; changed {i['changed_rows']} rows")
+        for v, t in list(i["folded"].items())[: a.show]:
+            print(f"  {v!r} -> {t!r}")
+        if i["new_spellings"]:
+            print(f"  warn not in {a.map}: {i['new_spellings'][: a.show]} (folded and added to --map-out)")
+    if a.map_out:
+        print(f"map written to {a.map_out}; reapply with --map {a.map_out}")
+    return 1 if total else 0
+
+
 # harvestwright: book measure-cybersecurity-risk-2nd (How to Measure Anything in Cybersecurity Risk 2e, Hubbard and Seiersen) - 2026-12-12
 Z90 = 1.6448536269514722  # standard normal quantile at 0.95: a 90% interval spans +-Z90 sd
 DISTS = ("lognormal", "normal", "uniform", "beta", "binary")
@@ -1945,6 +2103,21 @@ def main(argv=None) -> int:
     r.add_argument("--prior-lo", type=float)
     r.add_argument("--prior-hi", type=float)
     r.add_argument("--json", action="store_true")
+    e = sub.add_parser("dedupe", help="one row per key: exact repeats vs conflicting rows")
+    e.add_argument("file")
+    e.add_argument("--key", required=True)
+    e.add_argument("--keep", choices=("first", "last", "merge"), default="first")
+    e.add_argument("--out", required=True)
+    e.add_argument("--show", type=int, default=5)
+    e.add_argument("--json", action="store_true")
+    z = sub.add_parser("normalize", help="fold case and whitespace spellings with a saved, reapplied map")
+    z.add_argument("file")
+    z.add_argument("--cols", required=True)
+    z.add_argument("--map")
+    z.add_argument("--out", required=True)
+    z.add_argument("--map-out")
+    z.add_argument("--show", type=int, default=10)
+    z.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     global ENCODING
     ENCODING = a.encoding
@@ -1954,7 +2127,8 @@ def main(argv=None) -> int:
                 "groups": cmd_groups, "join": cmd_join, "compare": cmd_compare,
                 "series": cmd_series, "corr": cmd_corr, "range": cmd_range,
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
-                "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate}[a.cmd](a)
+                "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
+                "dedupe": cmd_dedupe, "normalize": cmd_normalize}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
