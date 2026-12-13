@@ -795,6 +795,12 @@ class CqrRepeatTests(unittest.TestCase):
         flat = [dict(r, price=math.exp(11 + 0.0004 * r["sqft"] - 0.005 * r["age"] + rng.gauss(0, 0.05))) for r in rows]
         self.assertGreater(dw.hedonic(flat, "price", ["sqft", "age"], (), "lat", "lon", 6, 99, 1)["moran"]["p"], 0.05)
 
+    def test_debias_weights_surrogate(self):
+        w = dw.debias_weights([100.0, 1000.0, 10000.0], 1.0)
+        self.assertAlmostEqual(w[1], 1.0)
+        self.assertAlmostEqual(w[0], 1 + math.log(10) ** 2)
+        self.assertEqual(dw.debias_weights([5.0, 50.0], 0.0), [1.0, 1.0])
+
     def test_kaplan_meier_no_censoring_matches_empirical(self):
         km = dw.kaplan_meier([1, 2, 3, 4, 5, 6], [1] * 6)
         self.assertEqual([round(r["s"], 4) for r in km["curve"]], [0.8333, 0.6667, 0.5, 0.3333, 0.1667, 0.0])
