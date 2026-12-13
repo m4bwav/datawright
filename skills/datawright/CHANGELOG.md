@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261212-4 · 2026-12-12 · 0.12.0: dw.py fd, functional dependency check (book round)
+- because: harvestwright book shan-universal-data-modeling (Universal Data Modeling, Jun Shan, ch. 2, 7, 8)
+- files: scripts/dw.py (fd, fd_scan), SKILL.md (Step 1), .claude-plugin/plugin.json, tests/test_dw.py, tests/fixtures/heldout-fd-orders.csv
+
+`fd` tests whether a column set determines another and lists keys holding more than one value (a partial-key or non-key dependency in a flat export); `--scan` lists single-column dependencies that hold with repeats. Held-out orders file written before coding, with three planted drifts (a renamed product, a changed price, a recased city): before, no command reported them (`dedupe` by order key sees distinct rows, `profile` looks at one column); after, `fd` finds all three and passes the true key (order_id, line -> product_id). Not built: a type 2 history check (open row per key, overlapping periods), recorded in SKILL.md as the rules.
+
 ### C-20261212-3 · 2026-12-12 · 0.11.0: dw.py dedupe and normalize (book round)
 - because: harvestwright book python-for-ai-and-data-analysis (Python for AI and Data Analysis, Schildgen, ch. 5.4.3, 5.4.4, 5.4.6)
 - files: scripts/dw.py (dedupe, normalize), SKILL.md (description, Step 1), README, .claude-plugin/plugin.json, tests/test_dw.py

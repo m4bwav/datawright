@@ -632,6 +632,24 @@ class DedupeNormalizeTests(unittest.TestCase):
             self.assertEqual(dw.main(["dedupe", str(o), "--key", "id", "--out", str(o)]), 0)
             self.assertEqual(dw.main(["dedupe", str(f), "--key", "nope", "--out", str(o)]), 2)
 
+    def test_fd_heldout_orders(self):
+        f = Path(__file__).parent / "fixtures" / "heldout-fd-orders.csv"
+        rows = dw.load(str(f))
+        r = dw.fd(rows, ["product_id"], "product_name")
+        self.assertEqual((r["groups"], r["violations"]), (3, 1))
+        self.assertEqual(r["bad"][0]["key"], ["P1"])
+        self.assertEqual(dw.fd(rows, ["product_id"], "unit_price")["bad"][0]["key"], ["P2"])
+        self.assertEqual(dw.fd(rows, ["customer_id"], "customer_city")["violations"], 1)
+        self.assertEqual(dw.fd(rows, ["order_id", "line"], "product_id")["violations"], 0)
+        pairs = {(x["lhs"], x["rhs"]) for x in dw.fd_scan(rows, list(rows[0]))}
+        self.assertIn(("product_name", "product_id"), pairs)
+        self.assertNotIn(("product_id", "product_name"), pairs)
+        self.assertEqual(dw.main(["fd", str(f), "--given", "product_id", "--determines", "product_name"]), 1)
+        self.assertEqual(dw.main(["fd", str(f), "--given", "order_id,line", "--determines", "product_id"]), 0)
+        self.assertEqual(dw.main(["fd", str(f), "--given", "nope", "--determines", "product_id"]), 2)
+        nested = [{"a": 1, "b": "x"}, {"a": 1, "b": "y"}, {"a": 2, "b": [1]}, {"a": 2, "b": [1]}]
+        self.assertEqual(dw.fd(nested, ["a"], "b")["violations"], 1)
+
     def test_normalize_folds_and_map_reapplies(self):
         rows = [{"Location": v} for v in ("Chicago", "chicago", "Seattle ", "Seattle")]
         r = dw.normalize(rows, ["Location"])

@@ -1,0 +1,7 @@
+order_id,line,product_id,product_name,unit_price,customer_id,customer_city
+1,1,P1,Widget,2.50,C1,Austin
+1,2,P2,Gadget,4.00,C1,Austin
+2,1,P1,Widget,2.50,C2,Dallas
+3,1,P1,Widget Pro,2.50,C1,austin
+3,2,P3,Doohickey,1.00,C3,Waco
+4,1,P2,Gadget,4.25,C2,Dallas

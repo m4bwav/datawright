@@ -1583,6 +1583,68 @@ def cmd_dedupe(a) -> int:
     return 1 if r["exact"] or r["conflict"] else 0
 
 
+def fd(rows: list[dict], lhs: list[str], rhs: str) -> dict:
+    """Does lhs determine rhs? Groups rows by the lhs values (rows with any empty lhs cell skipped) and
+    lists the groups holding more than one non-empty rhs value: duplicated facts that can drift apart in
+    a flat export (a partial-key or non-key dependency; Shan, Universal Data Modeling, ch. 2, 7)."""
+    def h(v):  # JSON lists and objects compare by their canonical text
+        return json.dumps(v, sort_keys=True, default=str) if isinstance(v, (list, dict)) else v
+    groups: dict = {}
+    for i, r in enumerate(rows, 2):
+        k = tuple(h(r.get(c)) for c in lhs)
+        if any(is_null(v) for v in k) or is_null(r.get(rhs)):
+            continue
+        groups.setdefault(k, {}).setdefault(h(r[rhs]), []).append(i)
+    bad = [{"key": list(k), "values": {v: ls[:5] for v, ls in sorted(vs.items())}}
+           for k, vs in sorted(groups.items(), key=lambda kv: [str(x) for x in kv[0]]) if len(vs) > 1]
+    return {"lhs": lhs, "rhs": rhs, "groups": len(groups), "violations": len(bad), "bad": bad,
+            "repeats": sum(1 for vs in groups.values() if sum(map(len, vs.values())) > 1)}
+
+
+def fd_scan(rows: list[dict], cols: list[str]) -> list[dict]:
+    """Single-column dependencies that hold with repeats: lookup columns stored in a flat file."""
+    out = []
+    for a in cols:
+        for b in cols:
+            if a == b:
+                continue
+            r = fd(rows, [a], b)
+            distinct_b = len({json.dumps(x[b], sort_keys=True, default=str) for x in rows if not is_null(x.get(b))})
+            if r["violations"] == 0 and r["repeats"] and distinct_b > 1:
+                out.append({"lhs": a, "rhs": b, "groups": r["groups"], "repeats": r["repeats"]})
+    return out
+
+
+def cmd_fd(a) -> int:
+    rows = load(a.file)
+    cols = list(rows[0]) if rows else []
+    if a.scan:
+        found = fd_scan(rows, cols)
+        if a.json:
+            print(json.dumps(found, indent=2))
+        else:
+            print(f"{len(found)} single-column dependencies hold with repeated keys (lookup facts stored per row):")
+            for f in found:
+                print(f"  {f['lhs']} -> {f['rhs']}  ({f['groups']} keys, {f['repeats']} repeated)")
+        return 0
+    if not a.determines or not a.given:
+        raise ValueError("give --given COLS and --determines COL, or --scan")
+    lhs = [k.strip() for k in a.given.split(",") if k.strip()]
+    for c in lhs + [a.determines]:
+        if c not in cols:
+            raise ValueError(f"column {c!r} not in {a.file} columns {cols}")
+    r = fd(rows, lhs, a.determines)
+    if a.json:
+        print(json.dumps(r, indent=2, default=str))
+    else:
+        print(f"{','.join(lhs)} -> {a.determines}: {r['groups']} keys, {r['violations']} with more than one value")
+        for b in r["bad"][: a.show]:
+            print(f"  {','.join(map(str, b['key']))}: " + "; ".join(f"{v!r} lines {ls}" for v, ls in b["values"].items()))
+        if r["violations"] > a.show:
+            print(f"  ... {r['violations'] - a.show} more (--json for all)")
+    return 1 if r["violations"] else 0
+
+
 def fold(v: str) -> str:
     return " ".join(str(v).split()).casefold()
 
@@ -2110,6 +2172,13 @@ def main(argv=None) -> int:
     e.add_argument("--out", required=True)
     e.add_argument("--show", type=int, default=5)
     e.add_argument("--json", action="store_true")
+    w = sub.add_parser("fd", help="does one column set determine another: duplicated facts that drift")
+    w.add_argument("file")
+    w.add_argument("--given")
+    w.add_argument("--determines")
+    w.add_argument("--scan", action="store_true", help="list single-column dependencies that hold")
+    w.add_argument("--show", type=int, default=5)
+    w.add_argument("--json", action="store_true")
     z = sub.add_parser("normalize", help="fold case and whitespace spellings with a saved, reapplied map")
     z.add_argument("file")
     z.add_argument("--cols", required=True)
@@ -2128,7 +2197,7 @@ def main(argv=None) -> int:
                 "series": cmd_series, "corr": cmd_corr, "range": cmd_range,
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
-                "dedupe": cmd_dedupe, "normalize": cmd_normalize}[a.cmd](a)
+                "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
