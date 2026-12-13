@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# harvestwright: paper rosen-hedonic https://doi.org/10.1086/260169 (Rosen 1974; Anselin and Bera 1998 Moran's I; Geltner 1993 unsmoothing; arXiv:2312.06531 spatial conformal; Quintos quantile equity) - 2026-12-12
 # harvestwright: paper lo-vei-ci https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf (IAAO 2026 Appendix E step 6, VEI confidence interval) - 2026-12-12
 # harvestwright: paper 1905.03222 https://arxiv.org/abs/1905.03222 (Romano, Patterson and Candes, Conformalized Quantile Regression) - 2026-12-12
 # harvestwright: paper lo-repeat-sales https://www.jstor.org/stable/2283050 (Bailey, Muth and Nourse 1963; Case and Shiller 1987, repeat-sales index) - 2026-12-12
@@ -2202,6 +2203,11 @@ def cmd_ratio(a) -> int:
             cuts, base, fence = tiers
             gp = [(av, sp) for av, sp in groups[gname] if av and sp and av > 0 and sp > 0 and fence[0] <= av / sp <= fence[1]]
             s.update(tier_relative(gp, cuts, base))
+        if a.quantile:
+            qp = [(math.log(sp), av / sp) for av, sp in groups[gname] if av and sp and av > 0 and sp > 0]
+            if len(qp) >= 20:
+                s["quantile_slopes"] = {t: qreg_line([x for x, _ in qp], [r for _, r in qp], t)[1] * math.log(2)
+                                        for t in (0.1, 0.5, 0.9)}
         s["flags"] = ratio_flags(s, a.cod_max, a.cod_min)
         bad = bad or bool(s["flags"])
         res[gname] = s
@@ -2223,6 +2229,11 @@ def cmd_ratio(a) -> int:
                 if "vei_ci" in s:
                     line += f" CI ({s['vei_ci'][0]:+.1f}, {s['vei_ci'][1]:+.1f})"
             print(line)
+            if s.get("quantile_slopes"):
+                qs = s["quantile_slopes"]
+                print("  ratio change per doubling of price at ratio quantiles: "
+                      + "  ".join(f"q{int(t * 100)} {v:+.3f}" for t, v in qs.items())
+                      + ("  (slopes differ: the spread of ratios changes with price, which PRB and VEI at the middle miss)" if max(qs.values()) - min(qs.values()) > 0.05 else ""))
             if s.get("median_ci95"):
                 print(f"  median 95% CI {s['median_ci95'][0]:.3f}-{s['median_ci95'][1]:.3f}")
             if s.get("tier_rel") is not None:
@@ -2259,12 +2270,23 @@ def cmd_conformal(a) -> int:
             return None if lo is None or hi is None else (lo, hi)
         p = num(r.get(a.pred))
         return None if p is None else (p, p)
+    if bool(a.lat) != bool(a.lon):
+        raise ValueError("--lat and --lon go together")
+    def xy(r):
+        la, lo = num(r.get(a.lat)), num(r.get(a.lon))
+        return None if la is None or lo is None else _km_xy(la, lo, 0.0 if lat0 is None else lat0)
+    lat0 = None
     cal = load(a.calib)
-    sc = []
+    if a.lat:
+        ls = [num(r.get(a.lat)) for r in cal if num(r.get(a.lat)) is not None]
+        lat0 = sum(ls) / len(ls) if ls else 0.0
+    sc, sxy = [], []
     for r in cal:
         y, p = num(r.get(a.target)), pred_of(r)
-        if y is None or p is None:
+        if y is None or p is None or (a.lat and xy(r) is None):
             continue
+        if a.lat:
+            sxy.append(xy(r))
         if a.relative and (y <= 0 or p[0] <= 0):
             raise ValueError("--relative needs positive target and prediction")
         # CQR score (arXiv:1905.03222): signed distance outside [lo, hi]; plain |y - p| when lo == hi.
@@ -2276,15 +2298,36 @@ def cmd_conformal(a) -> int:
            "coverage_bounds": [1 - a.alpha, min(1.0, 1 - a.alpha + 1 / (len(sc) + 1))]}
     if math.isinf(q):
         res["warning"] = f"need at least {math.ceil(1 / a.alpha) - 1} calibration rows for alpha {a.alpha}"
-    def band(p):
-        return (p[0] * math.exp(-q), p[1] * math.exp(q)) if a.relative else (p[0] - q, p[1] + q)
+    def local_q(pt):
+        # Spatially weighted split conformal (arXiv:2312.06531; weighted conformal, Tibshirani et al. 2019):
+        # calibration scores weighted by a Gaussian kernel of distance, the new row itself at +inf.
+        w = [math.exp(-(((pt[0] - x) ** 2 + (pt[1] - y) ** 2) / a.bandwidth ** 2)) for x, y in sxy]
+        tot = sum(w) + 1.0
+        acc = 0.0
+        for s_, wi in sorted(zip(sc, w)):
+            acc += wi
+            if acc / tot >= 1 - a.alpha:
+                return s_, sum(w) ** 2 / max(sum(v * v for v in w), 1e-300)
+        return math.inf, sum(w) ** 2 / max(sum(v * v for v in w), 1e-300)
+    def band(p, qq=None):
+        qq = q if qq is None else qq
+        return (p[0] * math.exp(-qq), p[1] * math.exp(qq)) if a.relative else (p[0] - qq, p[1] + qq)
     if a.new:
         rows = load(a.new)
         hits, tot, groups = 0, 0, {}
         out = []
+        thin_eff = 0
         for r in rows:
             p = pred_of(r)
-            lo, hi = band(p) if p is not None else (None, None)
+            qq = None
+            if a.lat and p is not None:
+                pt = xy(r)
+                if pt is None:
+                    p = None
+                else:
+                    qq, neff = local_q(pt)
+                    thin_eff += neff < 1 / a.alpha
+            lo, hi = band(p, qq) if p is not None else (None, None)
             r = dict(r); r["lo"], r["hi"] = lo, hi
             out.append(r)
             y = num(r.get(a.target)) if a.target in r else None
@@ -2293,6 +2336,11 @@ def cmd_conformal(a) -> int:
                 hits += h; tot += 1
                 g = groups.setdefault(r.get(a.by, "") if a.by else "all", [0, 0])
                 g[0] += h; g[1] += 1
+        if a.lat:
+            res["spatial_bandwidth_km"] = a.bandwidth
+            res["rows_thin_neighbourhood"] = thin_eff
+            if thin_eff:
+                res["warning_thin"] = f"{thin_eff} rows have fewer than {1 / a.alpha:.0f} effective calibration rows nearby: widen --bandwidth"
         if tot:
             res["coverage"] = hits / tot
             res["n_test"] = tot
@@ -2311,6 +2359,11 @@ def cmd_conformal(a) -> int:
               f"if new rows are exchangeable with calibration rows (no drift, same time span)")
         if "warning" in res:
             print(f"  ! {res['warning']}")
+        if a.lat:
+            print(f"  spatial weighting: Gaussian kernel, bandwidth {a.bandwidth} km; band width now varies by area"
+                  " (half-width above is the global one)")
+            if "warning_thin" in res:
+                print(f"  ! {res['warning_thin']}")
         if "coverage" in res:
             print(f"  test coverage {res['coverage']:.1%} on {res['n_test']} rows")
             for k, g in res["by_group"].items():
@@ -2424,6 +2477,223 @@ def cmd_repeat(a) -> int:
         print("  repeat sales hold the home fixed, so a mix shift toward pricier homes does not move the index;"
               " homes renovated between sales still do")
     return 2 if "error" in r else 1 if thin else 0
+
+
+def _ols(X, y, w=None):
+    """Weighted least squares by normal equations: (beta, residuals, standard errors, r2) or None if singular."""
+    k, n = len(X[0]), len(y)
+    w = w or [1.0] * n
+    A = [[0.0] * k for _ in range(k)]
+    b = [0.0] * k
+    for r, yi, wi in zip(X, y, w):
+        for i in range(k):
+            b[i] += wi * r[i] * yi
+            for j in range(i, k):
+                A[i][j] += wi * r[i] * r[j]
+    for i in range(k):
+        for j in range(i):
+            A[i][j] = A[j][i]
+    beta = _solve(A, b)
+    if beta is None:
+        return None
+    res = [yi - sum(bi * xi for bi, xi in zip(beta, r)) for r, yi in zip(X, y)]
+    s2 = sum(e * e for e in res) / max(n - k, 1)
+    se = []
+    for i in range(k):
+        col = _solve(A, [1.0 if j == i else 0.0 for j in range(k)])
+        se.append(math.sqrt(max(col[i] * s2, 0.0)) if col else math.nan)
+    my = sum(y) / n
+    sst = sum((v - my) ** 2 for v in y)
+    return beta, res, se, (1 - sum(e * e for e in res) / sst) if sst else math.nan
+
+
+def _km_xy(lat, lon, lat0):
+    return lon * 111.32 * math.cos(math.radians(lat0)), lat * 110.57
+
+
+def knn(pts, k):
+    """k nearest neighbours of each point (brute force, fine to a few thousand rows)."""
+    out = []
+    for i, (x, y) in enumerate(pts):
+        d = sorted(((x - a) ** 2 + (y - b) ** 2, j) for j, (a, b) in enumerate(pts) if j != i)
+        out.append([j for _, j in d[:k]])
+    return out
+
+
+def morans_i(vals, nbrs, perms=499, seed=0):
+    """Moran's I with row-standardised k-nearest weights and a one-sided permutation p (Anselin and Bera 1998)."""
+    n = len(vals)
+    m = sum(vals) / n
+    z = [v - m for v in vals]
+    den = sum(v * v for v in z)
+    if not den:
+        return {"I": 0.0, "p": 1.0, "expected": -1 / (n - 1)}
+    def stat(zz):
+        return sum(zz[i] * sum(zz[j] for j in nb) / len(nb) for i, nb in enumerate(nbrs) if nb) / den
+    obs = stat(z)
+    rng = random.Random(seed)
+    zz = z[:]
+    hits = 0
+    for _ in range(perms):
+        rng.shuffle(zz)
+        hits += stat(zz) >= obs
+    return {"I": obs, "p": (hits + 1) / (perms + 1), "expected": -1 / (n - 1)}
+
+
+def hedonic(rows, target, xs, cats=(), lat=None, lon=None, k=8, perms=499, seed=0):
+    """Log-price hedonic regression (Rosen 1974): implicit price of each attribute and each row's pricing error;
+    with coordinates, Moran's I of the residuals says whether location is still in the errors."""
+    levels = {}
+    for c in cats:
+        cnt = {}
+        for r in rows:
+            v = str(r.get(c, "")).strip()
+            if v:
+                cnt[v] = cnt.get(v, 0) + 1
+        order = sorted(cnt, key=lambda v: (-cnt[v], v))
+        levels[c] = order  # first = base level (most common)
+    names = ["intercept"] + list(xs) + [f"{c}={v}" for c in cats for v in levels[c][1:]]
+    X, y, used, skipped = [], [], [], 0
+    for r in rows:
+        t = num(r.get(target))
+        vals = [num(r.get(c)) for c in xs]
+        cv = [str(r.get(c, "")).strip() for c in cats]
+        pt = (num(r.get(lat)), num(r.get(lon))) if lat else None
+        if t is None or t <= 0 or any(v is None for v in vals) or any(not v for v in cv) or (pt and None in pt):
+            skipped += 1
+            continue
+        X.append([1.0] + vals + [1.0 if v == lv else 0.0 for c, v in zip(cats, cv) for lv in levels[c][1:]])
+        y.append(math.log(t))
+        used.append((r, pt))
+    out = {"n": len(y), "skipped": skipped, "terms": names}
+    if len(y) <= len(names) + 1:
+        out["error"] = f"need more than {len(names) + 1} usable rows, have {len(y)}"
+        return out
+    fit = _ols(X, y)
+    if fit is None:
+        out["error"] = "columns are collinear (a dummy level always set, or one column a copy of another)"
+        return out
+    beta, res, se, r2 = fit
+    out["r2"] = r2
+    out["rmse_log"] = math.sqrt(sum(e * e for e in res) / len(res))
+    out["coef"] = {nm: {"b": b, "se": s, "pct_per_unit": math.exp(b) - 1} for nm, b, s in zip(names, beta, se)}
+    out["rows"] = [(r, e) for (r, _), e in zip(used, res)]
+    if lat:
+        lat0 = sum(p[0] for _, p in used) / len(used)
+        pts = [_km_xy(p[0], p[1], lat0) for _, p in used]
+        out["moran"] = morans_i(res, knn(pts, min(k, len(pts) - 1)), perms, seed)
+        out["moran"]["k"] = min(k, len(pts) - 1)
+    return out
+
+
+def cmd_hedonic(a) -> int:
+    rows = load(a.file)
+    xs = [c.strip() for c in (a.x or "").split(",") if c.strip()]
+    cats = [c.strip() for c in (a.cat or "").split(",") if c.strip()]
+    if not xs and not cats:
+        raise ValueError("give --x and/or --cat")
+    if bool(a.lat) != bool(a.lon):
+        raise ValueError("--lat and --lon go together")
+    h = hedonic(rows, a.target, xs, cats, a.lat, a.lon, a.k, a.perms, a.seed)
+    pairs = h.pop("rows", [])
+    if a.out and pairs:
+        with open(a.out, "w", newline="", encoding="utf-8") as fh:
+            cols = list(pairs[0][0].keys()) + ["fitted", "pricing_error", "pricing_error_pct"]
+            wr = csv.DictWriter(fh, fieldnames=cols)
+            wr.writeheader()
+            for r, e in pairs:
+                t = num(r.get(a.target))
+                wr.writerow({**r, "fitted": round(t / math.exp(e), 2), "pricing_error": round(e, 5),
+                             "pricing_error_pct": round(math.exp(e) - 1, 5)})
+    low = sorted(pairs, key=lambda p: p[1])[:a.show]
+    h["cheapest_for_attributes"] = [{"key": r.get(a.key) if a.key else None, "pricing_error_pct": math.exp(e) - 1}
+                                    for r, e in low]
+    flag = "moran" in h and h["moran"]["p"] < 0.05
+    if a.json:
+        print(json.dumps(h, indent=2))
+        return 2 if "error" in h else 1 if flag else 0
+    print(f"log({a.target}) on {len(h['terms']) - 1} terms: {h['n']} rows ({h['skipped']} skipped for blanks)")
+    if "error" in h:
+        print(f"  ! {h['error']}")
+        return 2
+    print(f"  R2 {h['r2']:.3f}  residual SD {h['rmse_log']:.3f} log units (about +-{math.exp(h['rmse_log']) - 1:.0%})")
+    for nm, c in h["coef"].items():
+        if nm == "intercept":
+            continue
+        t = c["b"] / c["se"] if c["se"] else math.nan
+        print(f"  {nm:24s} {c['pct_per_unit']:+8.2%} per unit  (b {c['b']:+.4f}, se {c['se']:.4f}, t {t:+.1f})")
+    print("  implicit prices hold the other columns fixed; correlated columns share credit, so read them together")
+    if low:
+        print(f"  lowest prices for their attributes (pricing error), first {len(low)}:")
+        for d in h["cheapest_for_attributes"]:
+            print(f"    {d['key'] if d['key'] is not None else '-'}  {d['pricing_error_pct']:+.1%}")
+    if "moran" in h:
+        m = h["moran"]
+        print(f"  Moran's I of residuals {m['I']:+.3f} (expected {m['expected']:+.3f}, {m['k']} nearest, permutation p {m['p']:.3f})")
+        if flag:
+            print("  ! location is still in the errors: add location columns (zone, distance), or fit a second stage on"
+                  " the residuals (a smooth surface over coordinates or a spatial model) and re-check; until then a"
+                  " low pricing error may only mean a cheaper area")
+    return 1 if flag else 0
+
+
+def unsmooth(r, a=None):
+    """Geltner (1993) reverse filter for appraisal-smoothed returns: r_t = (r*_t - a r*_{t-1}) / (1 - a)."""
+    if len(r) < 3:
+        raise ValueError("need at least 3 returns")
+    m = sum(r) / len(r)
+    den = sum((v - m) ** 2 for v in r)
+    rho = sum((r[t] - m) * (r[t - 1] - m) for t in range(1, len(r))) / den if den else 0.0
+    a = rho if a is None else a
+    if not 0 <= a < 1:
+        raise ValueError(f"smoothing weight {a:.3f} is outside [0, 1): the series is not smoothed this way")
+    return a, rho, [(r[t] - a * r[t - 1]) / (1 - a) for t in range(1, len(r))]
+
+
+def cmd_unsmooth(a) -> int:
+    rows = load(a.file)
+    r = [num(x.get(a.col)) for x in rows]
+    if any(v is None for v in r):
+        raise ValueError(f"{a.col}: blank or non-numeric values; fill or drop them first")
+    w, rho, u = unsmooth(r, a.a)
+    sd = lambda xs: statistics.stdev(xs)
+    res = {"n": len(r), "lag1_autocorr": rho, "a": w, "sd_smoothed": sd(r), "sd_unsmoothed": sd(u)}
+    if a.out:
+        with open(a.out, "w", newline="", encoding="utf-8") as fh:
+            wr = csv.DictWriter(fh, fieldnames=list(rows[0].keys()) + ["unsmoothed"])
+            wr.writeheader()
+            wr.writerow({**rows[0], "unsmoothed": ""})
+            for row, v in zip(rows[1:], u):
+                wr.writerow({**row, "unsmoothed": round(v, 6)})
+    if a.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    print(f"{len(r)} returns, lag-1 autocorrelation {rho:+.3f}; smoothing weight a = {w:.3f}"
+          f" ({'given' if a.a is not None else 'estimated'})")
+    print(f"  SD {res['sd_smoothed']:.4f} smoothed -> {res['sd_unsmoothed']:.4f} unsmoothed ({res['sd_unsmoothed'] / res['sd_smoothed']:.2f}x)")
+    print("  appraisal-based series (NCREIF-style, assessed values over time) understate volatility and lag turns;"
+          " compare unsmoothed volatility with stocks or REITs, not the raw series. a from one autocorrelation is noisy"
+          " on short series")
+    return 0
+
+
+def qreg_line(x, y, tau, it=100):
+    """Quantile regression of y on one x by iteratively reweighted least squares; returns (intercept, slope)."""
+    X = [[1.0, v] for v in x]
+    b = _ols(X, y)[0]
+    for _ in range(it):
+        w = []
+        for (c, v), yi in zip(X, y):
+            e = yi - b[0] - b[1] * v
+            w.append((tau if e > 0 else 1 - tau) / max(abs(e), 1e-6))
+        nb = _ols(X, y, w)
+        if nb is None:
+            break
+        if abs(nb[0][0] - b[0]) + abs(nb[0][1] - b[1]) < 1e-9:
+            b = nb[0]
+            break
+        b = nb[0]
+    return b[0], b[1]
 
 
 def main(argv=None) -> int:
@@ -2574,6 +2844,7 @@ def main(argv=None) -> int:
     q.add_argument("--conf", type=float, default=0.90, help="VEI confidence level (IAAO uses 0.90)")
     q.add_argument("--tiers", type=int, default=0, help="with --by: compare each group to all sales in the same price tier "
                    "(N quantiles, e.g. 10), so a group of dear homes is not flagged just for the overall regressivity")
+    q.add_argument("--quantile", action="store_true", help="quantile regression of ratio on log price at q10/q50/q90")
     q.add_argument("--cod-max", type=float, default=15.0)
     q.add_argument("--cod-min", type=float, default=5.0)
     q.add_argument("--json", action="store_true")
@@ -2587,6 +2858,9 @@ def main(argv=None) -> int:
     cf.add_argument("--alpha", type=float, default=0.1)
     cf.add_argument("--relative", action="store_true", help="multiplicative band from log residuals (prices)")
     cf.add_argument("--by", help="report coverage per group")
+    cf.add_argument("--lat", help="with --lon: weight calibration rows by distance (spatial conformal)")
+    cf.add_argument("--lon")
+    cf.add_argument("--bandwidth", type=float, default=2.0, help="kernel bandwidth in km for --lat/--lon")
     cf.add_argument("--out")
     cf.add_argument("--json", action="store_true")
     rs = sub.add_parser("repeat", help="repeat-sales price index (BMN / Case-Shiller) from sales of the same homes")
@@ -2598,6 +2872,25 @@ def main(argv=None) -> int:
     rs.add_argument("--weighted", action="store_true", help="Case-Shiller interval weights (long gaps count less)")
     rs.add_argument("--min-pairs", type=int, default=10, help="flag periods touched by fewer pairs")
     rs.add_argument("--json", action="store_true")
+    hd = sub.add_parser("hedonic", help="log-price regression: implicit attribute prices, pricing error, Moran's I")
+    hd.add_argument("file")
+    hd.add_argument("--target", required=True, help="sale price column")
+    hd.add_argument("--x", help="numeric attribute columns, comma separated (log them first if skewed)")
+    hd.add_argument("--cat", help="category columns, comma separated; the most common level is the base")
+    hd.add_argument("--key", help="id column for the underpriced list")
+    hd.add_argument("--lat"); hd.add_argument("--lon")
+    hd.add_argument("--k", type=int, default=8, help="nearest neighbours for Moran's I")
+    hd.add_argument("--perms", type=int, default=499)
+    hd.add_argument("--seed", type=int, default=0)
+    hd.add_argument("--show", type=int, default=10)
+    hd.add_argument("--out", help="rows with fitted value and pricing error")
+    hd.add_argument("--json", action="store_true")
+    us = sub.add_parser("unsmooth", help="Geltner reverse filter for appraisal-smoothed returns")
+    us.add_argument("file")
+    us.add_argument("--col", required=True, help="period return column, oldest first")
+    us.add_argument("--a", type=float, help="smoothing weight; default: lag-1 autocorrelation")
+    us.add_argument("--out")
+    us.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     global ENCODING
     ENCODING = a.encoding
@@ -2609,7 +2902,8 @@ def main(argv=None) -> int:
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
-                "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat}[a.cmd](a)
+                "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
+                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

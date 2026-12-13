@@ -781,6 +781,39 @@ class CqrRepeatTests(unittest.TestCase):
             self.assertAlmostEqual(float(row["lo"]), 10 - 19)  # q = largest score (19) at n=10, alpha 0.1
             self.assertEqual(dw.main(["conformal", cal, "--target", "y", "--lo", "lo"]), 2)
 
+    def test_hedonic_recovers_coefficients_and_moran_flags_location(self):
+        rng = random.Random(7)
+        rows = []
+        for i in range(300):
+            la, lo = 36.1 + rng.random() * 0.1, -86.8 + rng.random() * 0.1
+            sq, age = rng.uniform(1000, 3000), rng.randint(0, 60)
+            lp = 11 + 0.0004 * sq - 0.005 * age + 0.3 * math.sin((lo + 86.8) * 300) + rng.gauss(0, 0.02)
+            rows.append({"id": i, "lat": la, "lon": lo, "sqft": sq, "age": age, "price": math.exp(lp)})
+        h = dw.hedonic(rows, "price", ["sqft", "age"], (), "lat", "lon", 6, 99, 1)
+        self.assertAlmostEqual(h["coef"]["sqft"]["b"], 0.0004, delta=0.00005)
+        self.assertLess(h["moran"]["p"], 0.05)
+        flat = [dict(r, price=math.exp(11 + 0.0004 * r["sqft"] - 0.005 * r["age"] + rng.gauss(0, 0.05))) for r in rows]
+        self.assertGreater(dw.hedonic(flat, "price", ["sqft", "age"], (), "lat", "lon", 6, 99, 1)["moran"]["p"], 0.05)
+
+    def test_unsmooth_inverts_known_filter(self):
+        rng = random.Random(3)
+        true = [rng.gauss(0, 0.1) for _ in range(50)]
+        sm, prev = [], true[0]
+        for v in true:
+            prev = 0.5 * v + 0.5 * prev
+            sm.append(prev)
+        a, _, u = dw.unsmooth(sm, 0.5)
+        for got, want in zip(u, true[1:]):
+            self.assertAlmostEqual(got, want, places=9)
+
+    def test_qreg_line_finds_tail_slopes(self):
+        rng = random.Random(5)
+        x = [rng.uniform(0, 1) for _ in range(800)]
+        y = [1 + (1.5 - xi) * rng.gauss(0, 1) for xi in x]
+        lo, hi = dw.qreg_line(x, y, 0.1)[1], dw.qreg_line(x, y, 0.9)[1]
+        self.assertGreater(lo, 0.9)
+        self.assertLess(hi, -0.9)
+
     def test_repeat_index_recovers_known_path(self):
         idx = [100, 110, 121, 115]
         sales = []
