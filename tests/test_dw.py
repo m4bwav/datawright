@@ -1,4 +1,5 @@
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
+import random
 import json
 import math
 import statistics
@@ -721,6 +722,33 @@ class RatioConformalTests(unittest.TestCase):
             self.assertEqual(dw.main(["conformal", str(cal), "--new", str(new), "--target", "price",
                                       "--pred", "pred", "--by", "g"]), 1)
             self.assertEqual(dw.main(["conformal", str(cal), "--target", "price", "--pred", "pred"]), 0)
+
+    def test_median_ci_order_statistics(self):
+        self.assertIsNone(dw.median_ci([1, 2, 3, 4, 5]))
+        self.assertEqual(dw.median_ci(list(range(1, 101))), [40, 60])  # n=100: ranks 40 and 60
+
+    def test_tier_relative_separates_regressivity_from_a_local_gap(self):
+        # county: ratio falls with price (regressive); "dear" sits on that line, "gap" sits 20% under it
+        rnd = random.Random(1)
+        rows = []
+        for i in range(600):
+            sp = 100_000 + 1_900_000 * rnd.random()
+            r = (1.1 - 0.2 * (sp - 100_000) / 1_900_000) * (1 + rnd.uniform(-0.05, 0.05))
+            g = "dear" if sp > 1_500_000 else "rest"
+            if sp > 1_500_000 and i % 4 == 0:
+                g, r = "gap", r * 0.8
+            rows.append((g, r * sp, sp))
+        cuts, base = dw.price_tiers([(av, sp) for _, av, sp in rows], 10)
+        dear = dw.tier_relative([(av, sp) for g, av, sp in rows if g == "dear"], cuts, base)
+        gap = dw.tier_relative([(av, sp) for g, av, sp in rows if g == "gap"], cuts, base)
+        self.assertLess(dw.ratio_study([(av, sp) for g, av, sp in rows if g == "dear"])["median"], 0.97)
+        self.assertLess(dear["tier_rel_ci95"][0], 0.02)
+        self.assertGreater(dear["tier_rel_ci95"][1], -0.02)  # dear homes: explained by their price tier
+        self.assertLess(gap["tier_rel_ci95"][1], -0.10)  # the real gap survives
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "s.csv")
+            f.write_text("g,av,sp\n" + "".join(f"{g},{av:.0f},{sp:.0f}\n" for g, av, sp in rows), encoding="utf-8")
+            self.assertEqual(dw.main(["ratio", str(f), "--value", "av", "--price", "sp", "--by", "g", "--tiers", "10"]), 1)
 
     def test_ratio_cli_empty_file_is_an_error(self):
         with tempfile.TemporaryDirectory() as d:
