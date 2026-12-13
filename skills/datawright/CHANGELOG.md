@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261212-11 · 2026-12-12 · 0.18.1: round 5 paper notes (area and time hold-outs, naive baselines, LLM audits)
+because: user request (papers round 5 leftovers)
+files: SKILL.md (round 5 notes)
+Random CV hides spatial and boom-time extrapolation failure; score naive baselines; control listing language.
+
 ### C-20261212-10 · 2026-12-12 · 0.18.0: dw.py debias-weights, clustered/LLM conformal rules, round 4 paper notes
 because: user request (papers round 4 leftovers; arXiv:2611.27009, 2612.12519, Zenodo 23933434)
 files: scripts/dw.py (debias-weights), SKILL.md (Step 4b ratio and conformal, round 4 notes), tests/test_dw.py
