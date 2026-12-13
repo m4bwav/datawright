@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261212-8 · 2026-12-12 · 0.16.0: dw.py hedonic and unsmooth, conformal --lat/--lon, ratio --quantile (paper leftovers round 2)
+- because: harvestwright rosen-hedonic (Rosen 1974), anselin-bera-moran (Anselin and Bera 1998), geltner-unsmooth (Geltner 1993), 2312.06531 (spatially weighted conformal), quintos-quantile (Quintos, quantile regression equity); notes: el-maalouf-two-stage, fahrlander-gam, plos-avm-shap, antipov-cart, 2312.05996, 2511.12625
+- files: scripts/dw.py (_ols, knn, morans_i, hedonic, cmd_hedonic, unsmooth, cmd_unsmooth, qreg_line, cmd_ratio, cmd_conformal), SKILL.md (description, Step 4b), .claude-plugin/plugin.json, tests/test_dw.py
+
+Held-out synthetic seed 20261213: `hedonic` recovered all five coefficients and Moran's I 0.68 (p 0.002) with a hidden location premium, -0.02 (p 0.79) without; `unsmooth` raw SD 0.038, unsmoothed 0.069, true 0.079; `conformal --lat/--lon` area coverage 75.6/97.0/100% -> 88.9/90.4/91.5%; `ratio --quantile` q10 +0.073, q90 -0.112 per doubling on a roll that passes PRB and VEI. Before: none of these existed.
+
 ### C-20261212-7 · 2026-12-12 · 0.15.0: `ratio` median 95% CI and `--tiers` same-price comparison per group
 because: user request (follow up parcelwright's Davidson ratio leads)
 files: scripts/dw.py (median_ci, price_tiers, tier_relative, cmd_ratio, ratio parser), SKILL.md (ratio bullet), tests/test_dw.py
