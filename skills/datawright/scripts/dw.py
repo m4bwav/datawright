@@ -149,6 +149,7 @@
 from __future__ import annotations
 
 import argparse
+import bisect
 from collections import Counter
 import csv
 from datetime import datetime, timezone
@@ -2083,6 +2084,7 @@ def ratio_study(pairs, trim=1.5, log_trim=False, conf=0.90):
     med = statistics.median(r)
     mean = sum(r) / n
     wmean = sum(av for av, _ in rows) / sum(sp for _, sp in rows)
+    out["median_ci95"] = median_ci(r)
     out.update(median=med, mean=mean, weighted_mean=wmean,
                cod=100 * sum(abs(x - med) for x in r) / n / med, prd=mean / wmean)
     # PRB: regress (r - med)/med on log2 of a value proxy that weights sale and AV/median equally.
@@ -2120,6 +2122,35 @@ def ratio_study(pairs, trim=1.5, log_trim=False, conf=0.90):
     return out
 
 
+def median_ci(vals, z=1.96):
+    """IAAO nonparametric CI for a median: order statistics n/2 -+ z*sqrt(n)/2 (1-based, rounded out). None under 6."""
+    v = sorted(vals)
+    n = len(v)
+    if n < 6:
+        return None
+    j = z * math.sqrt(n) / 2
+    return [v[max(0, math.floor(n / 2 - j) - 1)], v[min(n - 1, math.ceil(n / 2 + j) - 1)]]
+
+
+def price_tiers(pairs, k=10):
+    """Sale-price quantile cut points and the median ratio inside each tier: the same-price baseline."""
+    ps = sorted(sp for _, sp in pairs)
+    cuts = [ps[int(len(ps) * i / k)] for i in range(1, k)]
+    tiers = {}
+    for av, sp in pairs:
+        tiers.setdefault(bisect.bisect(cuts, sp), []).append(av / sp)
+    return cuts, {t: statistics.median(v) for t, v in tiers.items()}
+
+
+def tier_relative(pairs, cuts, base):
+    """Each sale's ratio over the median ratio of its price tier county-wide; median and CI of that.
+    Under 1 with a CI below 1: appraised low even against sales at the same price, not just regressivity."""
+    rel = [av / sp / base[bisect.bisect(cuts, sp)] for av, sp in pairs]
+    if not rel:
+        return {}
+    return {"tier_rel": statistics.median(rel) - 1, "tier_rel_ci95": [x - 1 for x in median_ci(rel)] if median_ci(rel) else None}
+
+
 def ratio_flags(s, cod_hi=15.0, cod_lo=5.0):
     f = []
     if s.get("n", 0) < 2:
@@ -2155,8 +2186,22 @@ def cmd_ratio(a) -> int:
         groups.setdefault(row.get(a.by, "") if a.by else "all", []).append((num(row.get(a.value)), num(row.get(a.price))))
     res = {}
     bad = False
+    tiers = None
+    if a.by and a.tiers:
+        allp = [(av, sp) for g in groups.values() for av, sp in g if av and sp and av > 0 and sp > 0]
+        whole = ratio_study(allp, a.trim, a.log_trim)
+        r = sorted(av / sp for av, sp in allp)
+        lo, hi = (_qlin(r, 0.25), _qlin(r, 0.75)) if a.trim else (0, 0)
+        fence = (lo - a.trim * (hi - lo), hi + a.trim * (hi - lo)) if a.trim else (-math.inf, math.inf)
+        kept = [p for p in allp if fence[0] <= p[0] / p[1] <= fence[1]]
+        if whole.get("n", 0) >= 2 * a.tiers:
+            tiers = price_tiers(kept, a.tiers) + (fence,)
     for gname in sorted(groups):
         s = ratio_study(groups[gname], a.trim, a.log_trim, a.conf)
+        if tiers:
+            cuts, base, fence = tiers
+            gp = [(av, sp) for av, sp in groups[gname] if av and sp and av > 0 and sp > 0 and fence[0] <= av / sp <= fence[1]]
+            s.update(tier_relative(gp, cuts, base))
         s["flags"] = ratio_flags(s, a.cod_max, a.cod_min)
         bad = bad or bool(s["flags"])
         res[gname] = s
@@ -2178,6 +2223,13 @@ def cmd_ratio(a) -> int:
                 if "vei_ci" in s:
                     line += f" CI ({s['vei_ci'][0]:+.1f}, {s['vei_ci'][1]:+.1f})"
             print(line)
+            if s.get("median_ci95"):
+                print(f"  median 95% CI {s['median_ci95'][0]:.3f}-{s['median_ci95'][1]:.3f}")
+            if s.get("tier_rel") is not None:
+                c = s.get("tier_rel_ci95")
+                sig = c and (c[1] < 0 or c[0] > 0)
+                print(f"  vs same-price sales overall: {s['tier_rel']:+.1%}" + (f" (CI {c[0]:+.1%} to {c[1]:+.1%})" if c else "")
+                      + ("" if sig else " - not distinguishable from price tier"))
         for f in s["flags"]:
             print(f"  ! {f}")
         if not s["flags"]:
@@ -2520,6 +2572,8 @@ def main(argv=None) -> int:
     q.add_argument("--trim", type=float, default=1.5, help="IQR fence multiplier, 0 = no trim")
     q.add_argument("--log-trim", action="store_true", help="trim on log ratios (right-skewed data)")
     q.add_argument("--conf", type=float, default=0.90, help="VEI confidence level (IAAO uses 0.90)")
+    q.add_argument("--tiers", type=int, default=0, help="with --by: compare each group to all sales in the same price tier "
+                   "(N quantiles, e.g. 10), so a group of dear homes is not flagged just for the overall regressivity")
     q.add_argument("--cod-max", type=float, default=15.0)
     q.add_argument("--cod-min", type=float, default=5.0)
     q.add_argument("--json", action="store_true")

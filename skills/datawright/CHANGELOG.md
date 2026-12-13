@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261212-7 · 2026-12-12 · 0.15.0: `ratio` median 95% CI and `--tiers` same-price comparison per group
+because: user request (follow up parcelwright's Davidson ratio leads)
+files: scripts/dw.py (median_ci, price_tiers, tier_relative, cmd_ratio, ratio parser), SKILL.md (ratio bullet), tests/test_dw.py
+Groups compared with the overall median ratio inherit the roll's regressivity: Davidson's five "under-appraised" tracts were dear-home tracts on the county's own price curve (top decile median 0.879). `--tiers N` divides each sale's ratio by the median ratio of its sale-price quantile and reports the group's median and CI of that; the median CI follows IAAO's order-statistic rule.
+
 ### C-20261212-6 · 2026-12-12 · 0.14.0: VEI confidence interval, conformalized quantile regression, dw.py repeat (paper leftovers)
 - because: harvestwright lo-vei-ci (IAAO Standard on Ratio Studies 2026, Appendix E step 6), 1905.03222 (Romano, Patterson, Candes), lo-repeat-sales (Bailey, Muth, Nourse; Case and Shiller), 2611.31619 (leaderboard resolution; note only)
 - files: scripts/dw.py (ratio_study, ratio_flags, cmd_conformal, repeat_index, cmd_repeat), SKILL.md (description, Step 4b), .claude-plugin/plugin.json, tests/test_dw.py
