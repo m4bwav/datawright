@@ -647,6 +647,8 @@ class DedupeNormalizeTests(unittest.TestCase):
         self.assertEqual(dw.main(["fd", str(f), "--given", "product_id", "--determines", "product_name"]), 1)
         self.assertEqual(dw.main(["fd", str(f), "--given", "order_id,line", "--determines", "product_id"]), 0)
         self.assertEqual(dw.main(["fd", str(f), "--given", "nope", "--determines", "product_id"]), 2)
+        nested = [{"a": 1, "b": "x"}, {"a": 1, "b": "y"}, {"a": 2, "b": [1]}, {"a": 2, "b": [1]}]
+        self.assertEqual(dw.fd(nested, ["a"], "b")["violations"], 1)
 
     def test_normalize_folds_and_map_reapplies(self):
         rows = [{"Location": v} for v in ("Chicago", "chicago", "Seattle ", "Seattle")]

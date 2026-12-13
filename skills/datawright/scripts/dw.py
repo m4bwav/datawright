@@ -1587,12 +1587,14 @@ def fd(rows: list[dict], lhs: list[str], rhs: str) -> dict:
     """Does lhs determine rhs? Groups rows by the lhs values (rows with any empty lhs cell skipped) and
     lists the groups holding more than one non-empty rhs value: duplicated facts that can drift apart in
     a flat export (a partial-key or non-key dependency; Shan, Universal Data Modeling, ch. 2, 7)."""
+    def h(v):  # JSON lists and objects compare by their canonical text
+        return json.dumps(v, sort_keys=True, default=str) if isinstance(v, (list, dict)) else v
     groups: dict = {}
     for i, r in enumerate(rows, 2):
-        k = tuple(r.get(c) for c in lhs)
+        k = tuple(h(r.get(c)) for c in lhs)
         if any(is_null(v) for v in k) or is_null(r.get(rhs)):
             continue
-        groups.setdefault(k, {}).setdefault(r[rhs], []).append(i)
+        groups.setdefault(k, {}).setdefault(h(r[rhs]), []).append(i)
     bad = [{"key": list(k), "values": {v: ls[:5] for v, ls in sorted(vs.items())}}
            for k, vs in sorted(groups.items(), key=lambda kv: [str(x) for x in kv[0]]) if len(vs) > 1]
     return {"lhs": lhs, "rhs": rhs, "groups": len(groups), "violations": len(bad), "bad": bad,
@@ -1607,7 +1609,7 @@ def fd_scan(rows: list[dict], cols: list[str]) -> list[dict]:
             if a == b:
                 continue
             r = fd(rows, [a], b)
-            distinct_b = len({x[b] for x in rows if not is_null(x.get(b))})
+            distinct_b = len({json.dumps(x[b], sort_keys=True, default=str) for x in rows if not is_null(x.get(b))})
             if r["violations"] == 0 and r["repeats"] and distinct_b > 1:
                 out.append({"lhs": a, "rhs": b, "groups": r["groups"], "repeats": r["repeats"]})
     return out
