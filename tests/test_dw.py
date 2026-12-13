@@ -695,6 +695,8 @@ class RatioConformalTests(unittest.TestCase):
         self.assertAlmostEqual(s["prd"], 0.993, places=3)
         self.assertAlmostEqual(s["prb"], 0.1871, places=4)
         self.assertAlmostEqual(s["vei"], 48.53, places=2)
+        self.assertAlmostEqual(s["vei_ci"][0], 29.52, places=2)
+        self.assertAlmostEqual(s["vei_ci"][1], 67.54, places=2)
 
     def test_ratio_trim_and_edge_inputs(self):
         pairs = [(100, 100)] * 30 + [(1000, 100), (0, 100), (None, 5), (50, -1)]
@@ -724,3 +726,45 @@ class RatioConformalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d, "e.csv"); f.write_text("av,sp\n", encoding="utf-8")
             self.assertEqual(dw.main(["ratio", str(f), "--value", "av", "--price", "sp"]), 2)
+
+
+# harvestwright: paper 1905.03222 and lo-repeat-sales - 2026-12-12
+class CqrRepeatTests(unittest.TestCase):
+    def test_vei_flag_needs_ci_clear_of_range(self):
+        s = {"n": 30, "median": 1.0, "cod": 10, "prd": 1.0, "vei": 12.0, "vei_ci": [5.0, 19.0], "vei_conf": 0.9}
+        self.assertFalse([f for f in dw.ratio_flags(s) if "VEI" in f])
+        s["vei_ci"] = [11.0, 13.0]
+        self.assertIn("progressive", " ".join(dw.ratio_flags(s)))
+
+    def test_conformal_cqr_widens_quantile_band(self):
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            cal = os.path.join(d, "c.csv")
+            with open(cal, "w", newline="") as f:
+                f.write("y,lo,hi\n" + "".join(f"{i},{i - 1},{i + 1}\n" for i in range(9)) + "20,0,1\n")
+            out = os.path.join(d, "o.csv")
+            new = os.path.join(d, "n.csv")
+            with open(new, "w", newline="") as f:
+                f.write("lo,hi\n10,12\n")
+            rc = dw.main(["conformal", cal, "--target", "y", "--lo", "lo", "--hi", "hi", "--alpha", "0.1",
+                          "--new", new, "--out", out, "--json"])
+            self.assertEqual(rc, 0)
+            row = dw.load(out)[0]
+            self.assertAlmostEqual(float(row["lo"]), 10 - 19)  # q = largest score (19) at n=10, alpha 0.1
+            self.assertEqual(dw.main(["conformal", cal, "--target", "y", "--lo", "lo"]), 2)
+
+    def test_repeat_index_recovers_known_path(self):
+        idx = [100, 110, 121, 115]
+        sales = []
+        for h in range(40):
+            base = 1000 * (1 + h)
+            a, b = h % 4, (h + 1 + h // 4) % 4
+            if a == b:
+                continue
+            for t in (a, b):
+                sales.append((h, f"2024-{3 * t + 1:02d}-01", base * idx[t] / 100))
+        r = dw.repeat_index(sales, "quarter")
+        for got, want in zip(r["index"].values(), idx):
+            self.assertAlmostEqual(got, want, places=6)
+        self.assertIn("error", dw.repeat_index([(1, "2024-01-01", 5), (1, "2024-04-01", 6),
+                                                (2, "2024-07-01", 5), (2, "2024-10-01", 6)], "quarter"))

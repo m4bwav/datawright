@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261212-6 · 2026-12-12 · 0.14.0: VEI confidence interval, conformalized quantile regression, dw.py repeat (paper leftovers)
+- because: harvestwright lo-vei-ci (IAAO Standard on Ratio Studies 2026, Appendix E step 6), 1905.03222 (Romano, Patterson, Candes), lo-repeat-sales (Bailey, Muth, Nourse; Case and Shiller), 2611.31619 (leaderboard resolution; note only)
+- files: scripts/dw.py (ratio_study, ratio_flags, cmd_conformal, repeat_index, cmd_repeat), SKILL.md (description, Step 4b), .claude-plugin/plugin.json, tests/test_dw.py
+
+`ratio` gives the VEI 90% interval and fails VEI only when the whole interval clears +-10%; it reproduces Table 10.2's (29.52%, 67.54%) exactly (sample SD of end-group log ratios times sqrt(pi/2) over sqrt(n), times the group median, combined in quadrature). `conformal --lo/--hi` conformalizes a quantile model's band. `repeat` builds a repeat-sales index; on a held-out synthetic market with mix shift its worst error was 2.0 index points against 13.5 for a median-price index. Before: none of the three existed (ratio printed a VEI point estimate only).
+
 ### C-20261212-5 · 2026-12-12 · 0.13.0: dw.py ratio (IAAO ratio study) and conformal (prediction intervals) (paper round)
 - because: harvestwright papers iaao-ratio-2013 (IAAO Standard on Ratio Studies, 2026 edition) and 2107.07511 (Angelopoulos and Bates)
 - files: scripts/dw.py (ratio_study, ratio_flags, conformal_q, cmd_ratio, cmd_conformal), SKILL.md (description, Step 4b), .claude-plugin/plugin.json, tests/test_dw.py, tests/fixtures/iaao-2026-table-10-1.csv
