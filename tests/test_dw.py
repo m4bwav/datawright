@@ -719,3 +719,8 @@ class RatioConformalTests(unittest.TestCase):
             self.assertEqual(dw.main(["conformal", str(cal), "--new", str(new), "--target", "price",
                                       "--pred", "pred", "--by", "g"]), 1)
             self.assertEqual(dw.main(["conformal", str(cal), "--target", "price", "--pred", "pred"]), 0)
+
+    def test_ratio_cli_empty_file_is_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "e.csv"); f.write_text("av,sp\n", encoding="utf-8")
+            self.assertEqual(dw.main(["ratio", str(f), "--value", "av", "--price", "sp"]), 2)

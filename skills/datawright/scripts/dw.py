@@ -2129,6 +2129,8 @@ def ratio_flags(s, cod_hi=15.0, cod_lo=5.0):
 
 def cmd_ratio(a) -> int:
     rows = load(a.file)
+    if not rows:
+        raise ValueError(f"{a.file}: no rows")
     groups = {}
     for row in rows:
         groups.setdefault(row.get(a.by, "") if a.by else "all", []).append((num(row.get(a.value)), num(row.get(a.price))))
@@ -2144,6 +2146,9 @@ def cmd_ratio(a) -> int:
         return 1 if bad else 0
     for gname, s in res.items():
         print(f"[{gname}] {s['n']} sales ({s['trimmed']} trimmed of {s['n_in']})")
+        dropped = len(groups[gname]) - s["n_in"]
+        if dropped:
+            print(f"  {dropped} rows dropped: blank, zero, negative or non-numeric value or price")
         if s.get("n", 0) >= 2:
             line = (f"  median {s['median']:.3f}  mean {s['mean']:.3f}  weighted {s['weighted_mean']:.3f}  "
                     f"COD {s['cod']:.1f}  PRD {s['prd']:.3f}")
