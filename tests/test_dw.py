@@ -594,3 +594,68 @@ class ContractTests(unittest.TestCase):
         f = self.rules(dw.check(rows, new, min_rows=1, now=self.NOW))
         self.assertEqual(f, {("s", "max_null_share"), ("z", "pattern"), ("t", "fresh")})
         self.assertEqual(self.rules(dw.check(rows, old, min_rows=1, now=self.NOW)), {("s", "max_null_share")})
+
+
+class DedupeNormalizeTests(unittest.TestCase):
+    # Schildgen, Python for AI and Data Analysis ch. 5.4.3, 5.4.4, 5.4.6
+    def make(self):
+        base = [{"d": f"2026-01-{i % 28 + 1:02d}", "loc": f"L{i}", "t": str(i), "n": "x"} for i in range(95)]
+        rows = base + [dict(base[i]) for i in (5, 40, 70)]
+        rows.append(dict(base[10], t="99"))
+        rows.append(dict(base[20], n=""))
+        base[20]["n"] = ""
+        rows[-1]["n"] = "filled"
+        return rows
+
+    def test_exact_vs_conflict_and_rerun(self):
+        r = dw.dedupe(self.make(), ["d", "loc"])
+        self.assertEqual((r["exact"], r["conflict"], r["out_rows"]), (3, 2, 95))
+        cols = sorted((c["key"][1], tuple(c["columns"]), tuple(c["clash"])) for c in r["conflicts"])
+        self.assertEqual(cols, [("L10", ("t",), ("t",)), ("L20", ("n",), ())])
+        again = dw.dedupe(r["out"], ["d", "loc"])
+        self.assertEqual((again["exact"], again["conflict"]), (0, 0))
+
+    def test_keep_last_and_merge_lists_fills(self):
+        rows = self.make()
+        last = {x["loc"]: x for x in dw.dedupe(rows, ["d", "loc"], "last")["out"]}
+        self.assertEqual(last["L10"]["t"], "99")
+        m = dw.dedupe(rows, ["d", "loc"], "merge")
+        got = {x["loc"]: x for x in m["out"]}
+        self.assertEqual((got["L20"]["n"], got["L10"]["t"]), ("filled", "10"))
+        self.assertEqual([(f["key"][1], f["column"], f["value"]) for f in m["filled"]], [("L20", "n", "filled")])
+
+    def test_dedupe_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, o = Path(d, "a.csv"), Path(d, "o.csv")
+            f.write_text("id,v\n1,a\n1,a\n2,b\n", encoding="utf-8")
+            self.assertEqual(dw.main(["dedupe", str(f), "--key", "id", "--out", str(o)]), 1)
+            self.assertEqual(dw.main(["dedupe", str(o), "--key", "id", "--out", str(o)]), 0)
+            self.assertEqual(dw.main(["dedupe", str(f), "--key", "nope", "--out", str(o)]), 2)
+
+    def test_normalize_folds_and_map_reapplies(self):
+        rows = [{"Location": v} for v in ("Chicago", "chicago", "Seattle ", "Seattle")]
+        r = dw.normalize(rows, ["Location"])
+        c = r["columns"]["Location"]
+        self.assertEqual((c["distinct_before"], c["distinct_after"], c["changed_rows"]), (4, 2, 2))
+        self.assertEqual(sorted({x["Location"] for x in r["out"]}), ["Chicago", "Seattle"])
+        again = dw.normalize(r["out"], ["Location"], c["map"])
+        self.assertEqual(again["columns"]["Location"]["changed_rows"], 0)
+
+    def test_normalize_order_independent_and_map_wins(self):
+        rows = [{"c": v} for v in ("b", "B", "a ", "A", "a")]
+        one = dw.normalize(rows, ["c"])["columns"]["c"]["map"]
+        two = dw.normalize(list(reversed(rows)), ["c"])["columns"]["c"]["map"]
+        self.assertEqual(one, two)
+        saved = [{"column": "c", "from": "a", "to": "A"}]
+        r = dw.normalize(rows + [{"c": "A "}], ["c"], saved)
+        self.assertEqual({x["c"] for x in r["out"]} >= {"A"}, True)
+        self.assertNotIn("a", {x["c"] for x in r["out"]})
+        self.assertIn("A ", r["columns"]["c"]["new_spellings"])
+
+    def test_normalize_cli_map_roundtrip(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, o, m = Path(d, "a.csv"), Path(d, "o.csv"), Path(d, "m.csv")
+            f.write_text('id,loc\n1,Chicago\n2,chicago\n3,"Seattle "\n4,Seattle\n', encoding="utf-8")
+            self.assertEqual(dw.main(["normalize", str(f), "--cols", "loc", "--out", str(o), "--map-out", str(m)]), 1)
+            self.assertIn("code", m.read_text(encoding="utf-8").splitlines()[0])
+            self.assertEqual(dw.main(["normalize", str(o), "--cols", "loc", "--map", str(m), "--out", str(o)]), 0)

@@ -36,6 +36,8 @@ python skills/datawright/scripts/dw.py profile data.csv [--min-rows 30] [--schem
 python skills/datawright/scripts/dw.py check new.csv --schema schema.json [--key id] [--json]
 python skills/datawright/scripts/dw.py schema-diff schema-1.0.0.json schema-1.1.0.json [--json]
 python skills/datawright/scripts/dw.py upsert new.csv store.db --table items --key id [--json]
+python skills/datawright/scripts/dw.py dedupe data.csv --key date,location [--keep first|last|merge] --out clean.csv
+python skills/datawright/scripts/dw.py normalize data.csv --cols location --out clean.csv --map-out map.csv [--map map.csv]
 python skills/datawright/scripts/dw.py groups sales.csv --group zone --value ratio [--min-rows 30] [--fdr 0.10]
 python skills/datawright/scripts/dw.py join parcels.csv zones.csv --key zone --expect many-to-one
 python skills/datawright/scripts/dw.py compare ab.csv --group arm --value spend --key user [--ratio 50:50]
