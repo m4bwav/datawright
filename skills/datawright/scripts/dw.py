@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# harvestwright: paper lo-vei-ci https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf (IAAO 2026 Appendix E step 6, VEI confidence interval) - 2026-12-12
+# harvestwright: paper 1905.03222 https://arxiv.org/abs/1905.03222 (Romano, Patterson and Candes, Conformalized Quantile Regression) - 2026-12-12
+# harvestwright: paper lo-repeat-sales https://www.jstor.org/stable/2283050 (Bailey, Muth and Nourse 1963; Case and Shiller 1987, repeat-sales index) - 2026-12-12
 # harvestwright: paper iaao-ratio-2013 https://www.iaao.org/media/standards/Standard_on_Ratio_Studies.pdf (IAAO Standard on Ratio Studies, 2026 edition) - 2026-12-12
 # harvestwright: paper 2107.07511 https://arxiv.org/abs/2107.07511 (Angelopoulos and Bates, A Gentle Introduction to Conformal Prediction) - 2026-12-12
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
@@ -2060,7 +2063,7 @@ def _qlin(xs, p):
     return s[lo] + (s[min(lo + 1, len(s) - 1)] - s[lo]) * (h - lo)
 
 
-def ratio_study(pairs, trim=1.5, log_trim=False):
+def ratio_study(pairs, trim=1.5, log_trim=False, conf=0.90):
     """IAAO ratio study on (assessed, sale) pairs. Returns a dict of statistics."""
     rows = [(av, sp) for av, sp in pairs if av is not None and sp is not None and av > 0 and sp > 0]
     out = {"n_in": len(rows), "trimmed": 0}
@@ -2103,6 +2106,17 @@ def ratio_study(pairs, trim=1.5, log_trim=False):
         g = [order[b[i]:b[i + 1]] for i in range(k)]
         out["vei_groups"] = k
         out["vei"] = 100 * (statistics.median(g[-1]) - statistics.median(g[0])) / med
+        # Appendix E step 6: SE of each end group's median from its log ratios, back to raw scale, combined.
+        se = []
+        for grp in (g[0], g[-1]):
+            if len(grp) < 2:
+                break
+            se_ln = math.sqrt(math.pi / 2) * statistics.stdev([math.log(v) for v in grp]) / math.sqrt(len(grp))
+            se.append(statistics.median(grp) * se_ln)
+        if len(se) == 2:
+            h = statistics.NormalDist().inv_cdf(0.5 + conf / 2) * 100 * math.hypot(*se) / med
+            out["vei_ci"] = [out["vei"] - h, out["vei"] + h]
+            out["vei_conf"] = conf
     return out
 
 
@@ -2119,7 +2133,12 @@ def ratio_flags(s, cod_hi=15.0, cod_lo=5.0):
     if "prb" in s and abs(s["prb"]) > 0.05:
         f.append(f"vertical: PRB {s['prb']:+.3f} outside +-0.05 ({'regressive' if s['prb'] < 0 else 'progressive'})")
     if "vei" in s and abs(s["vei"]) > 10:
-        f.append(f"vertical: VEI {s['vei']:+.1f}% outside +-10% (point estimate; the standard then asks for its CI)")
+        ci = s.get("vei_ci")
+        if not ci:
+            f.append(f"vertical: VEI {s['vei']:+.1f}% outside +-10% (no CI: an end group has under 2 sales)")
+        elif ci[1] < -10 or ci[0] > 10:
+            f.append(f"vertical: VEI {s['vei']:+.1f}%, {s['vei_conf']:.0%} CI ({ci[0]:+.1f}%, {ci[1]:+.1f}%) clear of +-10%: "
+                     f"{'regressive' if ci[1] < -10 else 'progressive'}, fails the standard")
     if not 0.98 <= s["prd"] <= 1.03:
         f.append(f"PRD {s['prd']:.3f} outside 0.98-1.03 (PRD is being retired by IAAO; prefer VEI and PRB)")
     if s["n"] < 20:
@@ -2137,7 +2156,7 @@ def cmd_ratio(a) -> int:
     res = {}
     bad = False
     for gname in sorted(groups):
-        s = ratio_study(groups[gname], a.trim, a.log_trim)
+        s = ratio_study(groups[gname], a.trim, a.log_trim, a.conf)
         s["flags"] = ratio_flags(s, a.cod_max, a.cod_min)
         bad = bad or bool(s["flags"])
         res[gname] = s
@@ -2156,6 +2175,8 @@ def cmd_ratio(a) -> int:
                 line += f"  PRB {s['prb']:+.3f}"
             if "vei" in s:
                 line += f"  VEI {s['vei']:+.1f}% ({s['vei_groups']} groups)"
+                if "vei_ci" in s:
+                    line += f" CI ({s['vei_ci'][0]:+.1f}, {s['vei_ci'][1]:+.1f})"
             print(line)
         for f in s["flags"]:
             print(f"  ! {f}")
@@ -2175,30 +2196,42 @@ def conformal_q(scores, alpha):
 def cmd_conformal(a) -> int:
     if not 0 < a.alpha < 1:
         raise ValueError("--alpha must be between 0 and 1")
+    if bool(a.lo) != bool(a.hi):
+        raise ValueError("--lo and --hi go together (conformalized quantile regression)")
+    if not (a.pred or a.lo):
+        raise ValueError("give --pred, or --lo and --hi")
+    tf = (lambda v: math.log(v)) if a.relative else (lambda v: v)
+    def pred_of(r):
+        if a.lo:
+            lo, hi = num(r.get(a.lo)), num(r.get(a.hi))
+            return None if lo is None or hi is None else (lo, hi)
+        p = num(r.get(a.pred))
+        return None if p is None else (p, p)
     cal = load(a.calib)
     sc = []
     for r in cal:
-        y, p = num(r.get(a.target)), num(r.get(a.pred))
+        y, p = num(r.get(a.target)), pred_of(r)
         if y is None or p is None:
             continue
-        sc.append(abs(math.log(y) - math.log(p)) if a.relative else abs(y - p))
-        if a.relative and (y <= 0 or p <= 0):
+        if a.relative and (y <= 0 or p[0] <= 0):
             raise ValueError("--relative needs positive target and prediction")
+        # CQR score (arXiv:1905.03222): signed distance outside [lo, hi]; plain |y - p| when lo == hi.
+        sc.append(max(tf(p[0]) - tf(y), tf(y) - tf(p[1])) if a.lo else abs(tf(y) - tf(p[0])))
     if len(sc) < 2:
         raise ValueError("calibration file has fewer than 2 usable rows")
     q = conformal_q(sc, a.alpha)
-    res = {"n_calib": len(sc), "alpha": a.alpha, "q": q, "relative": a.relative,
+    res = {"n_calib": len(sc), "alpha": a.alpha, "q": q, "relative": a.relative, "cqr": bool(a.lo),
            "coverage_bounds": [1 - a.alpha, min(1.0, 1 - a.alpha + 1 / (len(sc) + 1))]}
     if math.isinf(q):
         res["warning"] = f"need at least {math.ceil(1 / a.alpha) - 1} calibration rows for alpha {a.alpha}"
     def band(p):
-        return (p * math.exp(-q), p * math.exp(q)) if a.relative else (p - q, p + q)
+        return (p[0] * math.exp(-q), p[1] * math.exp(q)) if a.relative else (p[0] - q, p[1] + q)
     if a.new:
         rows = load(a.new)
         hits, tot, groups = 0, 0, {}
         out = []
         for r in rows:
-            p = num(r.get(a.pred))
+            p = pred_of(r)
             lo, hi = band(p) if p is not None else (None, None)
             r = dict(r); r["lo"], r["hi"] = lo, hi
             out.append(r)
@@ -2220,7 +2253,8 @@ def cmd_conformal(a) -> int:
         print(json.dumps(res, indent=2))
     else:
         unit = "log units (x/÷ %.3f)" % math.exp(q) if a.relative and not math.isinf(q) else "units"
-        print(f"{res['n_calib']} calibration rows, alpha {a.alpha}: half-width {q:.4g} {unit}")
+        what = "quantile band widened by" if a.lo else "half-width"
+        print(f"{res['n_calib']} calibration rows, alpha {a.alpha}: {what} {q:.4g} {unit}")
         print(f"  guaranteed marginal coverage {res['coverage_bounds'][0]:.1%} to {res['coverage_bounds'][1]:.1%} "
               f"if new rows are exchangeable with calibration rows (no drift, same time span)")
         if "warning" in res:
@@ -2233,6 +2267,111 @@ def cmd_conformal(a) -> int:
     under = any(g["coverage"] < 1 - a.alpha - 0.05 and g["n"] >= 20 for g in res.get("by_group", {}).values())
     return 1 if under or "warning" in res else 0
 
+
+def _period(d, by):
+    y, m = int(d[:4]), int(d[5:7]) if len(d) >= 7 else 1
+    return f"{y}" if by == "year" else f"{y}-Q{(m - 1) // 3 + 1}" if by == "quarter" else f"{y}-{m:02d}"
+
+
+def _solve(A, b):
+    """Gaussian elimination with partial pivoting; None if singular."""
+    n = len(b)
+    M = [row[:] + [b[i]] for i, row in enumerate(A)]
+    for c in range(n):
+        p = max(range(c, n), key=lambda r: abs(M[r][c]))
+        if abs(M[p][c]) < 1e-12:
+            return None
+        M[c], M[p] = M[p], M[c]
+        for r in range(c + 1, n):
+            f = M[r][c] / M[c][c]
+            for k in range(c, n + 1):
+                M[r][k] -= f * M[c][k]
+    x = [0.0] * n
+    for r in range(n - 1, -1, -1):
+        x[r] = (M[r][n] - sum(M[r][k] * x[k] for k in range(r + 1, n))) / M[r][r]
+    return x
+
+
+def repeat_index(sales, by="quarter", weighted=False):
+    """Repeat-sales index (Bailey-Muth-Nourse; Case-Shiller interval weights with weighted=True).
+    sales: (id, ISO date, price). Each home's consecutive sales in different periods make one pair."""
+    homes = {}
+    for hid, d, pr in sales:
+        if hid not in (None, "") and d and pr and pr > 0:
+            homes.setdefault(hid, []).append((d, pr))
+    pairs = []
+    for v in homes.values():
+        v.sort()
+        for (d1, p1), (d2, p2) in zip(v, v[1:]):
+            t1, t2 = _period(d1, by), _period(d2, by)
+            if t1 != t2:
+                ym = [int(d[:4]) * 12 + (int(d[5:7]) if len(d) >= 7 else 1) for d in (d1, d2)]
+                gap = (ym[1] - ym[0]) / 12
+                pairs.append((t1, t2, math.log(p2 / p1), max(gap, 0.0)))
+    periods = sorted({t for p in pairs for t in p[:2]})
+    out = {"pairs": len(pairs), "homes": len(homes), "periods": periods}
+    if len(periods) < 2:
+        return out
+    col = {t: i - 1 for i, t in enumerate(periods)}  # base period = column -1 (fixed at 0)
+
+    def fit(w):
+        k = len(periods) - 1
+        A = [[0.0] * k for _ in range(k)]
+        b = [0.0] * k
+        for (t1, t2, y, _), wi in zip(pairs, w):
+            x = {}
+            if col[t2] >= 0: x[col[t2]] = 1.0
+            if col[t1] >= 0: x[col[t1]] = -1.0
+            for i, xi in x.items():
+                b[i] += wi * xi * y
+                for j, xj in x.items():
+                    A[i][j] += wi * xi * xj
+        return _solve(A, b)
+
+    beta = fit([1.0] * len(pairs))
+    if beta is None:
+        out["error"] = "periods are not linked by pairs (some period has no repeat sale tying it to the rest)"
+        return out
+    if weighted:
+        # Case-Shiller stage 2: squared residuals grow with the time between sales; weight by 1 / fitted variance.
+        full = [0.0] + beta
+        res2 = [(y - full[col[t2] + 1] + full[col[t1] + 1]) ** 2 for t1, t2, y, _ in pairs]
+        gaps = [g for *_, g in pairs]
+        mg = sum(gaps) / len(gaps)
+        sgg = sum((g - mg) ** 2 for g in gaps)
+        a1 = sum((g - mg) * r for g, r in zip(gaps, res2)) / sgg if sgg else 0.0
+        a0 = sum(res2) / len(res2) - a1 * mg
+        floor = max(1e-9, min(res2) or 1e-9)
+        w = [1 / max(a0 + a1 * g, floor) for g in gaps]
+        beta = fit(w) or beta
+        out["variance_slope_per_year"] = a1
+    count = {t: 0 for t in periods}
+    for t1, t2, *_ in pairs:
+        count[t1] += 1; count[t2] += 1
+    out["index"] = {t: 100 * math.exp(([0.0] + beta)[i]) for i, t in enumerate(periods)}
+    out["pairs_touching"] = count
+    return out
+
+
+def cmd_repeat(a) -> int:
+    rows = load(a.file)
+    r = repeat_index([(row.get(a.id), (row.get(a.date) or "").strip(), num(row.get(a.price))) for row in rows],
+                     a.by_period, a.weighted)
+    thin = [t for t, c in r.get("pairs_touching", {}).items() if c < a.min_pairs]
+    r["thin"] = thin
+    if a.json:
+        print(json.dumps(r, indent=2))
+    else:
+        print(f"{r['pairs']} repeat-sale pairs from {r['homes']} homes, {len(r['periods'])} periods"
+              f" ({'Case-Shiller weighted' if a.weighted else 'BMN, equal weights'})")
+        if "error" in r:
+            print(f"  ! {r['error']}")
+        for t, v in r.get("index", {}).items():
+            c = r["pairs_touching"][t]
+            print(f"  {t}  {v:8.1f}  ({c} pairs){'  ! thin' if c < a.min_pairs else ''}")
+        print("  repeat sales hold the home fixed, so a mix shift toward pricier homes does not move the index;"
+              " homes renovated between sales still do")
+    return 2 if "error" in r else 1 if thin else 0
 
 
 def main(argv=None) -> int:
@@ -2380,6 +2519,7 @@ def main(argv=None) -> int:
     q.add_argument("--by", help="group column (class, neighbourhood)")
     q.add_argument("--trim", type=float, default=1.5, help="IQR fence multiplier, 0 = no trim")
     q.add_argument("--log-trim", action="store_true", help="trim on log ratios (right-skewed data)")
+    q.add_argument("--conf", type=float, default=0.90, help="VEI confidence level (IAAO uses 0.90)")
     q.add_argument("--cod-max", type=float, default=15.0)
     q.add_argument("--cod-min", type=float, default=5.0)
     q.add_argument("--json", action="store_true")
@@ -2387,12 +2527,23 @@ def main(argv=None) -> int:
     cf.add_argument("calib", help="held-out rows with target and prediction, never used in fitting")
     cf.add_argument("--new", help="rows to give intervals; with the target present, coverage is checked")
     cf.add_argument("--target", required=True)
-    cf.add_argument("--pred", required=True)
+    cf.add_argument("--pred", help="point prediction column (or use --lo/--hi)")
+    cf.add_argument("--lo", help="lower quantile prediction column: conformalized quantile regression")
+    cf.add_argument("--hi", help="upper quantile prediction column")
     cf.add_argument("--alpha", type=float, default=0.1)
     cf.add_argument("--relative", action="store_true", help="multiplicative band from log residuals (prices)")
     cf.add_argument("--by", help="report coverage per group")
     cf.add_argument("--out")
     cf.add_argument("--json", action="store_true")
+    rs = sub.add_parser("repeat", help="repeat-sales price index (BMN / Case-Shiller) from sales of the same homes")
+    rs.add_argument("file")
+    rs.add_argument("--id", required=True, help="home / parcel id column")
+    rs.add_argument("--date", required=True, help="sale date column, ISO (YYYY-MM-DD or YYYY-MM)")
+    rs.add_argument("--price", required=True)
+    rs.add_argument("--by-period", choices=["month", "quarter", "year"], default="quarter")
+    rs.add_argument("--weighted", action="store_true", help="Case-Shiller interval weights (long gaps count less)")
+    rs.add_argument("--min-pairs", type=int, default=10, help="flag periods touched by fewer pairs")
+    rs.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     global ENCODING
     ENCODING = a.encoding
@@ -2404,7 +2555,7 @@ def main(argv=None) -> int:
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
-                "ratio": cmd_ratio, "conformal": cmd_conformal}[a.cmd](a)
+                "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
