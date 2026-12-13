@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# harvestwright: paper rosen-hedonic https://doi.org/10.1086/260169 (Rosen 1974; Kaplan-Meier survival and Wickham tidy wide-table check from papers round 3, item km-survival; Anselin and Bera 1998 Moran's I; Geltner 1993 unsmoothing; arXiv:2312.06531 spatial conformal; Quintos quantile equity) - 2026-12-12
+# harvestwright: paper rosen-hedonic https://doi.org/10.1086/260169 (Rosen 1974; Kaplan-Meier survival and Wickham tidy wide-table check from papers round 3, item km-survival; Anselin and Bera 1998 Moran's I; Geltner 1993 unsmoothing; arXiv:2312.06531 spatial conformal; Quintos quantile equity; arXiv:2611.27009 Fair Property Tax debias weights, item fair-tax-debias) - 2026-12-12
 # harvestwright: paper lo-vei-ci https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf (IAAO 2026 Appendix E step 6, VEI confidence interval) - 2026-12-12
 # harvestwright: paper 1905.03222 https://arxiv.org/abs/1905.03222 (Romano, Patterson and Candes, Conformalized Quantile Regression) - 2026-12-12
 # harvestwright: paper lo-repeat-sales https://www.jstor.org/stable/2283050 (Bailey, Muth and Nourse 1963; Case and Shiller 1987, repeat-sales index) - 2026-12-12
@@ -2665,6 +2665,38 @@ def unsmooth(r, a=None):
     return a, rho, [(r[t] - a * r[t - 1]) / (1 - a) for t in range(1, len(r))]
 
 
+def debias_weights(prices, rho):
+    # Fair Property Tax surrogate (arXiv:2611.27009, CCAO): weighted squared error on log price with
+    # w_i = 1 + rho * (log P_i - mean log P)^2 bounds the error/price covariance that makes AVMs regressive.
+    y = [math.log(v) for v in prices]
+    m = sum(y) / len(y)
+    return [1 + rho * (v - m) ** 2 for v in y]
+
+
+def cmd_debias_weights(a) -> int:
+    rows = load(a.file)
+    ps = [num(r.get(a.price)) for r in rows]
+    if any(v is None or v <= 0 for v in ps):
+        raise ValueError(f"{a.price}: every row needs a positive sale price (training sales only)")
+    if a.rho < 0:
+        raise ValueError("--rho must be 0 or more")
+    w = debias_weights(ps, a.rho)
+    if a.out:
+        with open(a.out, "w", newline="", encoding="utf-8") as fh:
+            wr = csv.DictWriter(fh, fieldnames=list(rows[0].keys()) + [a.col])
+            wr.writeheader()
+            for r, v in zip(rows, w):
+                wr.writerow({**r, a.col: round(v, 6)})
+    res = {"n": len(w), "rho": a.rho, "min_w": min(w), "max_w": max(w), "mean_w": sum(w) / len(w)}
+    if a.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    print(f"{len(w)} sales, rho {a.rho}: weights {min(w):.3f}-{max(w):.3f} (mean {res['mean_w']:.3f})")
+    print("  fit log price with these as sample weights, pick rho by chronological CV on PRB vs log RMSE,"
+          " then check with dw.py ratio (PRB toward 0); compute on training sales only")
+    return 0
+
+
 def cmd_unsmooth(a) -> int:
     rows = load(a.file)
     r = [num(x.get(a.col)) for x in rows]
@@ -3005,6 +3037,13 @@ def main(argv=None) -> int:
     us.add_argument("--a", type=float, help="smoothing weight; default: lag-1 autocorrelation")
     us.add_argument("--out")
     us.add_argument("--json", action="store_true")
+    db = sub.add_parser("debias-weights", help="sample weights that cut AVM regressivity (Fair Property Tax surrogate)")
+    db.add_argument("file")
+    db.add_argument("--price", required=True, help="sale price column of the training sales")
+    db.add_argument("--rho", type=float, default=1.0, help="strength; 0 = plain least squares")
+    db.add_argument("--col", default="debias_w", help="name of the weight column written with --out")
+    db.add_argument("--out")
+    db.add_argument("--json", action="store_true")
     sv = sub.add_parser("survival", help="Kaplan-Meier time-to-event with censoring (days on market, time to sale)")
     sv.add_argument("file")
     sv.add_argument("--time", required=True, help="duration column (days listed, months to default)")
@@ -3025,7 +3064,7 @@ def main(argv=None) -> int:
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
-                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "survival": cmd_survival}[a.cmd](a)
+                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

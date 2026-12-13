@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261212-10 · 2026-12-12 · 0.18.0: dw.py debias-weights, clustered/LLM conformal rules, round 4 paper notes
+because: user request (papers round 4 leftovers; arXiv:2611.27009, 2612.12519, Zenodo 23933434)
+files: scripts/dw.py (debias-weights), SKILL.md (Step 4b ratio and conformal, round 4 notes), tests/test_dw.py
+Fair Property Tax surrogate weights to cut AVM regressivity (held-out PRB -0.164 to -0.067 at rho 1); split conformal calibration by whole cluster; LLM values need a conformal band.
+
 ### C-20261212-9 · 2026-12-12 · 0.17.0: dw.py survival (Kaplan-Meier, log-rank), profile wide-table warning (paper leftovers round 3)
 - because: harvestwright km-survival (Kaplan and Meier 1958), wickham-tidy (Wickham 2014); notes: mayer-swiss, pollestad-avm-uq, lorenz-ale, montero-spatial, gw-forest, nowak-text
 - files: scripts/dw.py (kaplan_meier, logrank, cmd_survival, wide_columns, profile, cmd_profile), SKILL.md (description, Step 4b), .claude-plugin/plugin.json, tests/test_dw.py
