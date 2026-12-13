@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261213-1 · 2026-12-13 · 0.18.2: when to add a rebuildable sqlite index over many runs
+because: user request, L-002
+files: SKILL.md (Step 5), LEARNINGS.md
+Signs, shape and limits of a drop-and-rebuild sqlite index as a cache over dated JSON runs.
+
 ### C-20261212-11 · 2026-12-12 · 0.18.1: round 5 paper notes (area and time hold-outs, naive baselines, LLM audits)
 because: user request (papers round 5 leftovers)
 files: SKILL.md (round 5 notes)

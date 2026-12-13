@@ -59,6 +59,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 - Hypothesis: a description that already says what the script does reads as enough; matching needs the user's words (regression, assessor, diff X by id)
 - Rule: say in the description that the skill holds the script's path and flags and must load first; quote real prompt shapes, not paraphrases
 
+### L-002 · 2026-12-13 · A rebuildable sqlite index beats per-question diff scripts across many runs
+- Trigger: parcelwright Atlanta squeeze, 2026-12-13: 186 dated runs in JSON, 92,376 parcels; the agent kept writing one-off diff scripts to compare runs and check the seen list. One `parcel_index.py` (stdlib sqlite3, about 240 lines, 5 s rebuild) replaced them at once.
+- Hypothesis: when questions repeat across runs, joins in SQL are cheaper than re-reading files each time; a cache rebuilt from the files avoids schema migration and drift.
+- Rule: at the second hand-written cross-run diff, build a drop-and-rebuild sqlite index with the recurring questions as subcommands; keep files as the source of truth and the database out of git.
+- Evidence: parcelwright 0.89.0 (PR 136), C-20261213-1
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-13
+
 ### L-001 · 2026-12-04 · Numeric text must compare by value in a diff
 - Trigger: first dw.py test run; keys and values like 101 vs 101.0 and 2 vs 2.0 showed as changes or mismatched keys
 - Hypothesis: CSV gives strings, JSON gives numbers; comparing raw text makes false positives
