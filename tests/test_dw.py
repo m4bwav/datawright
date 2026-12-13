@@ -677,3 +677,50 @@ class DedupeNormalizeTests(unittest.TestCase):
             self.assertEqual(dw.main(["normalize", str(f), "--cols", "loc", "--out", str(o), "--map-out", str(m)]), 1)
             self.assertIn("code", m.read_text(encoding="utf-8").splitlines()[0])
             self.assertEqual(dw.main(["normalize", str(o), "--cols", "loc", "--map", str(m), "--out", str(o)]), 0)
+
+
+# harvestwright: paper iaao-ratio-2013 and 2107.07511 - 2026-12-12
+IAAO = Path(__file__).resolve().parent / "fixtures" / "iaao-2026-table-10-1.csv"
+
+
+class RatioConformalTests(unittest.TestCase):
+    def test_ratio_matches_iaao_2026_table_10_2(self):
+        rows = dw.load(str(IAAO))
+        s = dw.ratio_study([(dw.num(r["av"]), dw.num(r["sp"])) for r in rows], trim=0)
+        self.assertEqual(s["n"], 54)
+        self.assertAlmostEqual(s["median"], 0.8678, places=4)
+        self.assertAlmostEqual(s["mean"], 0.8938, places=4)
+        self.assertAlmostEqual(s["weighted_mean"], 0.9003, places=4)
+        self.assertAlmostEqual(s["cod"], 24.65, places=2)
+        self.assertAlmostEqual(s["prd"], 0.993, places=3)
+        self.assertAlmostEqual(s["prb"], 0.1871, places=4)
+        self.assertAlmostEqual(s["vei"], 48.53, places=2)
+
+    def test_ratio_trim_and_edge_inputs(self):
+        pairs = [(100, 100)] * 30 + [(1000, 100), (0, 100), (None, 5), (50, -1)]
+        s = dw.ratio_study(pairs, trim=1.5)
+        self.assertEqual((s["n_in"], s["trimmed"], s["n"]), (31, 1, 30))
+        self.assertEqual(s["cod"], 0)
+        self.assertIn("COD 0.0 below 5", " ".join(dw.ratio_flags(s)))
+        self.assertEqual(dw.ratio_study([(1, 1)], trim=0)["n"], 1)
+        self.assertEqual(dw.ratio_flags({"n": 1}), ["too few sales for a ratio study"])
+
+    def test_conformal_quantile_and_small_n(self):
+        self.assertEqual(dw.conformal_q([1, 2, 3, 4, 5, 6, 7, 8, 9], 0.1), 9)
+        self.assertEqual(dw.conformal_q(list(range(1, 20)), 0.1), 18)
+        self.assertTrue(math.isinf(dw.conformal_q([1, 2, 3], 0.1)))
+
+    def test_conformal_cli_flags_undercovered_group(self):
+        with tempfile.TemporaryDirectory() as d:
+            cal, new = Path(d, "c.csv"), Path(d, "n.csv")
+            cal.write_text("price,pred\n" + "".join(f"{100 + (i % 5)},{100}\n" for i in range(40)), encoding="utf-8")
+            body = "".join(f"{100 + (i % 3)},100,a\n" for i in range(30)) + "".join(f"{150},100,b\n" for i in range(30))
+            new.write_text("price,pred,g\n" + body, encoding="utf-8")
+            self.assertEqual(dw.main(["conformal", str(cal), "--new", str(new), "--target", "price",
+                                      "--pred", "pred", "--by", "g"]), 1)
+            self.assertEqual(dw.main(["conformal", str(cal), "--target", "price", "--pred", "pred"]), 0)
+
+    def test_ratio_cli_empty_file_is_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "e.csv"); f.write_text("av,sp\n", encoding="utf-8")
+            self.assertEqual(dw.main(["ratio", str(f), "--value", "av", "--price", "sp"]), 2)

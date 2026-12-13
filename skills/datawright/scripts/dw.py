@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# harvestwright: paper iaao-ratio-2013 (IAAO Standard on Ratio Studies, 2026 edition) - 2026-12-12
+# harvestwright: paper 2107.07511 (Angelopoulos and Bates, A Gentle Introduction to Conformal Prediction) - 2026-12-12
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 # harvestwright: book elements-of-statistical-learning, islp-website, statistical-rethinking, python-for-data-analysis (Hastie et al.; James et al.; McElreath; McKinney) - 2026-12-04
 # harvestwright: book measure-cybersecurity-risk-2nd (Hubbard and Seiersen) - 2026-12-12
@@ -2049,6 +2051,190 @@ def cmd_rate(a) -> int:
     return 0
 
 
+def _qlin(xs, p):
+    s = sorted(xs)
+    if not s:
+        return None
+    h = (len(s) - 1) * p
+    lo = math.floor(h)
+    return s[lo] + (s[min(lo + 1, len(s) - 1)] - s[lo]) * (h - lo)
+
+
+def ratio_study(pairs, trim=1.5, log_trim=False):
+    """IAAO ratio study on (assessed, sale) pairs. Returns a dict of statistics."""
+    rows = [(av, sp) for av, sp in pairs if av is not None and sp is not None and av > 0 and sp > 0]
+    out = {"n_in": len(rows), "trimmed": 0}
+    if trim:
+        f = (lambda r: math.log(r)) if log_trim else (lambda r: r)
+        t = [f(av / sp) for av, sp in rows]
+        q1, q3 = _qlin(t, 0.25), _qlin(t, 0.75)
+        lo, hi = q1 - trim * (q3 - q1), q3 + trim * (q3 - q1)
+        kept = [p for p, v in zip(rows, t) if lo <= v <= hi]
+        out["trimmed"] = len(rows) - len(kept)
+        rows = kept
+    n = len(rows)
+    out["n"] = n
+    if n < 2:
+        return out
+    r = [av / sp for av, sp in rows]
+    med = statistics.median(r)
+    mean = sum(r) / n
+    wmean = sum(av for av, _ in rows) / sum(sp for _, sp in rows)
+    out.update(median=med, mean=mean, weighted_mean=wmean,
+               cod=100 * sum(abs(x - med) for x in r) / n / med, prd=mean / wmean)
+    # PRB: regress (r - med)/med on log2 of a value proxy that weights sale and AV/median equally.
+    proxy = [0.5 * sp + 0.5 * av / med for av, sp in rows]
+    x = [math.log2(v) for v in proxy]
+    y = [(v - med) / med for v in r]
+    mx, my = sum(x) / n, sum(y) / n
+    sxx = sum((a - mx) ** 2 for a in x)
+    if sxx > 0:
+        b = sum((a - mx) * (c - my) for a, c in zip(x, y)) / sxx
+        out["prb"] = b
+        if n > 2:
+            se = math.sqrt(sum((c - my - b * (a - mx)) ** 2 for a, c in zip(x, y)) / (n - 2) / sxx)
+            out["prb_ci95"] = [b - 1.96 * se, b + 1.96 * se]
+    # VEI: median ratio of top vs bottom quantile group of the proxy.
+    if n >= 20:
+        k = 2 if n <= 50 else 4 if n <= 500 else 10
+        order = [v for _, v in sorted(zip(proxy, r))]
+        # IAAO 2026 Appendix E.5 default (R7): group i ends at floor((n - 1) * i / k + 1).
+        b = [0] + [math.floor((n - 1) * i / k + 1) for i in range(1, k)] + [n]
+        g = [order[b[i]:b[i + 1]] for i in range(k)]
+        out["vei_groups"] = k
+        out["vei"] = 100 * (statistics.median(g[-1]) - statistics.median(g[0])) / med
+    return out
+
+
+def ratio_flags(s, cod_hi=15.0, cod_lo=5.0):
+    f = []
+    if s.get("n", 0) < 2:
+        return ["too few sales for a ratio study"]
+    if not 0.90 <= s["median"] <= 1.10:
+        f.append(f"level: median ratio {s['median']:.3f} outside 0.90-1.10")
+    if s["cod"] > cod_hi:
+        f.append(f"uniformity: COD {s['cod']:.1f} above {cod_hi:g}")
+    if s["cod"] < cod_lo:
+        f.append(f"COD {s['cod']:.1f} below {cod_lo:g}: suspect sales chasing or non-representative sales")
+    if "prb" in s and abs(s["prb"]) > 0.05:
+        f.append(f"vertical: PRB {s['prb']:+.3f} outside +-0.05 ({'regressive' if s['prb'] < 0 else 'progressive'})")
+    if "vei" in s and abs(s["vei"]) > 10:
+        f.append(f"vertical: VEI {s['vei']:+.1f}% outside +-10% (point estimate; the standard then asks for its CI)")
+    if not 0.98 <= s["prd"] <= 1.03:
+        f.append(f"PRD {s['prd']:.3f} outside 0.98-1.03 (PRD is being retired by IAAO; prefer VEI and PRB)")
+    if s["n"] < 20:
+        f.append(f"only {s['n']} sales: VEI needs 20, treat every statistic as rough")
+    return f
+
+
+def cmd_ratio(a) -> int:
+    rows = load(a.file)
+    if not rows:
+        raise ValueError(f"{a.file}: no rows")
+    groups = {}
+    for row in rows:
+        groups.setdefault(row.get(a.by, "") if a.by else "all", []).append((num(row.get(a.value)), num(row.get(a.price))))
+    res = {}
+    bad = False
+    for gname in sorted(groups):
+        s = ratio_study(groups[gname], a.trim, a.log_trim)
+        s["flags"] = ratio_flags(s, a.cod_max, a.cod_min)
+        bad = bad or bool(s["flags"])
+        res[gname] = s
+    if a.json:
+        print(json.dumps(res, indent=2))
+        return 1 if bad else 0
+    for gname, s in res.items():
+        print(f"[{gname}] {s['n']} sales ({s['trimmed']} trimmed of {s['n_in']})")
+        dropped = len(groups[gname]) - s["n_in"]
+        if dropped:
+            print(f"  {dropped} rows dropped: blank, zero, negative or non-numeric value or price")
+        if s.get("n", 0) >= 2:
+            line = (f"  median {s['median']:.3f}  mean {s['mean']:.3f}  weighted {s['weighted_mean']:.3f}  "
+                    f"COD {s['cod']:.1f}  PRD {s['prd']:.3f}")
+            if "prb" in s:
+                line += f"  PRB {s['prb']:+.3f}"
+            if "vei" in s:
+                line += f"  VEI {s['vei']:+.1f}% ({s['vei_groups']} groups)"
+            print(line)
+        for f in s["flags"]:
+            print(f"  ! {f}")
+        if not s["flags"]:
+            print("  meets IAAO level, uniformity and vertical equity ranges")
+    return 1 if bad else 0
+
+
+def conformal_q(scores, alpha):
+    n = len(scores)
+    k = math.ceil((n + 1) * (1 - alpha))
+    if k > n:
+        return math.inf
+    return sorted(scores)[k - 1]
+
+
+def cmd_conformal(a) -> int:
+    if not 0 < a.alpha < 1:
+        raise ValueError("--alpha must be between 0 and 1")
+    cal = load(a.calib)
+    sc = []
+    for r in cal:
+        y, p = num(r.get(a.target)), num(r.get(a.pred))
+        if y is None or p is None:
+            continue
+        sc.append(abs(math.log(y) - math.log(p)) if a.relative else abs(y - p))
+        if a.relative and (y <= 0 or p <= 0):
+            raise ValueError("--relative needs positive target and prediction")
+    if len(sc) < 2:
+        raise ValueError("calibration file has fewer than 2 usable rows")
+    q = conformal_q(sc, a.alpha)
+    res = {"n_calib": len(sc), "alpha": a.alpha, "q": q, "relative": a.relative,
+           "coverage_bounds": [1 - a.alpha, min(1.0, 1 - a.alpha + 1 / (len(sc) + 1))]}
+    if math.isinf(q):
+        res["warning"] = f"need at least {math.ceil(1 / a.alpha) - 1} calibration rows for alpha {a.alpha}"
+    def band(p):
+        return (p * math.exp(-q), p * math.exp(q)) if a.relative else (p - q, p + q)
+    if a.new:
+        rows = load(a.new)
+        hits, tot, groups = 0, 0, {}
+        out = []
+        for r in rows:
+            p = num(r.get(a.pred))
+            lo, hi = band(p) if p is not None else (None, None)
+            r = dict(r); r["lo"], r["hi"] = lo, hi
+            out.append(r)
+            y = num(r.get(a.target)) if a.target in r else None
+            if y is not None and p is not None:
+                h = lo <= y <= hi
+                hits += h; tot += 1
+                g = groups.setdefault(r.get(a.by, "") if a.by else "all", [0, 0])
+                g[0] += h; g[1] += 1
+        if tot:
+            res["coverage"] = hits / tot
+            res["n_test"] = tot
+            res["by_group"] = {k: {"coverage": h / t, "n": t} for k, (h, t) in sorted(groups.items())}
+        if a.out:
+            with open(a.out, "w", newline="", encoding="utf-8") as fh:
+                w = csv.DictWriter(fh, fieldnames=list(out[0].keys()) if out else ["lo", "hi"])
+                w.writeheader(); w.writerows(out)
+    if a.json:
+        print(json.dumps(res, indent=2))
+    else:
+        unit = "log units (x/÷ %.3f)" % math.exp(q) if a.relative and not math.isinf(q) else "units"
+        print(f"{res['n_calib']} calibration rows, alpha {a.alpha}: half-width {q:.4g} {unit}")
+        print(f"  guaranteed marginal coverage {res['coverage_bounds'][0]:.1%} to {res['coverage_bounds'][1]:.1%} "
+              f"if new rows are exchangeable with calibration rows (no drift, same time span)")
+        if "warning" in res:
+            print(f"  ! {res['warning']}")
+        if "coverage" in res:
+            print(f"  test coverage {res['coverage']:.1%} on {res['n_test']} rows")
+            for k, g in res["by_group"].items():
+                mark = "  ! under" if g["coverage"] < 1 - a.alpha - 0.05 and g["n"] >= 20 else ""
+                print(f"    {k}: {g['coverage']:.1%} (n={g['n']}){mark}")
+    under = any(g["coverage"] < 1 - a.alpha - 0.05 and g["n"] >= 20 for g in res.get("by_group", {}).values())
+    return 1 if under or "warning" in res else 0
+
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="dw.py", description=__doc__.split("\n")[0])
     ap.add_argument("--encoding", default="utf-8-sig", help="text encoding of input files")
@@ -2187,6 +2373,26 @@ def main(argv=None) -> int:
     z.add_argument("--map-out")
     z.add_argument("--show", type=int, default=10)
     z.add_argument("--json", action="store_true")
+    q = sub.add_parser("ratio", help="IAAO ratio study: level, COD, PRD, PRB, VEI of assessed value vs sale price")
+    q.add_argument("file")
+    q.add_argument("--value", required=True, help="assessed or estimated value column")
+    q.add_argument("--price", required=True, help="sale price column (time-adjusted if you have it)")
+    q.add_argument("--by", help="group column (class, neighbourhood)")
+    q.add_argument("--trim", type=float, default=1.5, help="IQR fence multiplier, 0 = no trim")
+    q.add_argument("--log-trim", action="store_true", help="trim on log ratios (right-skewed data)")
+    q.add_argument("--cod-max", type=float, default=15.0)
+    q.add_argument("--cod-min", type=float, default=5.0)
+    q.add_argument("--json", action="store_true")
+    cf = sub.add_parser("conformal", help="split conformal prediction intervals with a coverage check")
+    cf.add_argument("calib", help="held-out rows with target and prediction, never used in fitting")
+    cf.add_argument("--new", help="rows to give intervals; with the target present, coverage is checked")
+    cf.add_argument("--target", required=True)
+    cf.add_argument("--pred", required=True)
+    cf.add_argument("--alpha", type=float, default=0.1)
+    cf.add_argument("--relative", action="store_true", help="multiplicative band from log residuals (prices)")
+    cf.add_argument("--by", help="report coverage per group")
+    cf.add_argument("--out")
+    cf.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     global ENCODING
     ENCODING = a.encoding
@@ -2197,7 +2403,8 @@ def main(argv=None) -> int:
                 "series": cmd_series, "corr": cmd_corr, "range": cmd_range,
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
-                "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd}[a.cmd](a)
+                "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
+                "ratio": cmd_ratio, "conformal": cmd_conformal}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
