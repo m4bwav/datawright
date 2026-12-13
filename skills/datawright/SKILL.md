@@ -102,6 +102,8 @@ For each input, ask whether it is known at decision time; a field filled in late
 
 For one machine and data that fits on its disk, use, in order of weight: CSV or JSON with `dw.py`; sqlite; DuckDB (SQL over CSV, Parquet, JSON in place); polars (dataframes, lazy queries); delta-rs (`deltalake` package: versioned tables with merge and time travel, no JVM). Spark, Kubernetes or a warehouse only when data or concurrency outgrow one machine; say why if you pick one. Current versions are in [RESEARCH.md](RESEARCH.md); check them before pinning.
 
+**When JSON files pile up, add a sqlite index.** Signs: many dated runs as JSON or CSV, and the same cross-run questions answered by a new hand-written diff script each time ("has this key been seen", "history of one key across runs", "what is new since run X"). Then write one stdlib `sqlite3` loader that rebuilds the whole database from the files in seconds (drop and reload; no migrations), with a `runs` table, one row per key per run, the side lists (seen, dropped) as tables, and the recurring questions as subcommands. The files stay the record; the database is a cache, kept out of git, and rebuilt after every run. Skip it when one diff answers the question once; `DW diff` and `DW upsert` cover that.
+
 ## Report
 
 Say what was run, the counts, which checks proved the run (no-change rerun, planted change), which columns or groups were thin, and which `warn` lines you settled and how.
