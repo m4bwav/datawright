@@ -795,6 +795,38 @@ class CqrRepeatTests(unittest.TestCase):
         flat = [dict(r, price=math.exp(11 + 0.0004 * r["sqft"] - 0.005 * r["age"] + rng.gauss(0, 0.05))) for r in rows]
         self.assertGreater(dw.hedonic(flat, "price", ["sqft", "age"], (), "lat", "lon", 6, 99, 1)["moran"]["p"], 0.05)
 
+    def test_kaplan_meier_no_censoring_matches_empirical(self):
+        km = dw.kaplan_meier([1, 2, 3, 4, 5, 6], [1] * 6)
+        self.assertEqual([round(r["s"], 4) for r in km["curve"]], [0.8333, 0.6667, 0.5, 0.3333, 0.1667, 0.0])
+        self.assertEqual(km["median"], 3)
+
+    def test_kaplan_meier_recovers_censored_median(self):
+        rng = random.Random(7)
+        t, e = [], []
+        for _ in range(2000):
+            a, c = rng.expovariate(1 / 40), rng.expovariate(3 / 280)
+            t.append(min(a, c)); e.append(int(a <= c))
+        km = dw.kaplan_meier(t, e)
+        true = 40 * math.log(2)
+        self.assertLess(abs(km["median"] - true), 3)
+        self.assertLessEqual(km["median_lo"], km["median"]); self.assertLessEqual(km["median"], km["median_hi"])
+        naive = statistics.median([x for x, y in zip(t, e) if y])
+        self.assertLess(naive, true - 5)
+
+    def test_logrank_separates_different_rates(self):
+        rng = random.Random(2)
+        a = [rng.expovariate(1 / 20) for _ in range(200)]
+        b = [rng.expovariate(1 / 40) for _ in range(200)]
+        _, p = dw.logrank(a, [1] * 200, b, [1] * 200)
+        self.assertLess(p, 0.001)
+        _, p2 = dw.logrank(a[:100], [1] * 100, a[100:], [1] * 100)
+        self.assertGreater(p2, 0.01)
+
+    def test_profile_flags_wide_year_columns(self):
+        rows = [{"id": str(i), "2019": "1", "2020": "2", "2021": "3", "Q1_2024": "4"} for i in range(5)]
+        self.assertEqual(dw.profile(rows)["wide"], ["2019", "2020", "2021", "Q1_2024"])
+        self.assertNotIn("wide", dw.profile([{"id": "1", "price": "2", "year": "2020"}]))
+
     def test_unsmooth_inverts_known_filter(self):
         rng = random.Random(3)
         true = [rng.gauss(0, 0.1) for _ in range(50)]

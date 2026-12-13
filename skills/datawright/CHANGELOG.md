@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261212-9 · 2026-12-12 · 0.17.0: dw.py survival (Kaplan-Meier, log-rank), profile wide-table warning (paper leftovers round 3)
+- because: harvestwright km-survival (Kaplan and Meier 1958), wickham-tidy (Wickham 2014); notes: mayer-swiss, pollestad-avm-uq, lorenz-ale, montero-spatial, gw-forest, nowak-text
+- files: scripts/dw.py (kaplan_meier, logrank, cmd_survival, wide_columns, profile, cmd_profile), SKILL.md (description, Step 4b), .claude-plugin/plugin.json, tests/test_dw.py
+
+Held-out synthetic seed 20261213 (600 rows, 30% censored, true median 27.7): KM median 23.8 (95% CI 20.3 to 27.3), events-only median 16.6. CI coverage over 300 seeds 94.7%, mean bias -0.05. Before: no censored time-to-event tool; the events-only median was the only route.
+
 ### C-20261212-8 · 2026-12-12 · 0.16.0: dw.py hedonic and unsmooth, conformal --lat/--lon, ratio --quantile (paper leftovers round 2)
 - because: harvestwright rosen-hedonic (Rosen 1974), anselin-bera-moran (Anselin and Bera 1998), geltner-unsmooth (Geltner 1993), 2312.06531 (spatially weighted conformal), quintos-quantile (Quintos, quantile regression equity); notes: el-maalouf-two-stage, fahrlander-gam, plos-avm-shap, antipov-cart, 2312.05996, 2511.12625
 - files: scripts/dw.py (_ols, knn, morans_i, hedonic, cmd_hedonic, unsmooth, cmd_unsmooth, qreg_line, cmd_ratio, cmd_conformal), SKILL.md (description, Step 4b), .claude-plugin/plugin.json, tests/test_dw.py

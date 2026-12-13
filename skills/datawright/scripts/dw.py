@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# harvestwright: paper rosen-hedonic https://doi.org/10.1086/260169 (Rosen 1974; Anselin and Bera 1998 Moran's I; Geltner 1993 unsmoothing; arXiv:2312.06531 spatial conformal; Quintos quantile equity) - 2026-12-12
+# harvestwright: paper rosen-hedonic https://doi.org/10.1086/260169 (Rosen 1974; Kaplan-Meier survival and Wickham tidy wide-table check from papers round 3, item km-survival; Anselin and Bera 1998 Moran's I; Geltner 1993 unsmoothing; arXiv:2312.06531 spatial conformal; Quintos quantile equity) - 2026-12-12
 # harvestwright: paper lo-vei-ci https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf (IAAO 2026 Appendix E step 6, VEI confidence interval) - 2026-12-12
 # harvestwright: paper 1905.03222 https://arxiv.org/abs/1905.03222 (Romano, Patterson and Candes, Conformalized Quantile Regression) - 2026-12-12
 # harvestwright: paper lo-repeat-sales https://www.jstor.org/stable/2283050 (Bailey, Muth and Nourse 1963; Case and Shiller 1987, repeat-sales index) - 2026-12-12
@@ -365,7 +365,18 @@ def profile(rows: list[dict], min_rows: int = 30) -> dict:
         info["status"] = "thin" if len(present) < min_rows else "ok"
         info["warnings"] = warnings_for(present, nums, min_rows)
         out["columns"][c] = info
+    wide = wide_columns(cols)
+    if wide:
+        out["wide"] = wide
     return out
+
+
+def wide_columns(cols: list[str]) -> list[str]:
+    """Tidy Data (Wickham 2014): values stored in column names (2019, 2020, ... or 2024-01, Q1_2024).
+    Three or more such names mean the table is wide; melt them to rows (one column for the name, one for the value)."""
+    pat = re.compile(r"^\D{0,12}?((19|20)\d\d([-_ ]?(0[1-9]|1[0-2]|q[1-4]))?|(q[1-4]|m(0[1-9]|1[0-2]))[-_ ]?(19|20)\d\d)\D{0,12}$", re.I)
+    hits = [c for c in cols if pat.match(str(c).strip())]
+    return hits if len(hits) >= 3 else []
 
 
 def draft_schema(p: dict, max_allowed: int = 20) -> dict:
@@ -631,6 +642,10 @@ def cmd_profile(a) -> int:
         print(f"  {c}: {i['type']} nulls {i['nulls']} distinct {i['distinct']}{extra} [{i['status']}]")
         for w in i["warnings"]:
             print(f"    warn {w}")
+    if p.get("wide"):
+        print(f"  warn wide table: {len(p['wide'])} columns hold values in their names ({', '.join(p['wide'][:5])}"
+              f"{', ...' if len(p['wide']) > 5 else ''}); melt them to long rows (id, period, value) before grouping,"
+              " diffing or modelling")
     return 0
 
 
@@ -2677,6 +2692,105 @@ def cmd_unsmooth(a) -> int:
     return 0
 
 
+def kaplan_meier(times, events, conf=0.95):
+    """Kaplan-Meier (1958) survival curve with Greenwood log-log bands, and the median with its CI
+    (Brookmeyer-Crowley: where the bands cross 0.5). events: 1 = happened (sold), 0 = censored (still listed)."""
+    if len(times) != len(events) or not times:
+        raise ValueError("need matching, non-empty time and event lists")
+    if any(t < 0 for t in times):
+        raise ValueError("times must be zero or more")
+    z = statistics.NormalDist().inv_cdf(0.5 + conf / 2)
+    pairs = sorted(zip(times, events))
+    at_risk, s, gw, curve, i = len(pairs), 1.0, 0.0, [], 0
+    while i < len(pairs):
+        t, d, c = pairs[i][0], 0, 0
+        while i < len(pairs) and pairs[i][0] == t:
+            d += 1 if pairs[i][1] else 0
+            c += 0 if pairs[i][1] else 1
+            i += 1
+        if d:
+            s *= 1 - d / at_risk
+            gw += d / (at_risk * (at_risk - d)) if at_risk > d else 0.0
+            if 0 < s < 1 and gw > 0:
+                h = z * math.sqrt(gw) / abs(math.log(s))
+                lo, hi = s ** math.exp(h), s ** math.exp(-h)
+            else:
+                lo = hi = s
+            curve.append({"t": t, "at_risk": at_risk, "events": d, "censored": c, "s": s, "lo": lo, "hi": hi})
+        at_risk -= d + c
+
+    def first(key):
+        return next((r["t"] for r in curve if r[key] <= 0.5), None)
+    return {"n": len(pairs), "events": sum(1 for _, e in pairs if e), "curve": curve,
+            "median": first("s"), "median_lo": first("lo"), "median_hi": first("hi"), "conf": conf}
+
+
+def logrank(t1, e1, t2, e2):
+    """Two-group log-rank test (Mantel 1966): chi-square on 1 df and its p value."""
+    data = sorted([(t, e, 0) for t, e in zip(t1, e1)] + [(t, e, 1) for t, e in zip(t2, e2)])
+    n = [len(t1), len(t2)]
+    o_minus_e = var = 0.0
+    i = 0
+    while i < len(data):
+        t, d, d1, gone = data[i][0], 0, 0, [0, 0]
+        while i < len(data) and data[i][0] == t:
+            _, e, g = data[i]
+            d += e
+            d1 += e if g == 0 else 0
+            gone[g] += 1
+            i += 1
+        tot = n[0] + n[1]
+        if d and tot > 1:
+            o_minus_e += d1 - d * n[0] / tot
+            var += d * (n[0] / tot) * (n[1] / tot) * (tot - d) / (tot - 1)
+        n[0] -= gone[0]
+        n[1] -= gone[1]
+    chi = o_minus_e ** 2 / var if var else 0.0
+    return chi, math.erfc(math.sqrt(chi / 2))
+
+
+def cmd_survival(a) -> int:
+    rows = load(a.file)
+    groups = {}
+    for r in rows:
+        t = num(r.get(a.time))
+        if t is None:
+            raise ValueError(f"{a.time}: blank or non-numeric value; fill or drop those rows first")
+        ev = str(r.get(a.event)).strip().lower() in ("1", "true", "yes", "y", "sold", "event")
+        ts, es = groups.setdefault(r.get(a.group, "") if a.group else "all", ([], []))
+        ts.append(t)
+        es.append(1 if ev else 0)
+    res = {}
+    for g, (ts, es) in groups.items():
+        km = kaplan_meier(ts, es, a.conf)
+        done = sorted(t for t, e in zip(ts, es) if e)
+        km["naive_median_events_only"] = statistics.median(done) if done else None
+        if not a.curve:
+            km.pop("curve")
+        res[g] = km
+    if a.group and len(groups) == 2:
+        (_, (t1, e1)), (_, (t2, e2)) = groups.items()
+        chi, p = logrank(t1, e1, t2, e2)
+        res["_logrank"] = {"chi2": chi, "p": p}
+    if a.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    f = lambda v: "not reached" if v is None else f"{v:g}"
+    for g, km in res.items():
+        if g == "_logrank":
+            continue
+        cen = km["n"] - km["events"]
+        print(f"{g}: {km['n']} rows, {km['events']} events, {cen} censored ({100 * cen / km['n']:.0f}%)")
+        print(f"  Kaplan-Meier median {f(km['median'])} ({int(km['conf'] * 100)}% CI {f(km['median_lo'])} to {f(km['median_hi'])})"
+              f"; median of events only {f(km['naive_median_events_only'])} (biased low: it drops the slow ones still waiting)")
+        for r in km.get("curve", []):
+            print(f"    t {r['t']:g}: at risk {r['at_risk']}, events {r['events']}, S {r['s']:.3f} [{r['lo']:.3f}, {r['hi']:.3f}]")
+    if "_logrank" in res:
+        lr = res["_logrank"]
+        print(f"log-rank chi2 {lr['chi2']:.2f} (1 df), p {lr['p']:.4f}: {'curves differ' if lr['p'] < 0.05 else 'no clear difference'}")
+    return 0
+
+
 def qreg_line(x, y, tau, it=100):
     """Quantile regression of y on one x by iteratively reweighted least squares; returns (intercept, slope)."""
     X = [[1.0, v] for v in x]
@@ -2891,6 +3005,14 @@ def main(argv=None) -> int:
     us.add_argument("--a", type=float, help="smoothing weight; default: lag-1 autocorrelation")
     us.add_argument("--out")
     us.add_argument("--json", action="store_true")
+    sv = sub.add_parser("survival", help="Kaplan-Meier time-to-event with censoring (days on market, time to sale)")
+    sv.add_argument("file")
+    sv.add_argument("--time", required=True, help="duration column (days listed, months to default)")
+    sv.add_argument("--event", required=True, help="1/true/yes/sold = happened; anything else = censored (still waiting)")
+    sv.add_argument("--group", help="column to split by; two groups also get a log-rank test")
+    sv.add_argument("--conf", type=float, default=0.95)
+    sv.add_argument("--curve", action="store_true", help="print the step curve with bands")
+    sv.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     global ENCODING
     ENCODING = a.encoding
@@ -2903,7 +3025,7 @@ def main(argv=None) -> int:
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
-                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth}[a.cmd](a)
+                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "survival": cmd_survival}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
