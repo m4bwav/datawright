@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261212-5 · 2026-12-12 · 0.13.0: dw.py ratio (IAAO ratio study) and conformal (prediction intervals) (paper round)
+- because: harvestwright papers iaao-ratio-2013 (IAAO Standard on Ratio Studies, 2026 edition) and 2107.07511 (Angelopoulos and Bates)
+- files: scripts/dw.py (ratio_study, ratio_flags, conformal_q, cmd_ratio, cmd_conformal), SKILL.md (description, Step 4b), .claude-plugin/plugin.json, tests/test_dw.py, tests/fixtures/iaao-2026-table-10-1.csv
+
+Before: no command compared assessed values with sale prices or gave per-prediction ranges (exit 2). `ratio` reproduces every statistic of the standard's own Table 10.2 from its Table 10.1 data (54 sales: median 0.8678, COD 24.65, PRD 0.993, PRB 0.1871, VEI 48.53 with the R7 grouping of Appendix E.5). `conformal` on synthetic multiplicative-noise home prices (400 calibration, 2000 test rows): a plus-or-minus 1.645 RMSE band covered 75.8% of high-tier homes on the tuning seed and 78.3% on the held-out seed; the relative conformal band covered 90.9% and 88.8%, all tiers 88.8-91.8%. The additive conformal band also undercovers the high tier (71.6%, 68.9%) and `--by` flags it.
+
 ### C-20261212-4 · 2026-12-12 · 0.12.0: dw.py fd, functional dependency check (book round)
 - because: harvestwright book shan-universal-data-modeling (Universal Data Modeling, Jun Shan, ch. 2, 7, 8)
 - files: scripts/dw.py (fd, fd_scan), SKILL.md (Step 1), .claude-plugin/plugin.json, tests/test_dw.py, tests/fixtures/heldout-fd-orders.csv
