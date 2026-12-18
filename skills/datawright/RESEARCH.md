@@ -87,3 +87,17 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Track: subject
 - Sources: https://duckdb.org/2026/11/20/announcing-duckdb-201 · https://duckdb.org/2026/10/21/announcing-duckdb-200 · https://pepy.tech/projects/polars · https://www.piwheels.org/project/deltalake
 - Magnitude: n/a (creation)
+
+### R-20261218-1 · 2026-12-18 · Tradeoffs are Domain Dependent: Improving Accuracy and Fairness in Property Tax Assessments
+- Summary: Using 26 million sales covering 95% of US counties, assessment accuracy and fairness (regressivity) are strongly correlated; adding property features almost always improves both, and adding public Census data would improve both relative to status quo assessments. For datawright: when fitting assessor-style AVMs, add tract-level Census covariates and report COD/PRD/PRB with accuracy, since better accuracy usually reduces regressivity here.
+- Track: subject
+- Sources: https://doi.org/10.1145/3805689.3812318
+- Magnitude: minor
+- Applied: none (note from the institutions backfill, technique-harvest candidates/inst-2026-backfill-b1-keepers.json)
+
+### R-20261218-2 · 2026-12-18 · Hidden Errors in Big Data: The Case of Property Records
+- Summary: Auditing two brokered property datasets against Cook County ground truth: 1-2% of matched sale prices differ by more than 5%, coverage errors reach 12-15% of transactions, and brokers usually repeat the same errors, so cross-checking two brokers does not catch them; the errors bias regressivity estimates. For datawright: validate vendor property records against county recorder/assessor data, not against a second vendor, before running ratio studies.
+- Track: subject
+- Sources: https://doi.org/10.1609/aies.v9i4.43314
+- Magnitude: minor
+- Applied: none (note from the institutions backfill, technique-harvest candidates/inst-2026-backfill-b1-keepers.json)
