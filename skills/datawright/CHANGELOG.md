@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261219-1 · 2026-12-19 · 0.20.1: mirroring bulk public Parquet snapshots
+because: user request, L-009
+files: SKILL.md (Step 5), LEARNINGS.md (L-009)
+Step 5 now says how to mirror a dump of hundreds of GB (manifest first, parallel whole-file downloads, capped DuckDB conversion, column drops, resumable writes) and to check the partition key before planning a date slice.
+
 ### C-20261218-1 · 2026-12-18 · 0.20.0: dw.py hazard (credit-spread implied hazard)
 because: harvest item spread-hazard (technique-harvest papers-ai-real-estate-2026-12)
 files: scripts/dw.py (hazard), SKILL.md (survival section, description), tests/test_dw.py (HazardTests)

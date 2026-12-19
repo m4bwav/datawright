@@ -6,6 +6,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-009 · 2026-12-19 · Mirror a bulk Parquet dump by download-then-convert, with memory caps, never by remote queries
+- Trigger: 2026-12-19, OpenAlex snapshot (744 GB works, 1898 files). Remote DuckDB httpfs ran at 13 MB/s total (about 17 h); 16 parallel remote readers used up 61 GB of RAM and wrote empty temp files. A publication-date slice saved nothing because the dump is partitioned by update date and row groups mix all years.
+- Hypothesis: one S3 stream is slow here (about 2.5 MB/s) but many streams add up; DuckDB's default memory limit is per connection, so parallel connections multiply it.
+- Rule: read the manifest and quote sizes first; download whole files about 32 at once, convert at most 6 at once with threads, memory_limit and temp_directory set; write .tmp then rename, skip done files, log one line per file; check the partition key before planning a filtered slice.
+- Evidence: technique-harvest ai-docs/log/2026-12-19-openalex-snapshot-test.md; the mirror build script beside the data; 867 files OK, 0 FAIL at 48 MB/s
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-19
+
 ### L-008 · 2026-12-11 · A source that refuses a script is out for every tool: keep a list the fetch step checks
 - Trigger: one research run of 2026-12-09 to 12-11 met about 25 hosts that turned a script or a fetch tool away. Before a list existed, helper sessions tried a browser tool, an unofficial copy and a content delivery address for the same pages.
 - Hypothesis: a refusal read as a technical fault invites a second route; read as the site's decision it ends the matter. A hold that lives in prose never reaches the brief a helper actually gets.
