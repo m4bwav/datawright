@@ -101,3 +101,10 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Sources: https://doi.org/10.1609/aies.v9i4.43314
 - Magnitude: minor
 - Applied: none (note from the institutions backfill, technique-harvest candidates/inst-2026-backfill-b1-keepers.json)
+
+### R-20261219-1 · 2026-12-19 · Graph-Laplacian modeling of spatiotemporal effects for house price estimation
+- Summary: Spatiotemporal random effects encoded as a parameter-free graph Laplacian over space and time, used as a ridge penalty or Bayesian prior; a spectral decomposition keeps it cheap. For datawright: a candidate location-and-time term for the hedonic model when residuals still carry location.
+- Track: subject
+- Sources: https://doi.org/10.1111/1540-6229.70062
+- Magnitude: minor
+- Applied: none (note from the institutions backfill, technique-harvest candidates/inst-2026-backfill-b2-keepers.json)
