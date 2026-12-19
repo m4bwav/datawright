@@ -893,3 +893,15 @@ class IndexTests(unittest.TestCase):
             self.assertEqual(dw.index_build(str(root), db, ["id"])["rows"], 7)  # rebuild replaces
             with self.assertRaises(ValueError):
                 dw.index_new(db, "nope")
+
+
+class HazardTests(unittest.TestCase):
+    def test_spread_hazard(self):
+        import argparse, io, contextlib
+        a = argparse.Namespace(spread=200.0, bps=True, recovery=0.4, years="5", json=True)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            dw.cmd_hazard(a)
+        out = json.loads(buf.getvalue())
+        self.assertAlmostEqual(out["lambda"], 0.033333, places=6)
+        self.assertAlmostEqual(out["p_event"]["5"], 0.153518, places=5)

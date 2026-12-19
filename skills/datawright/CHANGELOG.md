@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261218-1 · 2026-12-18 · 0.20.0: dw.py hazard (credit-spread implied hazard)
+because: harvest item spread-hazard (technique-harvest papers-ai-real-estate-2026-12)
+files: scripts/dw.py (hazard), SKILL.md (survival section, description), tests/test_dw.py (HazardTests)
+A spread s with recovery R implies a constant hazard lambda = s/(1-R) and P(event by T) = 1-exp(-lambda T); the output warns that this is risk-neutral and overstates real-world rates. Held-out: 200 bp, R 0.40, 5 y gives lambda 0.0333 and P 0.1535.
+
 ### C-20261213-2 · 2026-12-13 · 0.19.0: dw.py index (build, runs, new --since, history, seen)
 because: user request, L-002
 files: scripts/dw.py (index), SKILL.md (Step 5, description), tests/test_dw.py (IndexTests)

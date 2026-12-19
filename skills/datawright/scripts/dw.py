@@ -2783,6 +2783,30 @@ def logrank(t1, e1, t2, e2):
     return chi, math.erfc(math.sqrt(chi / 2))
 
 
+def cmd_hazard(a) -> int:
+    # spread-hazard: reduced-form credit hazard from a spread
+    # (scholar.google.com/scholar?q=reduced+form+credit+spread+hazard+rate+recovery)
+    # lambda = s / (1 - R); P(event by T) = 1 - exp(-lambda T)
+    s = a.spread / 10000.0 if a.bps else a.spread
+    if not 0 <= a.recovery < 1:
+        raise ValueError("--recovery must be in [0, 1)")
+    if s < 0:
+        raise ValueError("--spread must be >= 0")
+    lam = s / (1.0 - a.recovery)
+    years = [float(y) for y in str(a.years).split(",") if y.strip()]
+    out = {"spread": s, "recovery": a.recovery, "lambda": round(lam, 6),
+           "p_event": {f"{y:g}": round(1 - math.exp(-lam * y), 6) for y in years},
+           "note": "risk-neutral: a spread also prices liquidity and risk premia, so this overstates the real-world rate"}
+    if a.json:
+        print(json.dumps(out, indent=2))
+    else:
+        print(f"lambda {out['lambda']:.6f} per year (spread {s:.6f}, recovery {a.recovery:g})")
+        for y, p in out["p_event"].items():
+            print(f"  P(event by {y} y) = {p:.4f}")
+        print("  " + out["note"])
+    return 0
+
+
 def cmd_survival(a) -> int:
     rows = load(a.file)
     groups = {}
@@ -3194,6 +3218,12 @@ def main(argv=None) -> int:
     db.add_argument("--col", default="debias_w", help="name of the weight column written with --out")
     db.add_argument("--out")
     db.add_argument("--json", action="store_true")
+    hz = sub.add_parser("hazard", help="hazard rate and event probability implied by a credit spread")
+    hz.add_argument("--spread", type=float, required=True, help="annual spread as a decimal (0.02), or bp with --bps")
+    hz.add_argument("--bps", action="store_true", help="--spread is in basis points")
+    hz.add_argument("--recovery", type=float, default=0.4, help="recovery rate R (default 0.40)")
+    hz.add_argument("--years", default="1,3,5", help="horizons, comma separated")
+    hz.add_argument("--json", action="store_true")
     sv = sub.add_parser("survival", help="Kaplan-Meier time-to-event with censoring (days on market, time to sale)")
     sv.add_argument("file")
     sv.add_argument("--time", required=True, help="duration column (days listed, months to default)")
@@ -3224,7 +3254,7 @@ def main(argv=None) -> int:
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
-                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "index": cmd_index}[a.cmd](a)
+                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "index": cmd_index}[a.cmd](a)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
