@@ -6,6 +6,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-013 · 2026-12-20 · OpenAlex misses most US dissertations: ask for the school, then read the department's PhD alumni list
+- Trigger: 2026-12-20, a person's 2011 classics PhD: a full scan of 1,563 name matches in the OpenAlex works mirror and the live API found nothing; the department's alumni web page listed the name, dissertation title, year and advisor at once.
+- Hypothesis: theses reach OpenAlex only through repositories that feed it; ProQuest-only theses are absent, so an empty result says nothing about whether the work exists.
+- Rule: for a dissertation or a person's early work, ask for the school and field before any full scan; check the department's PhD alumni or dissertation list, then the university repository and WorldCat; report an OpenAlex miss on a thesis as "not indexed", never as "none".
+- Evidence: a private person lookup on a local OpenAlex mirror, 2026-12-20
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-20
+
 ### L-012 · 2026-12-20 · A regex over a nested list column costs five times a plain scan; DuckDB 2 drops the arrow lambda
 - Trigger: 2026-12-20, OpenAlex works (744 GB): a filter applying regexp_matches to every authorships[].raw_author_name took 22 minutes at 12 threads, against about 4 minutes for a full-table group-by. DuckDB 2.0.1 then refused `list_filter(x, x -> ...)` (deprecated arrow lambda) and `ilike any([...])`.
 - Hypothesis: the list comprehension unnests and runs the regex per element of every row; no pruning helps on a nested column.
