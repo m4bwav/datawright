@@ -2,14 +2,14 @@
 
 Every change to [SKILL.md](SKILL.md) and its companions, newest first, each with the reason. Reasons cite findings in [RESEARCH.md](RESEARCH.md) (`R-`), lessons in [LEARNINGS.md](LEARNINGS.md) (`L-`), and test runs in [TESTS.md](TESTS.md) (`T-`). State in `evergreen.json`. Protocol: MAINTENANCE.md.
 
-Entry shape: `### C-20261220-1 · 2026-12-20 · L-010: scope keyword counts to content fields
+Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (IDs or "user request"), `files:` (file and section), and a sentence on what changed. Cite section headings, not line numbers.
+
+<!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
+
+### C-20261220-1 · 2026-12-20 · L-010: scope keyword counts to content fields
 because: L-010
 files: LEARNINGS.md (L-010)
 Records the false-positive trap from counting papers by keyword over full metadata rows.
-
-### C-YYYYMMDD-n · date · one-line summary`, then `because:` (IDs or "user request"), `files:` (file and section), and a sentence on what changed. Cite section headings, not line numbers.
-
-<!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
 ### C-20261219-1 · 2026-12-19 · 0.20.1: mirroring bulk public Parquet snapshots
 because: user request, L-009
