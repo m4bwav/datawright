@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261220-2 · 2026-12-20 · 0.21.0: dw.py bins, split-by-unit and forecasting baselines
+because: harvest of the AI x real estate x Atlanta OpenAlex subset (technique-harvest log 2026-12-20-atl-papers-mined)
+files: scripts/dw.py (bins), SKILL.md (Step 4b), tests/test_dw.py (test_bins_flags_rise_then_fall_a_slope_hides), README.md
+`dw.py bins` shows the mean or rate of Y per quantile bin of X with intervals and flags bins that run against the straight-line slope (the FHA lending reversal). Step 4b gains: split listings by unit not post id, location-only and text ablation baselines, and time-ordered persistence baselines for change forecasts.
+
 ### C-20261220-1 · 2026-12-20 · L-010: scope keyword counts to content fields
 because: L-010
 files: LEARNINGS.md (L-010)

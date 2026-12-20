@@ -276,6 +276,21 @@ class BooksTenTests(unittest.TestCase):
         self.assertTrue(dw.corr(curve)["nonlinear"])
         self.assertAlmostEqual(dw.corr(curve)["pairs"][0]["spearman"], 1.0)
 
+    def test_bins_flags_rise_then_fall_a_slope_hides(self):
+        # inverted U: rate climbs to the middle of x then falls; the straight line is near flat
+        rows = [{"x": str(i), "y": str(1 if (i * 7919) % 100 < (80 - abs(i - 500) * 0.15) else 0)} for i in range(1000)]
+        r = dw.bins(rows, "x", "y", n_bins=10)["groups"]["all"]
+        self.assertTrue(r["binary"])
+        self.assertEqual(len(r["bins"]), 10)
+        self.assertGreater(r["reversal_count"], 0)
+        self.assertIn(r["peak_bin"], (4, 5))
+        line = [{"x": str(i), "y": str(2 * i + (i % 3))} for i in range(300)]
+        flat = dw.bins(line, "x", "y", n_bins=5)["groups"]["all"]
+        self.assertEqual(flat["reversal_count"], 0)
+        self.assertFalse(flat["binary"])
+        g = dw.bins([dict(r, k="a" if int(r["x"]) % 2 else "b") for r in line], "x", "y", n_bins=5, by="k")
+        self.assertEqual(sorted(g["groups"]), ["a", "b"])
+
     def test_range_flags_unseen_and_out_of_range(self):
         train, new = messy_series()
         r = dw.range_check(train, new, ["x", "zone"], ["id"])
