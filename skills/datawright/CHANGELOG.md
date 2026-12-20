@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261220-1 · 2026-12-20 · L-010: scope keyword counts to content fields
+because: L-010
+files: LEARNINGS.md (L-010)
+Records the false-positive trap from counting papers by keyword over full metadata rows.
+
 ### C-20261219-1 · 2026-12-19 · 0.20.1: mirroring bulk public Parquet snapshots
 because: user request, L-009
 files: SKILL.md (Step 5), LEARNINGS.md (L-009)

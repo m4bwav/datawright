@@ -6,6 +6,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-010 · 2026-12-20 · Keyword counts over records need field scoping and word boundaries
+- Trigger: technique-harvest, 2026-12-20, "how many papers discuss real estate and Atlanta": a regex over whole candidate rows gave 20 hits; all were false (`Georgia` matched the Georgia Tech affiliation field, `rent` matched "current", `property` matched math properties). Scoped to title plus abstract with `\b` boundaries and exact place names: 1 hit, and it was off topic too.
+- Hypothesis: metadata fields (affiliations, venues, tags) and substrings of common words carry the search terms far more often than the topic does.
+- Rule: before reporting a keyword count, match only the content fields, use word boundaries, read a sample of 10 hits, and give the count together with its scope (which corpus and fields); state that the number is approximate.
+- Evidence: technique-harvest ai-docs/log/2026-12-20-institutions-all-subjects-s7.md
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-20
+
 ### L-009 · 2026-12-19 · Mirror a bulk Parquet dump by download-then-convert, with memory caps, never by remote queries
 - Trigger: 2026-12-19, OpenAlex snapshot (744 GB works, 1898 files). Remote DuckDB httpfs ran at 13 MB/s total (about 17 h); 16 parallel remote readers used up 61 GB of RAM and wrote empty temp files. A publication-date slice saved nothing because the dump is partitioned by update date and row groups mix all years.
 - Hypothesis: one S3 stream is slow here (about 2.5 MB/s) but many streams add up; DuckDB's default memory limit is per connection, so parallel connections multiply it.
