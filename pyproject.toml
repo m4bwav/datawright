@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "datawright-py"
+dynamic = ["version"]
+description = "Stdlib data engineering and data science CLI: diff snapshots by key, profile and check CSV/JSON, upsert, dedupe, ratio studies, survival curves and more."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [{ name = "m4bwav" }]
+keywords = ["data", "csv", "diff", "profiling", "data-quality", "cli"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Environment :: Console",
+  "Topic :: Scientific/Engineering :: Information Analysis",
+]
+
+[project.urls]
+Homepage = "https://github.com/m4bwav/datawright"
+
+[project.scripts]
+dw = "datawright_py.dw:main"
+
+# One version: the plugin manifest.
+[tool.hatch.version]
+path = ".claude-plugin/plugin.json"
+pattern = '"version":\s*"(?P<version>[^"]+)"'
+
+# One copy of the code: the skill's script is packaged as-is.
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
+
+[tool.hatch.build.targets.wheel.force-include]
+"pypi/__init__.py" = "datawright_py/__init__.py"
+"skills/datawright/scripts/dw.py" = "datawright_py/dw.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["pyproject.toml", "README.md", "LICENSE", "pypi/", ".claude-plugin/plugin.json", "skills/datawright/scripts/dw.py"]
