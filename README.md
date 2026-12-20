@@ -28,6 +28,17 @@ claude plugin install datawright@datawright
 
 The script needs [Python 3.10 or later](https://github.com/m4bwav/datawright/wiki/Install-Python) and nothing else. Other agents (Copilot, Codex, Cursor, Gemini CLI) can read `skills/datawright/SKILL.md` and run the script directly.
 
+### As a Python package
+
+The same script is published on PyPI as `datawright-py`, with no dependencies:
+
+```
+pip install datawright-py
+dw diff old.csv new.csv --key id
+```
+
+From Python: `from datawright_py import dw` and `dw.main(["profile", "data.csv"])`. The package is built from this repository on every release, so its version always matches the plugin's.
+
 ## Try it
 
 ```

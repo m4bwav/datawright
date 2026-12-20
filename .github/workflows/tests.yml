@@ -28,3 +28,18 @@ jobs:
           git config --global user.email ci@example.invalid
           git config --global user.name ci
       - run: python -m pytest -q tests
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install build
+      - run: python -m build
+      - name: wheel version matches plugin.json, dw command runs
+        run: |
+          want=$(python -c "import json;print(json.load(open('.claude-plugin/plugin.json'))['version'])")
+          ls dist/*-"$want"-py3-none-any.whl
+          python -m venv /tmp/v && /tmp/v/bin/pip install dist/*.whl && /tmp/v/bin/dw --help

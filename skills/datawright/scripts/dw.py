@@ -3017,6 +3017,8 @@ def cmd_index(a) -> int:
 
 
 def main(argv=None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(prog="dw.py", description=__doc__.split("\n")[0])
     ap.add_argument("--encoding", default="utf-8-sig", help="text encoding of input files")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -3261,6 +3263,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())
