@@ -6,6 +6,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-012 · 2026-12-20 · A regex over a nested list column costs five times a plain scan; DuckDB 2 drops the arrow lambda
+- Trigger: 2026-12-20, OpenAlex works (744 GB): a filter applying regexp_matches to every authorships[].raw_author_name took 22 minutes at 12 threads, against about 4 minutes for a full-table group-by. DuckDB 2.0.1 then refused `list_filter(x, x -> ...)` (deprecated arrow lambda) and `ilike any([...])`.
+- Hypothesis: the list comprehension unnests and runs the regex per element of every row; no pruning helps on a nested column.
+- Rule: quote 20-25 minutes, not the plain-scan time, for a regex over a nested list; run it once in the background, save every hit with the columns later questions need to a small parquet, and ask the follow-up questions of that file. Put a cheap prefilter first when one exists (a contains() on the lowercased surname before the regex). In DuckDB 2 write list comprehensions `[x for x in l if ...]` and `regexp_matches(col, 'a|b')` instead of the arrow lambda and ilike any.
+- Evidence: a private person lookup on a local OpenAlex mirror, 2026-12-20
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-20
+
 ### L-012 · 2026-12-20 · A heavy filter over a full dump: extract the subset once, then ask every question of the subset
 - Trigger: 2026-12-20, OpenAlex mirror (release 2026-10-14), "AI x real estate x Atlanta": one DuckDB pass filtering works by `list_has_any(flatten([[i.id for i in a.institutions] for a in authorships]), <316 Atlanta ids>)` OR `lower(abstract_inverted_index::varchar) like '%atlanta%'` took 1 h 32 min at 12 threads, against about 3 to 4 min for a plain group-by over the same table. The 692,602-row subset it wrote (608 MB parquet) then answered the AI and real estate filters in about 15 s.
 - Hypothesis: building nested lists per row and casting a large map or struct column to text on every row cost far more than the scan itself; the progress bar's early estimate (4 min) was off by 20x.
