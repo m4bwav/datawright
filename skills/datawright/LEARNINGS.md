@@ -6,6 +6,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-012 · 2026-12-20 · A heavy filter over a full dump: extract the subset once, then ask every question of the subset
+- Trigger: 2026-12-20, OpenAlex mirror (release 2026-10-14), "AI x real estate x Atlanta": one DuckDB pass filtering works by `list_has_any(flatten([[i.id for i in a.institutions] for a in authorships]), <316 Atlanta ids>)` OR `lower(abstract_inverted_index::varchar) like '%atlanta%'` took 1 h 32 min at 12 threads, against about 3 to 4 min for a plain group-by over the same table. The 692,602-row subset it wrote (608 MB parquet) then answered the AI and real estate filters in about 15 s.
+- Hypothesis: building nested lists per row and casting a large map or struct column to text on every row cost far more than the scan itself; the progress bar's early estimate (4 min) was off by 20x.
+- Rule: when a filter builds lists or casts nested columns per row, run it once in the background, write the matching rows (with the columns later questions need, abstract already cast) to a parquet subset, and run every follow-up question against the subset. Don't trust DuckDB's early time estimate for such a filter. Also, an abstract stored as an inverted index (word -> positions) cannot match a phrase: match each word as a quoted key (`'%"estate"%'`) and require all of them, accept that word order is lost, and check a sample of the hits by hand (18 keyword hits, 10 genuine).
+- Evidence: technique-harvest ai-docs/log/2026-12-20-openalex-ai-realestate-atlanta.md
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-20
+
 ### L-011 · 2026-12-20 · Person lookups in a bibliographic dump: name regex over all variants, then a human picks the cluster
 - Trigger: 2026-12-20, OpenAlex mirror, a family member's papers: the authors table (48 GB, unpartitioned by name) took 4 min 45 s at 12 threads for one regex pass, about as long as the works scan. A name regex over display_name and display_name_alternatives returned 17 records for one common name: a 1891-1970 political scientist, a CHOP cardiologist, a UBC proteomics researcher, split one-work records of the same people, and an alternative that was a garbled coauthor string. Printing the rows on Windows wrote cp1252, so reading the file back as UTF-8 failed on a non-breaking space.
 - Hypothesis: author disambiguation splits one person into several records and merges strangers; the name alone cannot say who is who, and only the person asking knows the field and employer.
