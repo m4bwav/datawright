@@ -6,6 +6,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-011 · 2026-12-20 · Person lookups in a bibliographic dump: name regex over all variants, then a human picks the cluster
+- Trigger: 2026-12-20, OpenAlex mirror, a family member's papers: the authors table (48 GB, unpartitioned by name) took 4 min 45 s at 12 threads for one regex pass, about as long as the works scan. A name regex over display_name and display_name_alternatives returned 17 records for one common name: a 1891-1970 political scientist, a CHOP cardiologist, a UBC proteomics researcher, split one-work records of the same people, and an alternative that was a garbled coauthor string. Printing the rows on Windows wrote cp1252, so reading the file back as UTF-8 failed on a non-breaking space.
+- Hypothesis: author disambiguation splits one person into several records and merges strangers; the name alone cannot say who is who, and only the person asking knows the field and employer.
+- Rule: match a lowercase regex with word boundaries over the display name and every alternative in one pass, write the candidates to a file, group them by institution and topics, and let the requester choose; never pick one. Budget a full scan for authors too, and collect several questions into that one pass. On Windows set PYTHONIOENCODING=utf-8 (or write files with encoding='utf-8') before saving query output.
+- Evidence: a private person lookup on a local OpenAlex mirror, 2026-12-20
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-20
+
 ### L-010 · 2026-12-20 · Keyword counts over records need field scoping and word boundaries
 - Trigger: technique-harvest, 2026-12-20, "how many papers discuss real estate and Atlanta": a regex over whole candidate rows gave 20 hits; all were false (`Georgia` matched the Georgia Tech affiliation field, `rent` matched "current", `property` matched math properties). Scoped to title plus abstract with `\b` boundaries and exact place names: 1 hit, and it was off topic too.
 - Hypothesis: metadata fields (affiliations, venues, tags) and substrings of common words carry the search terms far more often than the topic does.
