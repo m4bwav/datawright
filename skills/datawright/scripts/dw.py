@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# harvestwright: paper atl-fha-race-nn https://doi.org/10.1108/03074350010766503 (Non-linearity in race and FHA mortgage lending, dw.py bins) - 2026-12-20
 # harvestwright: paper rosen-hedonic https://doi.org/10.1086/260169 (Rosen 1974; Kaplan-Meier survival and Wickham tidy wide-table check from papers round 3, item km-survival; Anselin and Bera 1998 Moran's I; Geltner 1993 unsmoothing; arXiv:2312.06531 spatial conformal; Quintos quantile equity; arXiv:2611.27009 Fair Property Tax debias weights, item fair-tax-debias) - 2026-12-12
 # harvestwright: paper lo-vei-ci https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf (IAAO 2026 Appendix E step 6, VEI confidence interval) - 2026-12-12
 # harvestwright: paper 1905.03222 https://arxiv.org/abs/1905.03222 (Romano, Patterson and Candes, Conformalized Quantile Regression) - 2026-12-12
