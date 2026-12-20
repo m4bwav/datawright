@@ -1201,6 +1201,80 @@ def cmd_corr(a) -> int:
     return 1 if r["high"] else 0
 
 
+# harvestwright: paper W1974148837 (Non-linearity in race and FHA mortgage lending, Atlanta 1994) - 2026-12-20
+def bins(rows: list[dict], x: str, y: str, n_bins: int = 10, min_rows: int = 30, by: str | None = None) -> dict:
+    """Mean of Y (a rate when Y is 0/1) per quantile bin of X, with 95% intervals, beside the straight-line
+    slope. A reversal is a pair of bins whose step runs against the overall slope with intervals that do not
+    overlap: the shape a linear term hides (lending fell then rose again as neighbourhood share grew)."""
+    groups: dict = {}
+    for r in rows:
+        xv, yv = num(r.get(x)), num(r.get(y))
+        if xv is None or yv is None:
+            continue
+        groups.setdefault(str(r.get(by, "")).strip() if by else "all", []).append((xv, yv))
+    out = {}
+    for g, pts in sorted(groups.items()):
+        pts.sort()
+        ys = [v for _, v in pts]
+        binary = set(ys) <= {0.0, 1.0}
+        k = max(1, min(n_bins, len(pts) // max(min_rows, 1)))
+        cells = []
+        for i in range(k):
+            chunk = pts[i * len(pts) // k:(i + 1) * len(pts) // k]
+            m = len(chunk)
+            mean = sum(v for _, v in chunk) / m
+            if binary:  # Wilson score interval
+                z, c = 1.96, 1.96 ** 2
+                mid = (mean + c / (2 * m)) / (1 + c / m)
+                half = z * math.sqrt(mean * (1 - mean) / m + c / (4 * m * m)) / (1 + c / m)
+                lo, hi = mid - half, mid + half
+            else:
+                sd = math.sqrt(sum((v - mean) ** 2 for _, v in chunk) / (m - 1)) if m > 1 else 0.0
+                lo, hi = mean - 1.96 * sd / math.sqrt(m), mean + 1.96 * sd / math.sqrt(m)
+            cells.append({"x_lo": chunk[0][0], "x_hi": chunk[-1][0], "n": m, "mean": mean, "lo": lo, "hi": hi})
+        n = len(pts)
+        mx, my = sum(a for a, _ in pts) / n, sum(ys) / n
+        sxx = sum((a - mx) ** 2 for a, _ in pts)
+        slope = sum((a - mx) * (b - my) for a, b in pts) / sxx if sxx else 0.0
+        sign = 1 if slope > 0 else -1 if slope < 0 else 0
+        rev = []
+        for i in range(len(cells)):  # any later bin clearly against the slope's direction from an earlier one
+            for j in range(i + 1, len(cells)):
+                a, b = cells[i], cells[j]
+                if sign >= 0 and b["hi"] < a["lo"] or sign <= 0 and b["lo"] > a["hi"]:
+                    rev.append((i, j))
+        best = max(range(len(cells)), key=lambda i: cells[i]["mean"]) if cells else None
+        worst = min(range(len(cells)), key=lambda i: cells[i]["mean"]) if cells else None
+        out[g] = {"n": n, "binary": binary, "slope": slope, "bins": cells, "reversals": rev[:10],
+                  "reversal_count": len(rev), "peak_bin": best, "trough_bin": worst,
+                  "thin": k < n_bins}
+    return {"x": x, "y": y, "by": by, "groups": out}
+
+
+def cmd_bins(a) -> int:
+    r = bins(load(a.file), a.x, a.y, a.bins, a.min_rows, a.by)
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 1 if any(g["reversal_count"] for g in r["groups"].values()) else 0
+    bad = 0
+    for g, d in r["groups"].items():
+        what = "rate" if d["binary"] else "mean"
+        print(f"{(g + ': ') if a.by else ''}{a.y} {what} by {len(d['bins'])} quantile bins of {a.x} "
+              f"(n {d['n']}); straight-line slope {d['slope']:+.4g} per unit")
+        for i, c in enumerate(d["bins"]):
+            print(f"  {c['x_lo']:>10.4g} .. {c['x_hi']:<10.4g} n {c['n']:>5}  {c['mean']:.4g} [{c['lo']:.4g}, {c['hi']:.4g}]"
+                  + ("  peak" if i == d["peak_bin"] else "  trough" if i == d["trough_bin"] else ""))
+        if d["thin"]:
+            print(f"  warn fewer than {a.bins} bins: under {a.min_rows} rows a bin")
+        if d["reversal_count"]:
+            bad += 1
+            i, j = d["reversals"][0]
+            print(f"  warn {d['reversal_count']} bin pairs run against the slope with non-overlapping 95% intervals "
+                  f"(e.g. bin {i + 1} vs {j + 1}): a single linear term misstates this; model the shape "
+                  f"(splines, bins, trees) or report it by segment")
+    return 1 if bad else 0
+
+
 def range_check(train: list[dict], new: list[dict], cols: list[str] | None = None,
                 key: list[str] | None = None, show: int = 5) -> dict:
     cols = cols or [c for c in (train[0] if train else {}) if new and c in new[0] and c not in (key or [])]
@@ -3090,6 +3164,14 @@ def main(argv=None) -> int:
     o.add_argument("--perm", type=int, default=0, help="permutations for a p-value per pair")
     o.add_argument("--seed", type=int, default=0)
     o.add_argument("--json", action="store_true")
+    bn = sub.add_parser("bins", help="mean or rate of Y per quantile bin of X: shape a straight line hides")
+    bn.add_argument("file")
+    bn.add_argument("--x", required=True)
+    bn.add_argument("--y", required=True)
+    bn.add_argument("--bins", type=int, default=10)
+    bn.add_argument("--min-rows", type=int, default=30, help="fewest rows a bin")
+    bn.add_argument("--by", help="one table per value of this column (loan type, county)")
+    bn.add_argument("--json", action="store_true")
     n = sub.add_parser("range", help="NEW rows outside TRAIN's numeric range or categories")
     n.add_argument("train"); n.add_argument("new")
     n.add_argument("--cols")
@@ -3251,7 +3333,7 @@ def main(argv=None) -> int:
         return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check,
                 "schema-diff": cmd_schema_diff,
                 "groups": cmd_groups, "join": cmd_join, "compare": cmd_compare,
-                "series": cmd_series, "corr": cmd_corr, "range": cmd_range,
+                "series": cmd_series, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
