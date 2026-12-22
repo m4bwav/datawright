@@ -1,6 +1,6 @@
 # Bulk public snapshots: mirror, cut, count, search
 
-For dumps of tens to hundreds of GB of Parquet on S3 or HTTP. OpenAlex (papers, CC0) is the worked example. Numbers were measured on one desktop in December 2026. Back to [SKILL.md](../SKILL.md); the lessons behind this page are L-009 to L-015 in [LEARNINGS.md](../LEARNINGS.md).
+For dumps of tens to hundreds of GB of Parquet on S3 or HTTP. OpenAlex (papers, CC0) is the worked example. Numbers were measured on one desktop in December 2026. Back to [SKILL.md](../SKILL.md); the lessons behind this page are L-009 to L-015 and L-018 in [LEARNINGS.md](../LEARNINGS.md).
 
 ## Mirror it, do not query it remotely
 
@@ -23,10 +23,19 @@ Reading the two newest OpenAlex partitions (79 GB) from a hard drive took 885 s.
 - The move belongs inside the script, after its last step, and a wrapper writes FAILED on a non-zero exit. A shell loop that printed "moved" after every pass hid two passes of three that had died.
 - Before anything reads the result, compare its row count with a count made another way.
 
+## Out of memory: two messages, two causes
+
+- A message that ends in how much of the limit is used is DuckDB's own `memory_limit`: `could not allocate block of size 256.0 KiB (381.3 MiB/381.4 MiB used)`, or `failed to allocate data of size 16.0 MiB (272.9 MiB/286.1 MiB used)`. Raise it, lower `threads`, or set a `temp_directory` to spill to.
+- `Out of Memory Error: Allocation failure` is the operating system with nothing left to give, mostly because other programs took it. On Linux the process may be `Killed` instead.
+
+Both were reproduced on 2.0.1 by capping the limit, then the process. The second needs a wait, not a setting. A pass of 101 batches died on it at batch 34, and five minutes later 42 GB were free. So a long pass closes the connection, waits three minutes, deletes the batch's half-written files, tries again, and gives up after the fourth failure in a row. A `memory_limit` below what is left, with a `temp_directory`, spilled and got through under the same cap; but on a shared machine what is left changes.
+
 ## Know what you are counting
 
 - Count by record type first. Of the 2,196,337 OpenAlex records dated October 2026, 1,842,761 (84%) are datasets; articles, preprints and conference papers together are about 270,000.
 - Look at the dates. 45,761 of 282,491 October papers (16%) are dated the 1st, five times a normal day's share, because a date known only to the month is stored that way. `DW profile` warns about this. When the source says how precise a date is, use that. OpenAlex's `publication_date_precision` said `month` for 8 of 12 sampled papers dated the 1st, and `day` for all 12 dated the 15th.
+- Zenodo gives a deposit one number for all its versions and another for each version. In 27,164 October 2026 records of OpenAlex with a direct file link, `doi` held the first and the link the second: one higher in 89%, higher by more, so a later version, in 11%. Match a Zenodo paper with another list by title too, never by number alone.
+- A name is not a person. Pairs of papers from one month with the same first-author name (names on up to 12 papers), sampled in two months and checked against OpenAlex's own author ids, were one person in 60 of 64 pairs that share an institution, 55 of 62 where neither record names one, 18 of 64 where only one does, 1 of 64 with different institutions. Keep the first two kinds.
 
 ## One bad row aborts a whole COPY
 
@@ -45,11 +54,17 @@ It lost 1 of 14,220 and 1 of 2,507 rows on the two batches that had crashed. On 
 
 From Python, DuckDB 2.0 hands out results differently (tested on 2.0.1). `duckdb.sql(q).fetchone()` is gone; use `con.execute(q).fetchall()`. After a `con.execute(q).fetchone()`, `con.sql()` on the same connection fails with `Resource In Use` until that result is read to the end.
 
+Pass a list of names as one parameter: `con.execute("select ... where name in (select unnest(?))", [names])` took 0.07 s for 100,000 names. Give it a list, not a set, and take `None` out before a `not in`: one `None` there returns no rows at all. A tuple pasted into the query text (`f"... in {names}"`) works until a name holds an apostrophe. Python then prints that name in double quotes and SQL reads it as a column: an error, or a wrong count if a column has that name. Filling a table with `executemany` is safe but slow (20,000 names took 4 s).
+
 ## Papers newer than the dump
 
 The OpenAlex list endpoint costs $0.0001 per page of 100. One cursor per publication day, six days at once, brought 282,491 papers in 2,802 pages for $0.28 in about six minutes. Drop ids the mirror already has. It refused `group_by=publication_date`, `select=authors_count`, and `from_created_date` without a paid plan (403).
 
+One record costs nothing, by OpenAlex id or by DOI (`/works/doi:10.7717/peerj.4375`); a page of a search costs $0.001 (header `X-RateLimit-Cost-USD`, checked 2026-12-22). Without an API key the free budget is $0.10 a day for everyone on the IP address, and 429 names the time it resets; a key is free and has its own. With `?select=open_access,locations` a record lists every copy OpenAlex knows, and `open_access.any_repository_has_fulltext` says whether a repository holds a free one, even when `oa_status` does not show it. Ask it before you call a paper closed.
+
 ## Find rows by meaning
+
+Once a few good papers are found, look at what else their first authors wrote. Read the names of your picks first, filter the month by them (`first_author in (select unnest(?))`), then keep the rows that share an institution with the pick or where neither names one: 0.1 s over 300,000 to 400,000 papers. Never join name to name across the whole month: one depositor with 6,198 papers in it made that 17 s. In one search the authors of the picks turned up four papers that 461 topic queries had missed.
 
 `dw.py` does not read Parquet, so write the text columns out once, then ask:
 

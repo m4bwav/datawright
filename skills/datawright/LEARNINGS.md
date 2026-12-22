@@ -6,6 +6,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-018 · 2026-12-22 · DuckDB's "Allocation failure" is the machine, not your memory_limit
+- Trigger: 2026-12-22, cutting a mirror into monthly files: a pass of 101 batches died at batch 34 with `Out of Memory Error: Allocation failure`; five minutes later 42 GB were free.
+- Hypothesis: both cases raise the same `OutOfMemoryException`, so it reads as one's own limit. Only the text tells them apart: the limit's message (`could not allocate block of size`, `failed to allocate data of size`) ends in how much of the limit is used.
+- Rule: on `Allocation failure` close the connection, wait three minutes, delete the batch's half-written files and try again, four times at most. Change `memory_limit` only for the message that shows used and total.
+- Evidence: both messages reproduced twice on DuckDB 2.0.1, by two sessions (limit 400 and 300 MB; process capped at 1.5 and 1.2 GB, where a 600 MB limit with a `temp_directory` finished); a planted failure in the cutting script cost one wait, four in a row ended the pass; references/bulk-snapshots.md
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-22
+
 ### L-017 · 2026-12-22 · A test on the same neighbours the correction used passes by itself
 - Trigger: 2026-12-22, after `hedonic --area` subtracted each home's neighbours' median error, Moran's I found no location in any of 72 runs (36 township-years, with and without neighbourhood codes), also in the twelve where the step did not price unseen homes better. With errors shuffled between homes, so no location at all, the index still fell, from 0.002 to -0.065.
 - Hypothesis: the correction removes exactly what the test looks for, namely likeness between near homes, whether or not it was signal.
