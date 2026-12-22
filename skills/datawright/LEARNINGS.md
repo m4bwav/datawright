@@ -6,6 +6,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-016 · 2026-12-22 · A weight of one over a fitted variance needs a floor tied to the average, not to the smallest value
+- Trigger: 2026-12-22, printing standard errors for `repeat --weighted` on real sales gave errors of 100% and more. The fitted variance had crossed zero, and the floor was the smallest squared residual, close to zero: 3 of 2,295 pairs held all the weight. The index itself had looked normal.
+- Hypothesis: a straight line through squared residuals can go below zero at either end, and a near-zero floor turns that into a near-infinite weight. Synthetic tests never showed it, because they were built with the slope the method expects.
+- Rule: floor a fitted variance at a share of its mean (a tenth here) and check the largest weight against the median. Test a weighted fit on real data, or with the slope reversed. Print the error next to the estimate: it shows a fault the estimate hides.
+- Evidence: Cook County IL parcel sales, split halves of the homes; C-20261222-2
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-22
+
 ### L-013 · 2026-12-20 · OpenAlex misses most US dissertations: ask for the school, then read the department's PhD alumni list
 - Trigger: 2026-12-20, a person's 2011 classics PhD: a full scan of 1,563 name matches in the OpenAlex works mirror and the live API found nothing; the department's alumni web page listed the name, dissertation title, year and advisor at once.
 - Hypothesis: theses reach OpenAlex only through repositories that feed it; ProQuest-only theses are absent, so an empty result says nothing about whether the work exists.

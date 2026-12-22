@@ -6,6 +6,15 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261222-2 · 2026-12-22 · 0.22.0: repeat prints the error of every change, its weights get a floor, unsmooth tells noise from smoothing
+because: R-20261222-1, L-016
+files: scripts/dw.py (repeat_index, repeat, lag1, unsmooth, help texts of sim and calibrate), SKILL.md (repeat and unsmooth lines), tests/test_dw.py (five tests)
+`repeat` gave index values with no error, so a quarter's jump could not be told from chance. Each change now has its standard error from the regression, and a closing line says what share of the swing between periods is that error. New JSON fields: `change`, `change_se`, `noise_share`. Exit codes are unchanged.
+Fixed: `repeat --weighted` could hand nearly all weight to a few pairs. It expects long gaps to be the noisy ones; where quick resales are noisier, the fitted variance falls below zero at long gaps. In a sample of 1,500 real homes, 3 of 2,295 pairs held all of it. No pair can now weigh more than ten times the average. Indexes built with `--weighted` can change; rebuild any you kept.
+`unsmooth` stopped with a bare error when returns undo each other. It now says that this is random error, gives its size, and still exits 2.
+`dw.py --help` printed a Python dictionary for `sim` and `calibrate` (a bare percent sign).
+Measured on Cook County IL sales, four townships, two random halves of the homes against each other: the true gap was within two printed errors 89 to 96% of the time. With the floor, the halves of a held-out township disagreed by 12.0% on a quarter's change, against 13.7% before and 12.2% with no weights.
+
 ### C-20261220-2 · 2026-12-20 · 0.21.0: dw.py bins, split-by-unit and forecasting baselines
 because: harvest of the AI x real estate x Atlanta OpenAlex subset (technique-harvest log 2026-12-20-atl-papers-mined)
 files: scripts/dw.py (bins), SKILL.md (Step 4b), tests/test_dw.py (test_bins_flags_rise_then_fall_a_slope_hides), README.md

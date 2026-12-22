@@ -1,5 +1,7 @@
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 # harvestwright: paper atl-fha-race-nn https://doi.org/10.1108/03074350010766503 (Non-linearity in race and FHA mortgage lending, dw.py bins) - 2026-12-20
+import contextlib
+import io
 import random
 import json
 import math
@@ -883,6 +885,93 @@ class CqrRepeatTests(unittest.TestCase):
             self.assertAlmostEqual(got, want, places=6)
         self.assertIn("error", dw.repeat_index([(1, "2024-01-01", 5), (1, "2024-04-01", 6),
                                                 (2, "2024-07-01", 5), (2, "2024-10-01", 6)], "quarter"))
+
+    @staticmethod
+    def market(rng, homes, error):
+        """A known log price path over 24 quarters and two sales of each home; error(years between) is each pair's noise."""
+        path = [0.0]
+        for _ in range(23):
+            path.append(path[-1] + rng.gauss(0.01, 0.02))
+        sales = []
+        for h in range(homes):
+            a, b = sorted(rng.sample(range(24), 2))
+            for q, e in ((a, 0.0), (b, rng.gauss(0, error((b - a) / 4)))):
+                sales.append((h, f"{2015 + q // 4}-{3 * (q % 4) + 1:02d}-01", 1000 * math.exp(path[q] + e)))
+        return path, sales
+
+    def ask(self, columns, rows, command, *more):
+        """Run one command on these rows; (exit code, printed text)."""
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
+            f = Path(d) / "f.csv"
+            f.write_text("\n".join([columns] + [",".join(str(v) for v in r) for r in rows]) + "\n", encoding="utf-8")
+            code = dw.main([command, str(f), *more])
+        return code, out.getvalue()
+
+    def test_repeat_index_errors_cover_the_truth(self):
+        """The true change should lie within two standard errors about 95% of the time, and the noise share should match."""
+        inside, total, said, true = 0, 0, [], []
+        for seed in range(12):
+            path, sales = self.market(random.Random(seed), 500, lambda years: 0.15)
+            r = dw.repeat_index(sales, "quarter")
+            step = [math.log(1 + v) for v in r["change"].values()]
+            miss = [a - (y - x) for a, x, y in zip(step, path, path[1:])]
+            inside += sum(abs(e) < 2 * se for e, se in zip(miss, r["change_se"].values()))
+            total += len(miss)
+            said.append(r["noise_share"])
+            true.append(min(1, statistics.fmean([e * e for e in miss]) / statistics.variance(step)))
+        self.assertTrue(0.92 < inside / total < 0.98, inside / total)
+        self.assertAlmostEqual(statistics.fmean(said), statistics.fmean(true), delta=0.1)
+        steady = dw.repeat_index(self.market(random.Random(1), 500, lambda years: 0.001)[1], "quarter")
+        self.assertLess(steady["noise_share"], 0.01)
+
+    def test_weighted_index_is_not_run_by_a_few_pairs(self):
+        """Quick resales can be the noisy ones. The fitted variance then falls below zero for long gaps, which used to hand
+        a few pairs all of the weight."""
+        plain, weighted = [], []
+        for seed in range(6):
+            path, sales = self.market(random.Random(seed), 500, lambda years: 0.35 if years < 2 else 0.03)
+            for out, w in ((plain, False), (weighted, True)):
+                r = dw.repeat_index(sales, "quarter", w)
+                out += [math.log(1 + v) - (y - x) for v, x, y in zip(r["change"].values(), path, path[1:])]
+                self.assertLess(max(r["change_se"].values()), 0.2)
+        rms = lambda e: math.sqrt(statistics.fmean([v * v for v in e]))
+        self.assertLess(rms(weighted), rms(plain))
+
+    def test_repeat_says_when_changes_are_mostly_error(self):
+        for noise, flagged in ((0.3, range(8, 11)), (0.001, range(1))):  # of ten markets
+            marks = 0
+            for seed in range(10):
+                _, sales = self.market(random.Random(seed), 500, lambda years: noise)
+                code, out = self.ask("id,date,price", sales, "repeat", "--id", "id", "--date", "date", "--price", "price")
+                self.assertEqual(code, 0)
+                self.assertIn("of the swing between periods is estimation error", out)
+                marks += "! about" in out
+            self.assertIn(marks, flagged)
+
+    def test_unsmooth_tells_noise_from_smoothing(self):
+        rng = random.Random(4)
+        level, seen = 0.0, [0.0]
+        for _ in range(80):
+            level += rng.gauss(0.01, 0.01)
+            seen.append(level + rng.gauss(0, 0.03))
+        noisy = [(b - a,) for a, b in zip(seen, seen[1:])]
+        code, out = self.ask("ret", noisy, "unsmooth", "--col", "ret")
+        self.assertEqual(code, 2)
+        self.assertIn("undo each other", out)
+        r = json.loads(self.ask("ret", noisy, "unsmooth", "--col", "ret", "--json")[1])
+        self.assertEqual((r["finding"], r["a"]), ("noise", None))
+        self.assertAlmostEqual(r["level_error"], 0.03, delta=0.007)
+        self.assertLess(r["sd_without_error"], r["sd"] / 2)
+        calm = [(rng.gauss(0, 0.02) + (0.002 if i % 2 else -0.002),) for i in range(60)]
+        code, out = self.ask("ret", calm, "unsmooth", "--col", "ret", "--json")
+        self.assertEqual((code, json.loads(out)["finding"]), (2, "no smoothing"))
+        self.assertEqual(self.ask("ret", noisy, "unsmooth", "--col", "ret", "--a", "0.3")[0], 0)  # a given weight still filters
+
+    def test_help_lists_every_command_in_words(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit):
+            dw.main(["--help"])
+        self.assertNotIn("option_strings", out.getvalue())
+        self.assertEqual(out.getvalue().count("90% ranges"), 2)
 
 
 class IndexTests(unittest.TestCase):
