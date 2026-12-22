@@ -128,3 +128,12 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Sources: Rey, Arribas-Bel and Wolf, Geographic Data Science with Python, 2023, ch. 7, 11 and 12; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv (sales), https://datacatalog.cookcountyil.gov/resource/x54s-btds (building facts), https://datacatalog.cookcountyil.gov/resource/pabr-t5kh (coordinates and codes), all read 2026-12-22
 - Magnitude: minor
 - Applied: C-20261222-3
+
+### R-20261222-5 · 2026-12-22 · A city price index from its areas, weighted by what stands there
+- Summary: A pooled repeat-sales index weighs each area by its sales, so it drifts from the market it is meant to stand for whenever areas gain at different rates and trade at different rates; both must hold. Remedy: an index per area, then a weighted mean of the areas' changes with weights chosen for the question (homes, value, loans, people). For thin areas, at each step an area with fewer than 40 pairs touching either period joins the nearest one by centre until the group has enough, and its index uses all of the group's sales. The authors tried 25 and 100 with like results.
+- Checked on real sales, yearly, single homes, after the paper's three filters. Tuning, Connecticut 2007 to 2025, 169 towns weighted by homes: median error on held-out homes 0.0921 pooled, 0.0931 by area (no gain: towns moved together); after removing four in five homes in the slower half of towns the pooled index moved by 0.0103 on average, the total by size by 0.0034. Held out, Cook County IL 2007 to 2025, 846 neighbourhoods: 0.1767 against 0.1466, and 0.0254 against 0.0070.
+- Limits: a thin area far from any like it still joins its nearest, and the printed error does not cover that. In a made-up city where a whole side had 25 sales a year, that side joined the other and the total read 0.62 where the truth was 0.35 in logs; `--min-half 10` put it right.
+- Track: subject
+- Sources: Contat and Larson, A flexible method of housing price index construction using repeat-sales aggregates, Real Estate Economics 2024, doi 10.1111/1540-6229.12474, read as FHFA Working Paper 21-01 (https://www.fhfa.gov/research/papers/wp2101); https://data.ct.gov/resource/5mzw-sjtu and 3udy-56vi; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv and nj4t-kc8j, all read 2026-12-22
+- Magnitude: minor
+- Applied: C-20261222-7
