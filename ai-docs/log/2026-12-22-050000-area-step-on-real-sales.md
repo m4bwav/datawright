@@ -8,4 +8,4 @@ How `hedonic --area` was measured, for the next change to it. All data is public
 4. First judge: `area.unseen` in the JSON, by township and year. Second judge, independent of the model: the rank correlation of the pricing error with the gain at the home's next sale 1 to 8 years later, less the township index and the neighbourhood's drift, warranty deeds only, gains within a factor of two.
 5. Standard errors: draw whole neighbourhoods with replacement 300 times and compare the spread of each coefficient with the printed error.
 
-Townships used so far: 21 and 31 to choose the recipe, 71 held out.
+Townships used so far: 21 and 31 to choose the recipe, 71 held out, 17 and 39 for the second session's check. That session also ran the California housing file (block groups of the 1990 census, rows at the 500,001 cap dropped): log income, age, rooms per person, bedrooms per room and people per household, 19,448 rows, 31 seconds.

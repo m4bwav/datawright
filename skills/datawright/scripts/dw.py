@@ -2866,7 +2866,8 @@ def hedonic(rows, target, xs, cats=(), lat=None, lon=None, k=8, perms=499, seed=
         vals = [num(r.get(c)) for c in xs]
         cv = [str(r.get(c, "")).strip() for c in cats]
         pt = (num(r.get(lat)), num(r.get(lon))) if lat else None
-        if t is None or t <= 0 or any(v is None for v in vals) or any(not v for v in cv) or (pt and None in pt):
+        if t is None or t <= 0 or any(v is None for v in vals) or any(not v for v in cv) or (
+                pt and (None in pt or abs(pt[0]) > 90 or abs(pt[1]) > 360)):
             skipped += 1
             continue
         X.append([1.0] + vals + [1.0 if v == lv else 0.0 for c, v in zip(cats, cv) for lv in levels[c][1:]])
@@ -2926,6 +2927,13 @@ def cmd_hedonic(a) -> int:
         raise ValueError("--area needs --lat and --lon")
     if a.area and a.area < 2:
         raise ValueError("--area must be 2 or more neighbours")
+    gone = [c for c in (a.target, *xs, *cats, a.lat, a.lon, a.key) if c and rows and not any(c in r for r in rows)]
+    if gone:
+        raise ValueError(f"no column {', '.join(gone)}")
+    if a.k < 1:
+        raise ValueError("--k must be 1 or more neighbours")
+    if a.lat and a.perms < 20:
+        raise ValueError("--perms must be 20 or more: with fewer the p-value cannot fall below 0.05, so the test always passes")
     h = hedonic(rows, a.target, xs, cats, a.lat, a.lon, a.k, a.perms, a.seed, a.area, a.key)
     pairs, shift = h.pop("rows", []), h.pop("area_error", None)
     if a.out and pairs:
@@ -2948,7 +2956,7 @@ def cmd_hedonic(a) -> int:
     if a.json:
         print(json.dumps(h, indent=2))
         return 2 if "error" in h else 1 if flag else 0
-    print(f"log({a.target}) on {len(h['terms']) - 1} terms: {h['n']} rows ({h['skipped']} skipped for blanks)")
+    print(f"log({a.target}) on {len(h['terms']) - 1} terms: {h['n']} rows ({h['skipped']} skipped: blank or impossible values)")
     if "error" in h:
         print(f"  ! {h['error']}")
         return 2

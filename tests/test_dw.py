@@ -892,6 +892,15 @@ class CqrRepeatTests(unittest.TestCase):
             code, text = run([dict(r, id="same") for r in rows], *at, "--area")
             self.assertEqual(code, 2)
             self.assertIn("must name one home", text)
+            for more, why in ((["--k", "0"], "--k must be 1 or more"), (["--perms", "0"], "--perms must be 20 or more"), (["--perms", "-5"], "--perms must be"),
+                              (["--key", "nope"], "no column nope"), (["--x", "size,typo", "--cat", "wal"], "no column typo, wal")):
+                code, text = run(rows, *at, *more)
+                self.assertEqual(code, 2, text)
+                self.assertIn(why, text)
+            for wrong in ({"lat": "1e300"}, {"lat": 500}, {"lon": 1e6}):  # one impossible place costs one row, not the run
+                code, text = run([dict(rows[0], **wrong), *rows[1:]], *at, "--area")
+                self.assertEqual(code, 0, text)
+                self.assertIn("(1 skipped: blank or impossible values)", text)
 
     def test_unseen_check_does_not_credit_the_area_step_with_recentring(self):
         rng = random.Random(12)  # no location at all; skewed errors, so their median is not their mean

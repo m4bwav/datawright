@@ -14,6 +14,8 @@ Measured on Cook County IL sales, three townships, 2013 to 2024, one of them hel
 While location is in the errors, the printed standard errors are too small. Resampling whole neighbourhoods gave 1.5 to 2.7 times as much spread at the median of seven columns, and up to 6 times for age. With `--area` it was 1.05 to 1.18. The warning now says so.
 The location test also runs on the ranks of the errors, and the exit code follows the ranks: a few wild prices drown the plain index. With the codes in the model it flagged 17 of 24 years against 10; on shuffled errors both flagged 1 of 60.
 Neighbours are now searched in a grid: 5,000 homes in 0.4 seconds instead of 10, the same neighbours. A model with latitude and longitude as columns no longer overflows.
+Checked by a second session with its own least squares and folds. Two more townships (17 and 39): 21.5% to 18.9% and 17.5% to 16.4%, better in all 24 years; on top of the codes a draw, 11 of 24. California block groups of the 1990 census, 19,448 rows: 24.4% to 10.8%, its own figure 24.4% to 10.7%.
+Input checks from that session: a mistyped column is named instead of ending in "0 rows", `--k` below 1 and `--perms` below 20 are refused (with fewer than 20 the test can never fail), and a row with an impossible coordinate is skipped and counted.
 
 ### C-20261222-2 · 2026-12-22 · 0.23.0: repeat prints the error of every change, its weights get a floor, unsmooth tells noise from smoothing
 because: R-20261222-1, L-016
