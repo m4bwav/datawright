@@ -244,6 +244,9 @@ class GroupsJoinTests(unittest.TestCase):
         self.assertIn("repeat another row", warned(rows + rows))
         self.assertIn("broad to fine", warned([{**r, "one": "x"} for r in rows], ["city", "one"]))
         self.assertIn("empty level", warned([{**r, "area": ""} if i % 4 == 0 else r for i, r in enumerate(rows)]))
+        self.assertIn("empty level", warned([{**r, "area": float("nan")} if i % 4 == 0 else r for i, r in enumerate(rows)]))
+        self.assertIn("empty id", " ".join(dw.level([{**r, "id": ""} for r in rows], "v", lv, key=["id"])["warnings"]))
+        self.assertEqual(warned([{**r, None: ["z"]} for r in rows]), "")  # a csv row longer than its header
         self.assertIn("without a number", warned([{**r, "v": ["nan", "inf", "x"][i % 3]} if i < 9 else r for i, r in enumerate(rows)]))
         self.assertIn("typing errors", warned([{**r, "v": r["v"] * 1000} if i == 5 else r for i, r in enumerate(rows)]))
         self.assertIn("differ only by", warned([{**r, "area": f"{'0' * (i % 2)}{i % 5}"} for i, r in enumerate(rows)]))

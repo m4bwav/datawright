@@ -992,7 +992,7 @@ def level(rows: list[dict], value: str, levels: list[str], key: list[str] | None
             continue
         path = []
         for c in levels:  # a level counts within its parent, so one name under two parents is two groups
-            if is_null(r.get(c)):
+            if is_null(r.get(c)) or is_null(str(r[c])):  # a JSON NaN is empty too
                 blank += 1
                 break
             path.append(str(r[c]).strip())
@@ -1012,8 +1012,10 @@ def level(rows: list[dict], value: str, levels: list[str], key: list[str] | None
         warn.append(f"{len(rows) - n} rows without a number in {value!r} left out")
     if blank:
         warn.append(f"{blank} rows have an empty level: they use the levels above it")
+    if key and (lone := sum(k.startswith("\x1frow ") for *_, k in data)):
+        warn.append(f"{lone} rows have an empty {','.join(key)}: each counts as a unit of its own")
     if not key:
-        reps = len(rows) - len({json.dumps(r, sort_keys=True, default=str) for r in rows})
+        reps = len(rows) - len({repr(sorted(map(str, r.items()))) for r in rows})
         if reps:
             warn.append(f"{reps} rows repeat another row exactly: if they are one record twice, the finest level looks "
                         "better than it is; dedupe first or give --key")
