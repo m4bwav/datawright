@@ -30,14 +30,14 @@ The script needs [Python 3.10 or later](https://github.com/m4bwav/datawright/wik
 
 ### As a Python package
 
-The same script is published on PyPI as `datawright-py`, with no dependencies:
+Install the same script as the command `dw`, with no dependencies, straight from this repository. It is not on PyPI, so do not install a package of that name from there:
 
 ```
-pip install datawright-py
+pip install git+https://github.com/m4bwav/datawright
 dw diff old.csv new.csv --key id
 ```
 
-From Python: `from datawright_py import dw` and `dw.main(["profile", "data.csv"])`. The package is built from this repository on every release, so its version always matches the plugin's.
+From Python: `from datawright_py import dw` and `dw.main(["profile", "data.csv"])`. The package is built from this repository, so its version always matches the plugin's.
 
 ## Try it
 
