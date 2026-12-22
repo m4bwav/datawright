@@ -128,3 +128,14 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Sources: Rey, Arribas-Bel and Wolf, Geographic Data Science with Python, 2023, ch. 7, 11 and 12; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv (sales), https://datacatalog.cookcountyil.gov/resource/x54s-btds (building facts), https://datacatalog.cookcountyil.gov/resource/pabr-t5kh (coordinates and codes), all read 2026-12-22
 - Magnitude: minor
 - Applied: C-20261222-3
+
+### R-20261222-6 · 2026-12-22 · A price index from sales and one assessment roll
+- Summary: The sale price appraisal ratio method divides each sale price by the home's assessed value from one roll and follows the typical ratio over time. It uses single sales, which a repeat-sales index throws away, and is not revised when later sales arrive. In the Netherlands it moved less from month to month than the repeat-sales index and showed less upward bias. It cannot see renovations, and it is only as good as the roll (de Haan and others 2009, sections 10 and 11; the Eurostat handbook, 7.29 to 7.34). Clapp and Giaccotto 1992 compared assessed values with repeat sales; that paper is closed and was not read, only what later work says of it.
+- Ours differs: the median log ratio instead of the mean, because deeds hold wild prices, and an area's gap to the market shrinks by n / (n + 10).
+- Checked on public deeds, yearly, a fifth of the homes left out, median error of their log price change. Cook County IL 2010-25, 275 neighbourhoods, 2019 roll (used to choose the shrinkage; 5, 10 and 20 were within 0.002): `repeat` 0.174, `spar --by` 0.127. Philadelphia 2010-25, 321 tracts, 7,011 pairs, 2019 roll (held out, run once): `repeat` 0.193, `spar` 0.177, `spar --by` 0.152. With one home in ten: 0.196, 0.175, 0.170. With only the last sale of each home: median price by area 0.193, `spar --by` 0.158. The 2024 roll gave the same picture in both.
+- The standard error held the true change 93 to 96% of the time on made-up sales with one in ten wild. It covers the luck of which homes sold, not a bad roll.
+- Not built: joining rolls of different years into one index.
+- Track: subject
+- Sources: https://doi.org/10.1007/BF00174805 ; https://doi.org/10.3233/JEM-2009-0317 (open copy at repository.tudelft.nl); Handbook on Residential Property Prices Indices, Eurostat 2013, ch. 7; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv and uzyt-m557 ; https://phl.carto.com (rtt_summary, assessments, opa_properties_public), all read 2026-12-22
+- Magnitude: minor
+- Applied: C-20261222-8
