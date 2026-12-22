@@ -25,7 +25,7 @@ Reading the two newest OpenAlex partitions (79 GB) from a hard drive took 885 s.
 
 ## Out of memory: two messages, two causes
 
-- `could not allocate block of size 256.0 KiB (381.3 MiB/381.4 MiB used)` is DuckDB's own `memory_limit`. Raise it, lower `threads`, or set a `temp_directory` to spill to.
+- A message that ends in how much of the limit is used is DuckDB's own `memory_limit`: `could not allocate block of size 256.0 KiB (381.3 MiB/381.4 MiB used)`, or `failed to allocate data of size 16.0 MiB (272.9 MiB/286.1 MiB used)`. Raise it, lower `threads`, or set a `temp_directory` to spill to.
 - `Out of Memory Error: Allocation failure` is the operating system with nothing left to give, mostly because other programs took it. On Linux the process may be `Killed` instead.
 
 Both were reproduced on 2.0.1 by capping the limit, then the process. The second needs a wait, not a setting. A pass of 101 batches died on it at batch 34, and five minutes later 42 GB were free. So a long pass closes the connection, waits three minutes, deletes the batch's half-written files, tries again, and gives up after the fourth failure in a row. A `memory_limit` below what is left, with a `temp_directory`, spilled and got through under the same cap; but on a shared machine what is left changes.
@@ -60,11 +60,11 @@ Pass a list of names as one parameter: `con.execute("select ... where name in (s
 
 The OpenAlex list endpoint costs $0.0001 per page of 100. One cursor per publication day, six days at once, brought 282,491 papers in 2,802 pages for $0.28 in about six minutes. Drop ids the mirror already has. It refused `group_by=publication_date`, `select=authors_count`, and `from_created_date` without a paid plan (403).
 
-One record costs nothing, by OpenAlex id or by DOI (`/works/doi:10.7717/peerj.4375`); a page of a search costs $0.001 (header `X-RateLimit-Cost-USD`, checked 2026-12-22). With `?select=open_access,locations` it lists every copy OpenAlex knows, and `open_access.any_repository_has_fulltext` says whether a repository holds a free one, even when `oa_status` does not show it. Ask it before you call a paper closed.
+One record costs nothing, by OpenAlex id or by DOI (`/works/doi:10.7717/peerj.4375`); a page of a search costs $0.001 (header `X-RateLimit-Cost-USD`, checked 2026-12-22). Without an API key the free budget is $0.10 a day for everyone on the IP address, and 429 names the time it resets; a key is free and has its own. With `?select=open_access,locations` a record lists every copy OpenAlex knows, and `open_access.any_repository_has_fulltext` says whether a repository holds a free one, even when `oa_status` does not show it. Ask it before you call a paper closed.
 
 ## Find rows by meaning
 
-Once a few good papers are found, look at what else their first authors wrote: a self-join on the name, with `list_has_any` over the two institution lists, takes 0.3 s for a month of 359,512 papers. In one search it turned up four papers that 461 topic queries had missed.
+Once a few good papers are found, look at what else their first authors wrote. Read the names of your picks first, filter the month by them (`first_author in (select unnest(?))`), then keep the rows that share an institution with the pick or where neither names one: 0.1 s over 300,000 to 400,000 papers. Never join name to name across the whole month: one depositor with 6,198 papers in it made that 17 s. In one search the authors of the picks turned up four papers that 461 topic queries had missed.
 
 `dw.py` does not read Parquet, so write the text columns out once, then ask:
 

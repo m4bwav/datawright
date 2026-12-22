@@ -2726,10 +2726,11 @@ def _ols(X, y, w=None):
     A = [[0.0] * k for _ in range(k)]
     b = [0.0] * k
     for r, yi, wi in zip(X, y, w):
-        for i in range(k):
-            b[i] += wi * r[i] * yi
-            for j in range(i, k):
-                A[i][j] += wi * r[i] * r[j]
+        full = [(i, v) for i, v in enumerate(r) if v]  # most dummy columns are 0 in a row, and a 0 adds nothing
+        for at, (i, v) in enumerate(full):
+            b[i] += wi * v * yi
+            for j, u in full[at:]:
+                A[i][j] += wi * v * u
     for i in range(k):
         for j in range(i):
             A[i][j] = A[j][i]
@@ -2751,12 +2752,37 @@ def _km_xy(lat, lon, lat0):
     return lon * 111.32 * math.cos(math.radians(lat0)), lat * 110.57
 
 
-def knn(pts, k):
-    """k nearest neighbours of each point (brute force, fine to a few thousand rows)."""
+def knn(pts, k, own=None, keep=None):
+    """k nearest neighbours of each point, nearest first, searched in rings of grid cells that hold about k points each.
+    Rows with the same `own` value (one home sold twice) are never neighbours; `keep` marks the rows that may be one."""
+    pool = [j for j in range(len(pts)) if keep is None or keep[j]]
+    if not pool:
+        return [[] for _ in pts]
+    end = len(pool) // 20  # cells are sized on the middle 90%, so one wrong coordinate cannot put a whole town in one cell
+    w, h = (v[-1 - end] - v[end] for v in (sorted(pts[j][axis] for j in pool) for axis in (0, 1)))
+    cell = max(math.sqrt(w * h * k / len(pool)), max(w, h) * k / len(pool), 1e-9)
+    grid = {}
+    for j in pool:
+        grid.setdefault((int(pts[j][0] // cell), int(pts[j][1] // cell)), []).append(j)
     out = []
     for i, (x, y) in enumerate(pts):
-        d = sorted(((x - a) ** 2 + (y - b) ** 2, j) for j, (a, b) in enumerate(pts) if j != i)
-        out.append([j for _, j in d[:k]])
+        def add(js):
+            near.extend(((x - pts[j][0]) ** 2 + (y - pts[j][1]) ** 2, j) for j in js if j != i and (own is None or own[j] != own[i]))
+        gx, gy = int(x // cell), int(y // cell)
+        edge = min(x - gx * cell, (gx + 1) * cell - x, y - gy * cell, (gy + 1) * cell - y)
+        near, ring = [], 0
+        while len(near) < k or near[k - 1][0] >= max((ring - 1) * cell + edge, 0.0) ** 2:  # a cell further out may hold a nearer one
+            if (2 * ring + 1) ** 2 > 4 * len(grid) + 25:  # far from everything: looking at every point is cheaper
+                near = []
+                add(pool)
+                near.sort()
+                break
+            for a in range(-ring, ring + 1):
+                for b in range(-ring, ring + 1) if abs(a) == ring else (-ring, ring):
+                    add(grid.get((gx + a, gy + b), ()))
+            near.sort()
+            ring += 1
+        out.append([j for _, j in near[:k]])
     return out
 
 
@@ -2780,9 +2806,50 @@ def morans_i(vals, nbrs, perms=499, seed=0):
     return {"I": obs, "p": (hits + 1) / (perms + 1), "expected": -1 / (n - 1)}
 
 
-def hedonic(rows, target, xs, cats=(), lat=None, lon=None, k=8, perms=499, seed=0):
+def _area_fit(X, y, nx, nb, train=None):
+    """Errors with the area taken out: the model also sees the average of the neighbours' number columns (X[1..nx]), and
+    each row gives up its neighbours' median error. Rows outside `train` are only priced, never learned from.
+    Returns (columns averaged, fit, errors, area errors) or None if singular. From Rey, Arribas-Bel and Wolf, Geographic
+    Data Science with Python, ch. 11 (neighbours' attributes in the regression, errors against the neighbours' errors)."""
+    if not all(nb):
+        return None
+    train = range(len(y)) if train is None else train
+    near = [[sum(X[j][c] for j in nn) / len(nn) for nn in nb] for c in range(1, nx + 1)]
+    # a column that is about the place already (a distance, a zone's income) says nothing new as an area average
+    cols = [c for c in range(nx) if abs(pearson([r[c + 1] for r in X], near[c]) or 0.0) < 0.95 and min(near[c]) < max(near[c])]
+    XX = [r + [near[c][i] for c in cols] for i, r in enumerate(X)]
+    used = [c for c in range(len(XX[0])) if any(XX[i][c] for i in train)]  # a rare level can be missing from a fold
+    fit = _ols([[XX[i][c] for c in used] for i in train], [y[i] for i in train])
+    if fit is None:
+        return None
+    raw = [yi - sum(b * r[c] for b, c in zip(fit[0], used)) for r, yi in zip(XX, y)]
+    shift = [statistics.median(raw[j] for j in nn) for nn in nb]
+    return cols, fit, [e - s for e, s in zip(raw, shift)], shift
+
+
+def _unseen(X, y, nx, pts, own, area, seed, folds=5):
+    """How far off prices are for rows the model has not seen, without and with the area step. All sales of a home fall
+    in one fold, and neighbours come from the other folds only."""
+    fold = [int(split_bucket(str(i if own is None else own[i]), f"area{seed}") * folds) for i in range(len(y))]
+    miss = {"plain": [], "area": []}
+    for f in range(folds):
+        keep = [v != f for v in fold]
+        train, test = [i for i, v in enumerate(keep) if v], [i for i, v in enumerate(keep) if not v]
+        used = [c for c in range(len(X[0])) if any(X[i][c] for i in train)]
+        plain = _ols([[X[i][c] for c in used] for i in train], [y[i] for i in train])
+        near = _area_fit(X, y, nx, knn(pts, area, own, keep), train)
+        if not test or plain is None or near is None:
+            continue
+        mid = statistics.median(plain[1])  # errors average 0 but their median does not: without this the area step gets credit for it
+        miss["plain"] += [abs(y[i] - sum(b * X[i][c] for b, c in zip(plain[0], used)) - mid) for i in test]
+        miss["area"] += [abs(near[2][i]) for i in test]
+    return {name: {"median_error_pct": math.exp(statistics.median(m)) - 1, "rmse_log": math.sqrt(sum(v * v for v in m) / len(m)),
+                   "within_20pct": sum(v < math.log(1.2) for v in m) / len(m)} for name, m in miss.items() if m}
+
+
+def hedonic(rows, target, xs, cats=(), lat=None, lon=None, k=8, perms=499, seed=0, area=0, key=None):
     """Log-price hedonic regression (Rosen 1974): implicit price of each attribute and each row's pricing error;
-    with coordinates, Moran's I of the residuals says whether location is still in the errors."""
+    with coordinates, Moran's I of the residuals says whether location is still in the errors. area=K takes it out."""
     levels = {}
     for c in cats:
         cnt = {}
@@ -2799,7 +2866,8 @@ def hedonic(rows, target, xs, cats=(), lat=None, lon=None, k=8, perms=499, seed=
         vals = [num(r.get(c)) for c in xs]
         cv = [str(r.get(c, "")).strip() for c in cats]
         pt = (num(r.get(lat)), num(r.get(lon))) if lat else None
-        if t is None or t <= 0 or any(v is None for v in vals) or any(not v for v in cv) or (pt and None in pt):
+        if t is None or t <= 0 or any(v is None for v in vals) or any(not v for v in cv) or (
+                pt and (None in pt or abs(pt[0]) > 90 or abs(pt[1]) > 360)):
             skipped += 1
             continue
         X.append([1.0] + vals + [1.0 if v == lv else 0.0 for c, v in zip(cats, cv) for lv in levels[c][1:]])
@@ -2814,15 +2882,36 @@ def hedonic(rows, target, xs, cats=(), lat=None, lon=None, k=8, perms=499, seed=
         out["error"] = "columns are collinear (a dummy level always set, or one column a copy of another)"
         return out
     beta, res, se, r2 = fit
-    out["r2"] = r2
-    out["rmse_log"] = math.sqrt(sum(e * e for e in res) / len(res))
-    out["coef"] = {nm: {"b": b, "se": s, "pct_per_unit": math.exp(b) - 1} for nm, b, s in zip(names, beta, se)}
-    out["rows"] = [(r, e) for (r, _), e in zip(used, res)]
     if lat:
         lat0 = sum(p[0] for _, p in used) / len(used)
         pts = [_km_xy(p[0], p[1], lat0) for _, p in used]
-        out["moran"] = morans_i(res, knn(pts, min(k, len(pts) - 1)), perms, seed)
-        out["moran"]["k"] = min(k, len(pts) - 1)
+    if area:
+        if len(y) < 6 * area:
+            out["error"] = f"--area {area} needs at least {6 * area} usable rows, have {len(y)}"
+            return out
+        own = [str(r.get(key) or "").strip() or i for i, (r, _) in enumerate(used)] if key else None
+        nb = knn(pts, area, own)
+        near = _area_fit(X, y, len(xs), nb)
+        if near is None:
+            out["error"] = ("columns are collinear once the area averages are added" if all(nb) else
+                            f"--key {key} is the same for every row: it must name one home")
+            return out
+        cols, (beta, _, se, _), res, out["area_error"] = near
+        out["terms"] = names = names + [f"area {xs[c]}" for c in cols]
+        my = sum(y) / len(y)
+        sst = sum((v - my) ** 2 for v in y)
+        r2 = 1 - sum(e * e for e in res) / sst if sst else math.nan
+        out["area"] = {"k": area, "unseen": _unseen(X, y, len(xs), pts, own, area, seed)}
+    out["r2"] = r2
+    out["rmse_log"] = math.sqrt(sum(e * e for e in res) / len(res))
+    # with latitude and longitude as columns the intercept is a price at the equator, too large for a float
+    out["coef"] = {nm: {"b": b, "se": s, "pct_per_unit": math.expm1(b) if b < 700 else None} for nm, b, s in zip(names, beta, se)}
+    out["rows"] = [(r, e) for (r, _), e in zip(used, res)]
+    if lat:
+        near = knn(pts, min(k, len(pts) - 1))
+        out["moran"] = morans_i(res, near, perms, seed)
+        by_rank = morans_i(ranks(res), near, perms, seed)  # a few wild prices drown the raw index; ranks still see location
+        out["moran"].update(I_ranks=by_rank["I"], p_ranks=by_rank["p"], k=min(k, len(pts) - 1))
     return out
 
 
@@ -2834,25 +2923,40 @@ def cmd_hedonic(a) -> int:
         raise ValueError("give --x and/or --cat")
     if bool(a.lat) != bool(a.lon):
         raise ValueError("--lat and --lon go together")
-    h = hedonic(rows, a.target, xs, cats, a.lat, a.lon, a.k, a.perms, a.seed)
-    pairs = h.pop("rows", [])
+    if a.area and not a.lat:
+        raise ValueError("--area needs --lat and --lon")
+    if a.area and a.area < 2:
+        raise ValueError("--area must be 2 or more neighbours")
+    gone = [c for c in (a.target, *xs, *cats, a.lat, a.lon, a.key) if c and rows and not any(c in r for r in rows)]
+    if gone:
+        raise ValueError(f"no column {', '.join(gone)}")
+    if a.k < 1:
+        raise ValueError("--k must be 1 or more neighbours")
+    if a.lat and a.perms < 20:
+        raise ValueError("--perms must be 20 or more: with fewer the p-value cannot fall below 0.05, so the test always passes")
+    h = hedonic(rows, a.target, xs, cats, a.lat, a.lon, a.k, a.perms, a.seed, a.area, a.key)
+    pairs, shift = h.pop("rows", []), h.pop("area_error", None)
     if a.out and pairs:
         with open(a.out, "w", newline="", encoding="utf-8") as fh:
-            cols = list(pairs[0][0].keys()) + ["fitted", "pricing_error", "pricing_error_pct"]
+            cols = list(pairs[0][0].keys()) + ["fitted", "pricing_error", "pricing_error_pct"] + (["area_error"] if shift else [])
             wr = csv.DictWriter(fh, fieldnames=cols)
             wr.writeheader()
-            for r, e in pairs:
+            for i, (r, e) in enumerate(pairs):
                 t = num(r.get(a.target))
                 wr.writerow({**r, "fitted": round(t / math.exp(e), 2), "pricing_error": round(e, 5),
-                             "pricing_error_pct": round(math.exp(e) - 1, 5)})
+                             "pricing_error_pct": round(math.exp(e) - 1, 5), **({"area_error": round(shift[i], 5)} if shift else {})})
     low = sorted(pairs, key=lambda p: p[1])[:a.show]
     h["cheapest_for_attributes"] = [{"key": r.get(a.key) if a.key else None, "pricing_error_pct": math.exp(e) - 1}
                                     for r, e in low]
-    flag = "moran" in h and h["moran"]["p"] < 0.05
+    left = "moran" in h and h["moran"]["p_ranks"] < 0.05
+    seen = h.get("area", {}).get("unseen", {})
+    if len(seen) == 2:
+        h["area"]["helps"] = seen["area"]["median_error_pct"] < seen["plain"]["median_error_pct"]
+    flag = left or not h.get("area", {}).get("helps", True)
     if a.json:
         print(json.dumps(h, indent=2))
         return 2 if "error" in h else 1 if flag else 0
-    print(f"log({a.target}) on {len(h['terms']) - 1} terms: {h['n']} rows ({h['skipped']} skipped for blanks)")
+    print(f"log({a.target}) on {len(h['terms']) - 1} terms: {h['n']} rows ({h['skipped']} skipped: blank or impossible values)")
     if "error" in h:
         print(f"  ! {h['error']}")
         return 2
@@ -2861,19 +2965,32 @@ def cmd_hedonic(a) -> int:
         if nm == "intercept":
             continue
         t = c["b"] / c["se"] if c["se"] else math.nan
-        print(f"  {nm:24s} {c['pct_per_unit']:+8.2%} per unit  (b {c['b']:+.4f}, se {c['se']:.4f}, t {t:+.1f})")
+        print(f"  {nm:24s} {math.inf if c['pct_per_unit'] is None else c['pct_per_unit']:+8.2%} per unit  (b {c['b']:+.4f}, se {c['se']:.4f}, t {t:+.1f})")
     print("  implicit prices hold the other columns fixed; correlated columns share credit, so read them together")
+    if a.area:
+        print(f"  'area' terms are averages of the {a.area} nearest rows; each error is also taken against their median error")
     if low:
-        print(f"  lowest prices for their attributes (pricing error), first {len(low)}:")
+        print(f"  lowest prices for their attributes{' and area' if a.area else ''} (pricing error), first {len(low)}:")
         for d in h["cheapest_for_attributes"]:
             print(f"    {d['key'] if d['key'] is not None else '-'}  {d['pricing_error_pct']:+.1%}")
     if "moran" in h:
         m = h["moran"]
-        print(f"  Moran's I of residuals {m['I']:+.3f} (expected {m['expected']:+.3f}, {m['k']} nearest, permutation p {m['p']:.3f})")
-        if flag:
-            print("  ! location is still in the errors: add location columns (zone, distance), or fit a second stage on"
-                  " the residuals (a smooth surface over coordinates or a spatial model) and re-check; until then a"
-                  " low pricing error may only mean a cheaper area")
+        print(f"  Moran's I of residuals {m['I']:+.3f} (expected {m['expected']:+.3f}, {m['k']} nearest, permutation p {m['p']:.3f});"
+              f" of their ranks {m['I_ranks']:+.3f} (p {m['p_ranks']:.3f})")
+        if left:
+            print("  ! some location is left in the errors: a neighbourhood or zone column in --cat may take out more" if a.area else
+                  "  ! location is still in the errors, so a low pricing error may only mean a cheaper area, and the standard errors above"
+                  " are too small: run again with --area, and with a neighbourhood or zone column in --cat if there is one")
+        elif a.area:
+            print("  after the area step this test passes almost by itself; what counts is the next line")
+    if len(seen) == 2:
+        p, q = seen["plain"], seen["area"]
+        print(f"  rows the model has not seen are off by {p['median_error_pct']:.1%} without the area step and {q['median_error_pct']:.1%}"
+              f" with it (median); {p['within_20pct']:.0%} and {q['within_20pct']:.0%} land within 20%")
+        if not h["area"]["helps"]:
+            print("  ! the area step does not help here: leave --area out, the plain list is as good")
+    elif a.area:
+        print("  ! no check on rows the model has not seen: columns are collinear in every part of the data")
     return 1 if flag else 0
 
 
@@ -3638,9 +3755,11 @@ def main(argv=None) -> int:
     hd.add_argument("--target", required=True, help="sale price column")
     hd.add_argument("--x", help="numeric attribute columns, comma separated (log them first if skewed)")
     hd.add_argument("--cat", help="category columns, comma separated; the most common level is the base")
-    hd.add_argument("--key", help="id column for the underpriced list")
+    hd.add_argument("--key", help="id column for the underpriced list; with --area use the home's id, so its other sales are not its neighbours")
     hd.add_argument("--lat"); hd.add_argument("--lon")
     hd.add_argument("--k", type=int, default=8, help="nearest neighbours for Moran's I")
+    hd.add_argument("--area", type=int, nargs="?", const=16, default=0, metavar="K",
+                    help="take the area out of the pricing errors, using the K nearest rows (16 if no number is given)")
     hd.add_argument("--perms", type=int, default=499)
     hd.add_argument("--seed", type=int, default=0)
     hd.add_argument("--show", type=int, default=10)
