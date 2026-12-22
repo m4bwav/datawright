@@ -1101,6 +1101,61 @@ class CqrRepeatTests(unittest.TestCase):
         self.assertNotIn("option_strings", out.getvalue())
         self.assertEqual(out.getvalue().count("90% ranges"), 2)
 
+    def spar_rows(self, sd=0.2, seed=4):
+        """Sales of 2019-21 in two areas: values 20% under the market in b, prices up 10% a year in a and 20% in b."""
+        rng = random.Random(seed)
+        rows = []
+        for year in (2019, 2020, 2021):
+            for i in range(300):
+                area, value = "ab"[i % 2], round(rng.lognormvariate(12 + 0.4 * (year - 2019), 0.5))  # dearer homes sell later
+                g = (0.1 if area == "a" else 0.2) * (year - 2019) + (0.2 if area == "b" else 0.0)
+                rows.append((f"{year}-{i}", f"{year}-{i % 12 + 1:02d}-15", round(value * math.exp(g + rng.gauss(0, sd))), value, area))
+        return rows
+
+    def test_spar_finds_the_trend_of_each_area_without_repeat_sales(self):
+        args = ("spar", "--price", "price", "--value", "av", "--date", "date", "--id", "id", "--by", "area", "--json")
+        code, out = self.ask("id,date,price,av,area", self.spar_rows(), *args)
+        r = json.loads(out)
+        self.assertEqual((code, r["periods"]), (0, ["2019", "2020", "2021"]))
+        self.assertAlmostEqual(math.log(r["index"]["2021"] / 100), 0.3, delta=0.06)  # the median price rose by about 1.1
+        self.assertAlmostEqual(math.log(r["areas"]["a"]["index"]["2021"] / 100), 0.2, delta=0.06)
+        self.assertAlmostEqual(math.log(r["areas"]["b"]["index"]["2021"] / 100), 0.4, delta=0.06)
+
+    def test_spar_refuses_two_rolls_and_flags_values_set_from_prices(self):
+        args = ("spar", "--price", "price", "--value", "av", "--date", "date", "--id", "id")
+        two = [(f"h{i}", f"{y}-01-01", 100000 + 9 * i, 100000 + 20000 * (y - 2020)) for i in range(30) for y in (2020, 2021)]
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.ask("id,date,price,av", two, *args)[0], 2)
+        self.assertIn("more than one assessed value", err.getvalue())
+        chased = [(f"{y}-{i}", f"{y}-01-01", 90000 + 777 * i + 5000 * (y - 2020), 90000 + 777 * i + 5000 * (y - 2020)) for i in range(30) for y in (2020, 2021)]
+        code, out = self.ask("id,date,price,av", chased, *args)
+        self.assertEqual(code, 1)
+        self.assertIn("set from the sale prices", out)
+        exact = [(i, d, round(p * (1.1 if d > "2021" else 1), 2), v) for i, d, p, v in chased]  # no noise, but the ratio moves
+        self.assertEqual(self.ask("id,date,price,av", exact, *args)[0], 0)
+
+    def test_spar_odd_rows(self):
+        cols, rows = "id,date,price,av,area", self.spar_rows()
+        args = ("spar", "--price", "price", "--value", "av", "--date", "date", "--id", "id", "--by", "area", "--json")
+        clean = json.loads(self.ask(cols, rows, *args)[1])
+        odd = rows + rows[:5] + [("x", "2020-01-01", p, v, "a") for p, v in ((0, 5), ("nan", 5), ("inf", 5), (-3, 5), (5, 0), (5, ""))] + [("y", "", 5, 5, "a")]
+        r = json.loads(self.ask(cols, odd, *args)[1])
+        self.assertEqual((r["index"], r["areas"]), (clean["index"], clean["areas"]))
+        self.assertEqual(sum(r["left_out"].values()), 12)
+        with contextlib.redirect_stderr(io.StringIO()):
+            for bad in ([("x", "01/02/2021", 5, 5, "a")], [("x", "2021-13-01", 5, 5, "a")]):
+                self.assertEqual(self.ask(cols, rows + bad, *args)[0], 2)
+            self.assertEqual(self.ask(cols, [], *args)[0], 2)
+            self.assertEqual(self.ask(cols, rows[:300], *args)[0], 2)  # one period
+            self.assertEqual(self.ask(cols, rows, *args, "--shrink", "-1")[0], 2)
+
+    def test_spar_area_without_sales_in_a_period_follows_the_market(self):
+        rows = [r for r in self.spar_rows() if not (r[4] == "b" and r[1] < "2020")]
+        r = json.loads(self.ask("id,date,price,av,area", rows, "spar", "--price", "price", "--value", "av", "--date", "date", "--by", "area", "--json")[1])
+        self.assertEqual(r["areas"]["b"]["count"]["2019"], 0)
+        alone = json.loads(self.ask("id,date,price,av,area", rows, "spar", "--price", "price", "--value", "av", "--date", "date", "--by", "area", "--shrink", "1e9", "--json")[1])
+        self.assertAlmostEqual(alone["areas"]["b"]["index"]["2021"], alone["index"]["2021"], places=2)
+
 
 class IndexTests(unittest.TestCase):
     def test_build_new_history_seen_and_rebuild(self):

@@ -3,6 +3,7 @@
 # harvestwright: paper rosen-hedonic https://doi.org/10.1086/260169 (Rosen 1974; Kaplan-Meier survival and Wickham tidy wide-table check from papers round 3, item km-survival; Anselin and Bera 1998 Moran's I; Geltner 1993 unsmoothing; arXiv:2312.06531 spatial conformal; Quintos quantile equity; arXiv:2611.27009 Fair Property Tax debias weights, item fair-tax-debias) - 2026-12-12
 # harvestwright: paper lo-vei-ci https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf (IAAO 2026 Appendix E step 6, VEI confidence interval) - 2026-12-12
 # harvestwright: paper 1905.03222 https://arxiv.org/abs/1905.03222 (Romano, Patterson and Candes, Conformalized Quantile Regression) - 2026-12-12
+# harvestwright: paper jrefe-assessed-value-index https://doi.org/10.1007/BF00174805 (Clapp and Giaccotto 1992, assessed value method; read through de Haan, van der Wal and de Vries 2009, doi 10.3233/JEM-2009-0317, sale price appraisal ratio; dw.py spar) tier - 2026-12-22
 # harvestwright: paper lo-repeat-sales https://www.jstor.org/stable/2283050 (Bailey, Muth and Nourse 1963; Case and Shiller 1987, repeat-sales index) - 2026-12-12
 # harvestwright: paper iaao-ratio-2013 https://www.iaao.org/media/standards/Standard_on_Ratio_Studies.pdf (IAAO Standard on Ratio Studies, 2026 edition) - 2026-12-12
 # harvestwright: paper 2107.07511 https://arxiv.org/abs/2107.07511 (Angelopoulos and Bates, A Gentle Introduction to Conformal Prediction) - 2026-12-12
@@ -3048,6 +3049,120 @@ def cmd_debias_weights(a) -> int:
     return 0
 
 
+def spar_index(sales, by="year", shrink=10.0):
+    """Price index from sales and one assessment roll (sale price appraisal ratio). sales: (area or None, ISO date, price,
+    assessed value). Every sale counts once: the level of a period is the median log ratio of price to assessed value, so the
+    assessment takes the place of an earlier sale of the same home. An area's gap to the market is measured against its own
+    usual gap (homes there may be assessed high or low throughout) and is pulled to zero by n / (n + shrink)."""
+    cells, homes = {}, {}
+    for area, d, price, value in sales:
+        t, x = _period(d, by), math.log(price / value)
+        cells.setdefault(t, []).append(x)
+        if area is not None:
+            homes.setdefault(area, {}).setdefault(t, []).append(x)
+    periods = sorted(cells)
+    level, error = {}, {}
+    for t in periods:
+        v = cells[t]
+        m = level[t] = statistics.median(v)
+        # error of a median from the median absolute deviation, so that wild ratios do not blow it up
+        error[t] = 1.2533 * 1.4826 * statistics.median(abs(x - m) for x in v) / math.sqrt(len(v)) if len(v) > 2 else None
+    first = periods[0]
+    # assessed values set from the sale prices themselves show as one and the same ratio in period after period
+    bins = {}
+    for v in cells.values():
+        for x in v:
+            bins[round(x, 2)] = bins.get(round(x, 2), 0) + 1
+    usual_ratio = max(bins, key=bins.get)
+    same = [t for t, v in cells.items() if len(v) >= 20 and sum(abs(x - usual_ratio) < 0.011 for x in v) > 0.3 * len(v)]
+    both = lambda t: None if error[t] is None or error[first] is None else math.hypot(error[t], error[first])
+    out = {"sales": len(sales), "periods": periods, "index": {t: 100 * math.exp(level[t] - level[first]) for t in periods},
+           "count": {t: len(cells[t]) for t in periods}, "se": {t: both(t) for t in periods[1:]},
+           "values_follow_prices": sorted(same) if len(same) > 1 else [], "areas": {}}
+    for area, own in sorted(homes.items()):
+        n = {t: len(v) for t, v in own.items()}
+        gap = {t: statistics.median(v) - level[t] for t, v in own.items()}
+        usual = sum(gap[t] * n[t] for t in n) / sum(n.values())
+        pull = {t: (gap[t] - usual) * n[t] / (n[t] + shrink) for t in n}
+        out["areas"][area] = {"index": {t: 100 * math.exp(level[t] - level[first] + pull.get(t, 0.0) - pull.get(first, 0.0)) for t in periods},
+                              "sales": sum(n.values()), "count": {t: n.get(t, 0) for t in periods}}
+    return out
+
+
+def cmd_spar(a) -> int:
+    rows = load(a.file)
+    for c in [c for c in (a.price, a.value, a.date, a.id, a.by) if c]:
+        if rows and not any(c in r for r in rows):
+            raise ValueError(f"no column {c!r} in {a.file}")
+    if not 0 <= a.shrink < math.inf:
+        raise ValueError("--shrink must be 0 or more")
+    if a.out and a.by in ("period", "index", "sales"):
+        raise ValueError(f"--out writes a column {a.by!r} of its own: rename the --by column")
+    sales, values, seen, left = [], {}, set(), {"no sale price above 0": 0, "no assessed value above 0": 0, "no date": 0, "the same sale again": 0}
+    blank = 0
+    for r in rows:
+        price, value, d = num(r.get(a.price)), num(r.get(a.value)), str(r.get(a.date) or "").strip()
+        home = str(r.get(a.id) or "").strip() if a.id else ""
+        if price is None or not 0 < price < math.inf:
+            left["no sale price above 0"] += 1
+        elif value is None or not 0 < value < math.inf:
+            left["no assessed value above 0"] += 1
+        elif not d:
+            left["no date"] += 1
+        elif home and (home, d, price, value) in seen:
+            left["the same sale again"] += 1
+        else:
+            if not re.match(r"\d{4}-(0[1-9]|1[0-2])(?!\d)" if a.by_period != "year" else r"\d{4}$|\d{4}-(0[1-9]|1[0-2])(?!\d)", d):
+                raise ValueError(f"date {d!r} does not read YYYY-MM-DD or YYYY-MM")
+            seen.add((home, d, price, value))
+            if home:
+                values.setdefault(home, []).append(value)
+            area = str(r.get(a.by) or "").strip() if a.by else ""
+            blank += bool(a.by and not area)
+            sales.append((area or None, d, price, value))
+    again = [v for v in values.values() if len(v) > 1]
+    moved = sum(max(v) > 1.01 * min(v) for v in again)
+    if again and moved > 0.05 * len(again):
+        raise ValueError(f"{moved} of the {len(again)} homes sold more than once have more than one assessed value. The index needs"
+                         " one roll: give every sale the value of the same roll year (join it by home), or run each roll on its own")
+    if len({_period(d, a.by_period) for _, d, _, _ in sales}) < 2:
+        raise ValueError(f"{len(sales)} usable sales of {len(rows)} rows, not in two periods or more")
+    r = spar_index(sales, a.by_period, a.shrink)
+    r["left_out"] = {k: v for k, v in left.items() if v}
+    r["rows_without_area"] = blank
+    r["thin"] = thin = [t for t in r["periods"] if r["count"][t] < a.min_sales]
+    follows = r["values_follow_prices"]
+    if a.out:
+        write_rows(a.out, [{a.by: k, "period": t, "index": round(x, 3), "sales": v["count"][t]} for k, v in r["areas"].items() for t, x in v["index"].items()]
+                   if a.by else [{"period": t, "index": round(x, 3), "sales": r["count"][t]} for t, x in r["index"].items()])
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return int(bool(thin or follows))
+    last = r["periods"][-1]
+    print(f"{len(sales)} sales against one assessment roll, {len(r['periods'])} periods; {r['periods'][0]} = 100")
+    print("  period, index (se: standard error of the change since the first period), sales")
+    for t, v in r["index"].items():
+        se = r["se"].get(t)
+        print(f"  {t}  {v:8.1f}  {f'(se {se:.1%})' if se is not None else '':12} {r['count'][t]}{'  ! thin' if t in thin else ''}")
+    if a.by:
+        order = sorted(r["areas"].items(), key=lambda kv: -kv[1]["index"][last])
+        print(f"  area, index in {last}, sales, sales in {r['periods'][0]} and {last} (few there: the area follows the market)")
+        for i, (k, v) in enumerate(order):
+            if i < 10 or i >= len(order) - 10:
+                print(f"  {k}  {v['index'][last]:.1f}  {v['sales']}  {v['count'][r['periods'][0]]}, {v['count'][last]}")
+            elif i == 10:
+                print(f"  ... {len(order) - 20} more (--out or --json)")
+    for k, v in r["left_out"].items():
+        print(f"  {v} rows left out: {k}")
+    if blank:
+        print(f"  ! {blank} sales name no area; they count for the market only")
+    if follows:
+        print(f"  ! many sales in {', '.join(follows)} have one and the same ratio of price to value: the assessed values seem to be"
+              " set from the sale prices, and then the index stays flat whatever the market does. Take a roll made before the sales")
+    print("  every value must come from the same roll; homes rebuilt or enlarged after it read as price growth")
+    return int(bool(thin or follows))
+
+
 def cmd_unsmooth(a) -> int:
     rows = load(a.file)
     r = [num(x.get(a.col)) for x in rows]
@@ -3771,6 +3886,18 @@ def main(argv=None) -> int:
     us.add_argument("--a", type=float, help="smoothing weight; default: lag-1 autocorrelation")
     us.add_argument("--out")
     us.add_argument("--json", action="store_true")
+    sp = sub.add_parser("spar", help="price index from sales and one assessment roll, for a market or per area: no repeat sales needed")
+    sp.add_argument("file")
+    sp.add_argument("--price", required=True, help="sale price column")
+    sp.add_argument("--value", required=True, help="assessed value column; every row from the same roll")
+    sp.add_argument("--date", required=True, help="sale date column (YYYY-MM-DD)")
+    sp.add_argument("--id", help="home column: finds repeated rows and values taken from more than one roll")
+    sp.add_argument("--by", help="area column: one index per area as well")
+    sp.add_argument("--by-period", choices=["month", "quarter", "year"], default="year")
+    sp.add_argument("--shrink", type=float, default=10, help="sales in a period at which an area counts half and the market half (default 10; 0 = area alone)")
+    sp.add_argument("--min-sales", type=int, default=10, help="flag periods with fewer sales")
+    sp.add_argument("--out", help="write period, index and sales as CSV, per area with --by")
+    sp.add_argument("--json", action="store_true")
     db = sub.add_parser("debias-weights", help="sample weights that cut AVM regressivity (Fair Property Tax surrogate)")
     db.add_argument("file")
     db.add_argument("--price", required=True, help="sale price column of the training sales")
@@ -3833,7 +3960,7 @@ def main(argv=None) -> int:
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
-                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "index": cmd_index, "find": cmd_find}[a.cmd](a)
+                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "spar": cmd_spar, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "index": cmd_index, "find": cmd_find}[a.cmd](a)
     except (OSError, ValueError, csv.Error, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
