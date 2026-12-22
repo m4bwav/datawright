@@ -6,6 +6,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-016 · 2026-12-22 · A weight of one over a fitted variance needs a floor tied to the average, not to the smallest value
+- Trigger: 2026-12-22, printing standard errors for `repeat --weighted` on real sales gave errors of 100% and more. The fitted variance had crossed zero, and the floor was the smallest squared residual, close to zero: 3 of 2,295 pairs held all the weight. The index itself had looked normal.
+- Hypothesis: a straight line through squared residuals can go below zero at either end, and a near-zero floor turns that into a near-infinite weight. Synthetic tests never showed it, because they were built with the slope the method expects.
+- Rule: floor a fitted variance at a share of its mean (a tenth here) and check the largest weight against the median. Test a weighted fit on real data, or with the slope reversed. Print the error next to the estimate: it shows a fault the estimate hides.
+- Evidence: Cook County IL parcel sales, split halves of the homes; C-20261222-2
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-22
+
 ### L-015 · 2026-12-22 · One bad row aborts a whole COPY, and a trial on good files will not show it
 - Trigger: 2026-12-21, rebuilding OpenAlex abstracts in DuckDB with a cast from JSON to MAP: the first 185 files ran clean, then two passes died within three batches, on a word held twice (`Map keys must be unique`) and an index cut off at 32,759 bytes (`Malformed JSON`).
 - Hypothesis: a strict cast is all or nothing per query, and damage of one row in thousands does not show in a small trial.

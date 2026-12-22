@@ -6,6 +6,17 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261222-2 · 2026-12-22 · 0.23.0: repeat prints the error of every change, its weights get a floor, unsmooth tells noise from smoothing
+because: R-20261222-1, L-016
+files: scripts/dw.py (repeat_index, repeat, lag1, unsmooth, help texts of sim and calibrate), SKILL.md (repeat and unsmooth lines), tests/test_dw.py (five tests)
+`repeat` gave index values with no error, so a quarter's jump could not be told from chance. Each change now has its standard error from the regression, and a closing line says what share of the swing between periods is that error. New JSON fields: `change`, `change_se`, `noise_share`. Exit codes are unchanged.
+Fixed: `repeat --weighted` could hand nearly all weight to a few pairs. It expects long gaps to be the noisy ones; where quick resales are noisier, the fitted variance falls below zero at long gaps. In a sample of 1,500 real homes, 3 of 2,295 pairs held all of it. No pair can now weigh more than ten times the average. Indexes built with `--weighted` can change; rebuild any you kept.
+`unsmooth` stopped with a bare error when returns undo each other. It now says that this is random error, gives its size, and still exits 2.
+`dw.py --help` printed a Python dictionary for `sim` and `calibrate` (a bare percent sign).
+Measured on Cook County IL sales, four townships, two random halves of the homes against each other: the true gap was within two printed errors 89 to 96% of the time. With the floor, the halves of a held-out township disagreed by 12.0% on a quarter's change, against 13.7% before and 12.2% with no weights.
+Checked again by a second session on two other townships: 88 to 94% within two errors, and the halves agree as well with the weights as without (5.1% and 5.2% on a year's change, 30 draws). The errors match a separate least-squares fit. Of 408 US metros in the FHFA index, 54 are called noise; the level error is 0.94 times the published one at the median, 0.6 to 1.8 for most.
+Fixed: `unsmooth` divided by zero on returns that never change; it now says so and exits 2.
+
 ### C-20261222-1 · 2026-12-22 · 0.22.0: dw.py find, default-date warning, text fields load intact, bulk-snapshot reference
 because: L-014, L-015; lessons from mining an OpenAlex mirror
 files: scripts/dw.py (find, date_warnings, load, iter_rows, main), references/bulk-snapshots.md (new), SKILL.md (description, Step 1, Step 5), LEARNINGS.md, README.md, tests/test_text.py (new), tests/test_dw.py (IndexTests)

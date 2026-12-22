@@ -2592,9 +2592,28 @@ def _solve(A, b):
     return x
 
 
+def _inverse(A):
+    """Matrix inverse by Gauss-Jordan with partial pivoting; None if singular."""
+    n = len(A)
+    M = [row[:] + [1.0 if i == j else 0.0 for j in range(n)] for i, row in enumerate(A)]
+    for c in range(n):
+        p = max(range(c, n), key=lambda r: abs(M[r][c]))
+        if abs(M[p][c]) < 1e-12:
+            return None
+        M[c], M[p] = M[p], M[c]
+        d = M[c][c]
+        top = M[c] = [v / d for v in M[c]]
+        for r in range(n):
+            f = M[r][c]
+            if r != c and f:
+                M[r] = [v - f * t for v, t in zip(M[r], top)]
+    return [row[n:] for row in M]
+
+
 def repeat_index(sales, by="quarter", weighted=False):
     """Repeat-sales index (Bailey-Muth-Nourse; Case-Shiller interval weights with weighted=True).
-    sales: (id, ISO date, price). Each home's consecutive sales in different periods make one pair."""
+    sales: (id, ISO date, price). Each home's consecutive sales in different periods make one pair.
+    change_se is the standard error of each log change; noise_share is the part of the changes' variance that is that error."""
     homes = {}
     for hid, d, pr in sales:
         if hid not in (None, "") and d and pr and pr > 0:
@@ -2626,14 +2645,17 @@ def repeat_index(sales, by="quarter", weighted=False):
                 b[i] += wi * xi * y
                 for j, xj in x.items():
                     A[i][j] += wi * xi * xj
-        return _solve(A, b)
+        return A, _solve(A, b)
 
-    beta = fit([1.0] * len(pairs))
+    w = [1.0] * len(pairs)
+    A, beta = fit(w)
     if beta is None:
         out["error"] = "periods are not linked by pairs (some period has no repeat sale tying it to the rest)"
         return out
     if weighted:
-        # Case-Shiller stage 2: squared residuals grow with the time between sales; weight by 1 / fitted variance.
+        # Case-Shiller stage 2: squared residuals should grow with the time between sales; weight by 1 / fitted variance.
+        # Where quick resales are the noisy ones the line slopes down and crosses zero at long gaps, so the variance never
+        # goes under a tenth of the average: without that floor three pairs of 2,295 took all the weight on real sales (L-016).
         full = [0.0] + beta
         res2 = [(y - full[col[t2] + 1] + full[col[t1] + 1]) ** 2 for t1, t2, y, _ in pairs]
         gaps = [g for *_, g in pairs]
@@ -2641,15 +2663,29 @@ def repeat_index(sales, by="quarter", weighted=False):
         sgg = sum((g - mg) ** 2 for g in gaps)
         a1 = sum((g - mg) * r for g, r in zip(gaps, res2)) / sgg if sgg else 0.0
         a0 = sum(res2) / len(res2) - a1 * mg
-        floor = max(1e-9, min(res2) or 1e-9)
-        w = [1 / max(a0 + a1 * g, floor) for g in gaps]
-        beta = fit(w) or beta
+        floor = max(1e-12, 0.1 * sum(res2) / len(res2))
+        w2 = [1 / max(a0 + a1 * g, floor) for g in gaps]
+        A2, beta2 = fit(w2)
+        if beta2:
+            w, A, beta = w2, A2, beta2
         out["variance_slope_per_year"] = a1
     count = {t: 0 for t in periods}
     for t1, t2, *_ in pairs:
         count[t1] += 1; count[t2] += 1
-    out["index"] = {t: 100 * math.exp(([0.0] + beta)[i]) for i, t in enumerate(periods)}
+    level = [0.0] + beta
+    out["index"] = {t: 100 * math.exp(level[i]) for i, t in enumerate(periods)}
     out["pairs_touching"] = count
+    spare = len(pairs) - len(beta)
+    inv = _inverse(A) if spare > 0 else None
+    if inv:
+        s2 = sum(wi * (y - level[col[t2] + 1] + level[col[t1] + 1]) ** 2 for (t1, t2, y, _), wi in zip(pairs, w)) / spare
+        cov = lambda i, j: s2 * inv[i - 1][j - 1] if i and j else 0.0  # period 0 is the base, fixed at 100
+        step = [b - a for a, b in zip(level, level[1:])]
+        se = [math.sqrt(max(cov(i, i) + cov(i - 1, i - 1) - 2 * cov(i, i - 1), 0.0)) for i in range(1, len(level))]
+        out["change"] = {t: math.exp(v) - 1 for t, v in zip(periods[1:], step)}
+        out["change_se"] = dict(zip(periods[1:], se))
+        swing = statistics.variance(step) if len(step) > 2 else 0.0
+        out["noise_share"] = min(1.0, sum(v * v for v in se) / len(se) / swing) if swing else None
     return out
 
 
@@ -2666,9 +2702,18 @@ def cmd_repeat(a) -> int:
               f" ({'Case-Shiller weighted' if a.weighted else 'BMN, equal weights'})")
         if "error" in r:
             print(f"  ! {r['error']}")
+        change = r.get("change", {})
+        if change:
+            print("  period, index, change since the period before (se: its standard error)")
         for t, v in r.get("index", {}).items():
             c = r["pairs_touching"][t]
-            print(f"  {t}  {v:8.1f}  ({c} pairs){'  ! thin' if c < a.min_pairs else ''}")
+            step = f"{change[t]:+8.1%} (se {r['change_se'][t]:.1%})" if t in change else ""
+            print(f"  {t}  {v:8.1f}{step}  ({c} pairs){'  ! thin' if c < a.min_pairs else ''}")
+        if r.get("noise_share") is not None:
+            much = r["noise_share"] > 0.5
+            print(f"  {'! ' if much else ''}about {r['noise_share']:.0%} of the swing between periods is estimation error"
+                  + (f": read the trend, not single changes, or use {'longer periods, ' if a.by_period != 'year' else ''}more"
+                     " sales or a wider area" if much else ""))
         print("  repeat sales hold the home fixed, so a mix shift toward pricier homes does not move the index;"
               " homes renovated between sales still do")
     return 2 if "error" in r else 1 if thin else 0
@@ -2832,13 +2877,22 @@ def cmd_hedonic(a) -> int:
     return 1 if flag else 0
 
 
+def lag1(r):
+    """Lag-1 autocorrelation of returns, and the random error in each level that a negative one gives away (0 if none).
+    An error of size e in one level adds e to one return and takes it off the next, so the lag-1 autocovariance is -e^2
+    (Geltner, Miller, Clayton and Eichholtz, Commercial Real Estate Analysis and Investments 2e, ch. 25). Momentum hides part
+    of it, so the error is a least value. Fresh code."""
+    m = sum(r) / len(r)
+    var = sum((v - m) ** 2 for v in r) / len(r)
+    cov = sum((r[t] - m) * (r[t - 1] - m) for t in range(1, len(r))) / len(r)
+    return (cov / var if var else 0.0), math.sqrt(max(-cov, 0.0)), math.sqrt(max(var + 2 * min(cov, 0.0), 0.0))
+
+
 def unsmooth(r, a=None):
     """Geltner (1993) reverse filter for appraisal-smoothed returns: r_t = (r*_t - a r*_{t-1}) / (1 - a)."""
     if len(r) < 3:
         raise ValueError("need at least 3 returns")
-    m = sum(r) / len(r)
-    den = sum((v - m) ** 2 for v in r)
-    rho = sum((r[t] - m) * (r[t - 1] - m) for t in range(1, len(r))) / den if den else 0.0
+    rho = lag1(r)[0]
     a = rho if a is None else a
     if not 0 <= a < 1:
         raise ValueError(f"smoothing weight {a:.3f} is outside [0, 1): the series is not smoothed this way")
@@ -2882,6 +2936,24 @@ def cmd_unsmooth(a) -> int:
     r = [num(x.get(a.col)) for x in rows]
     if any(v is None for v in r):
         raise ValueError(f"{a.col}: blank or non-numeric values; fill or drop them first")
+    if len(r) >= 3 and min(r) == max(r):
+        raise ValueError(f"{a.col}: the returns never change, so there is nothing to unsmooth")
+    if a.a is None and len(r) >= 3 and lag1(r)[0] < 0:
+        rho, err, calm = lag1(r)
+        noise = rho < -max(0.2, 1.65 / math.sqrt(len(r)))  # further below zero than unrelated returns go by chance
+        res = {"n": len(r), "lag1_autocorr": rho, "a": None, "finding": "noise" if noise else "no smoothing",
+               "level_error": err, "sd": statistics.pstdev(r), "sd_without_error": calm}
+        if a.json:
+            print(json.dumps(res, indent=2))
+        elif noise:
+            print(f"{len(r)} returns, lag-1 autocorrelation {rho:+.3f}: neighbours undo each other. That is random error in the"
+                  " levels (few sales, thin data), not smoothing, so there is nothing to unsmooth")
+            print(f"  each level is off by about {err:.4f} or more; SD {res['sd']:.4f} as given, about {calm:.4f} without that"
+                  " error. Use longer periods or more data per period; a filter would only magnify it")
+        else:
+            print(f"{len(r)} returns, lag-1 autocorrelation {rho:+.3f}: no smoothing found (unrelated returns land here by"
+                  " chance), so nothing to undo")
+        return 2
     w, rho, u = unsmooth(r, a.a)
     sd = lambda xs: statistics.stdev(xs)
     res = {"n": len(r), "lag1_autocorr": rho, "a": w, "sd_smoothed": sd(r), "sd_unsmoothed": sd(u)}
@@ -2900,7 +2972,7 @@ def cmd_unsmooth(a) -> int:
     print(f"  SD {res['sd_smoothed']:.4f} smoothed -> {res['sd_unsmoothed']:.4f} unsmoothed ({res['sd_unsmoothed'] / res['sd_smoothed']:.2f}x)")
     print("  appraisal-based series (NCREIF-style, assessed values over time) understate volatility and lag turns;"
           " compare unsmoothed volatility with stocks or REITs, not the raw series. a from one autocorrelation is noisy"
-          " on short series")
+          " on short series, and random error in the series pulls it down and is magnified by the filter")
     return 0
 
 
@@ -3483,7 +3555,7 @@ def main(argv=None) -> int:
     s.add_argument("--seed", default="0")
     s.add_argument("--out-train", required=True)
     s.add_argument("--out-test", required=True)
-    m = sub.add_parser("sim", help="Monte Carlo from 90% ranges with the flaw-of-averages gap")
+    m = sub.add_parser("sim", help="Monte Carlo from 90%% ranges with the flaw-of-averages gap")
     m.add_argument("file")
     m.add_argument("--expr", required=True, help="arithmetic over input names, e.g. rent*12/cap")
     m.add_argument("--n", type=int, default=10000)
@@ -3491,7 +3563,7 @@ def main(argv=None) -> int:
     m.add_argument("--over", type=float, action="append", help="report P(result > X); repeatable")
     m.add_argument("--tol", type=float, default=0.02, help="largest P5/P95 move between seeds")
     m.add_argument("--json", action="store_true")
-    b = sub.add_parser("calibrate", help="hit rate of 90% ranges and Brier score of probabilities")
+    b = sub.add_parser("calibrate", help="hit rate of 90%% ranges and Brier score of probabilities")
     b.add_argument("file")
     b.add_argument("--nominal", type=float, default=0.9)
     b.add_argument("--json", action="store_true")

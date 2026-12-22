@@ -108,3 +108,13 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Sources: https://doi.org/10.1111/1540-6229.70062
 - Magnitude: minor
 - Applied: none (note from the institutions backfill, technique-harvest candidates/inst-2026-backfill-b2-keepers.json)
+
+### R-20261222-1 · 2026-12-22 · Random error against lag in a price index, and what a repeat-sales change is worth
+- Summary: Two different faults sit in property indexes (ch. 25, p. 661-682). Random error from few sales makes neighbouring changes undo each other. Lag from old valuations makes them move together. Each hides the other, and undoing the lag magnifies the error. With the sales at hand the regression gives the error of every change directly. With only the finished index, a negative lag-1 autocovariance gives it: the square root of its size is the error of one level, and a least value, since momentum hides part.
+- Checked on known truth (40 quarters, 150 to 5,000 homes): the regression errors held the true change within two errors 94 to 96% of the time. The lag-1 figure agreed without momentum (5.45 against 5.36%) and failed with it (0.15 against 1.50%). So `repeat` uses the first and only `unsmooth` the second.
+- Checked on real data: Cook County IL sales, four townships, halves of 400 to 4,000 homes: the halves disagreed by 0.96 to 1.37 times the printed error, so take the printed error as a least value. FHFA quarterly indexes, 410 metros in three periods: the lag-1 figure ranks them like the errors FHFA publishes (rank correlation 0.78 to 0.85); Manhattan KS, 2015 to 2025: 2.7% against 2.9% published.
+- Weights: a floor of a tenth of the mean squared residual was as good as or better than the old weights in five simulated markets where long gaps are noisier, and never worse than no weights in four townships. Dropping pairs under 12 months apart made the halves disagree more in most cases.
+- Track: subject
+- Sources: Geltner, Miller, Clayton and Eichholtz, Commercial Real Estate Analysis and Investments, 2nd ed., 2007; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv (Assessor parcel sales); https://www.fhfa.gov/hpi/download/monthly/hpi_master.csv (both read 2026-12-22)
+- Magnitude: minor
+- Applied: C-20261222-2
