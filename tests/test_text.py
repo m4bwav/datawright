@@ -135,6 +135,18 @@ class DefaultDateTests(unittest.TestCase):
         self.assertEqual(self.warned(born), [])
         self.assertIn("501 values are 1900-01-01", self.warned(born + [date(1900, 1, 1)] * 500)[0])
 
+    def test_a_first_that_is_one_busy_day_among_many_is_quiet(self):
+        batches = [date(2025, 3, 17) + timedelta(14 * i) for i in range(1, 40) if i % 21]  # stamped in runs
+        self.assertEqual(self.warned([d for d in batches for _ in range(300)] + [date(2026, 1, 1)] * 220), [])
+        january = self.spread(date(2024, 1, 1), 31, 30) + self.spread(date(2024, 2, 1), 900, 1)  # one month and a long tail
+        self.assertEqual(self.warned(january), [])
+
+    def test_one_bulk_load_day_does_not_hide_the_defaults(self):
+        firsts = [date(y, m, 1) for y in (2018, 2019, 2020) for m in range(1, 13)]
+        w = self.warned(self.spread(date(2018, 1, 1), 1096, 4) + firsts * 20 + [date(2019, 6, 17)] * 3000)
+        self.assertEqual(len(w), 1)
+        self.assertIn("1st of a month", w[0])
+
     def test_ids_and_words_are_not_dates(self):
         rows = [{"d": str(20260000 + i)} for i in range(500)] + [{"d": "x"}]
         self.assertFalse([w for w in dw.profile(rows)["columns"]["d"]["warnings"] if "date" in w.split(":")[0]])
@@ -248,6 +260,44 @@ class FindTests(TempCase):
         c, _, err = run(*self.base, "house", "--embed", "m", "--embed-url", "http://127.0.0.1:9")
         self.assertEqual(c, 2)
         self.assertIn("without --embed", err)
+
+    def test_a_search_that_waits_for_the_model_holds_no_lock(self):
+        db = str(self.d / "i.sqlite")
+
+        def another_process_writes(texts, model, url):
+            with contextlib.closing(sqlite3.connect(db, timeout=0.1)) as con:
+                con.execute("INSERT OR REPLACE INTO find_vec VALUES (?, ?)", (texts[0], b""))
+                con.commit()
+            return [[1.0, 0.0] for _ in texts]
+        with mock.patch.object(dw, "embed", side_effect=another_process_writes):
+            self.assertEqual(sorted(self.ids("homes and house sales", "--db", db, "--embed", "m")[0]), ["a1", "a5"])
+
+    def test_an_index_rebuilt_during_the_search_is_an_error_not_another_row(self):
+        db = str(self.d / "i.sqlite")
+
+        def another_process_rebuilds(texts, model, url):
+            write_jsonl(self.f, [{"id": f"z{i}", "title": "Other", "body": "row"} for i in range(9)])
+            self.assertEqual(run(*self.base, "--db", db, "row")[0], 0)
+            return [[1.0, 0.0] for _ in texts]
+        with mock.patch.object(dw, "embed", side_effect=another_process_rebuilds):
+            code, out, err = run(*self.base, "--db", db, "--embed", "m", "homes and house sales")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("run again", err)
+
+    def test_a_pool_past_the_file_or_past_what_sqlite_counts(self):
+        for pool in ("6", str(10 ** 20)):
+            self.assertEqual(self.ids("dough", "--pool", pool, "--top", str(10 ** 20)), [["a4"]])
+
+    def test_a_wrong_encoding_names_the_file_and_the_option(self):
+        for name, text in (("x.csv", f"title{LF}café"), ("x.jsonl", '{"title": "café"}')):
+            with self.subTest(name):
+                (self.d / name).write_bytes(text.encode("cp1252"))
+                args = ("find", str(self.d / name), "--text", "title", "cafe")
+                code, _, err = run(*args)
+                self.assertEqual(code, 2)
+                self.assertIn(name, err)
+                self.assertIn("--encoding", err)
+                self.assertEqual(run("--encoding", "cp1252", *args)[0], 0)
 
     def test_db_shared_with_other_tables_leaves_them_alone(self):
         db = str(self.d / "mine.sqlite")

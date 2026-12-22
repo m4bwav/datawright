@@ -153,7 +153,8 @@
       counted twice) are the candidates; --embed lets a local Ollama model
       reorder them (0.8 cosine + 0.2 words). Write a query as a sentence the
       row might contain. A row is listed once, under its best query. --db keeps
-      index and vectors; --seen leaves out ids listed there and adds new ones.
+      index and vectors, also for several searches at once; --seen leaves out
+      ids listed there and adds new ones.
       Exit 0 = rows found, 1 = none, 2 = usage, input or model error.
 
   Every command takes --encoding before the command name (default utf-8-sig),
@@ -167,6 +168,7 @@ from array import array
 import bisect
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import csv
 from datetime import date, datetime, timezone
 import hashlib
@@ -223,14 +225,17 @@ def load(path: str) -> list[dict]:
 def iter_rows(path: str):
     """load() one row at a time, for a file too big to hold; only a .json file is still read whole."""
     kind = Path(path).suffix.lower()
-    if kind == ".json":
-        yield from load(path)
-    elif kind in (".jsonl", ".ndjson"):
-        with open(path, encoding=ENCODING) as f:
-            yield from (r for r in (json.loads(l) for l in f if l.strip()) if isinstance(r, dict))
-    else:
-        with open(path, encoding=ENCODING, newline="") as f:
-            yield from csv.DictReader(f)
+    try:
+        if kind == ".json":
+            yield from load(path)
+        elif kind in (".jsonl", ".ndjson"):
+            with open(path, encoding=ENCODING) as f:
+                yield from (r for r in (json.loads(l) for l in f if l.strip()) if isinstance(r, dict))
+        else:
+            with open(path, encoding=ENCODING, newline="") as f:
+                yield from csv.DictReader(f)
+    except UnicodeDecodeError as e:
+        raise ValueError(f"{path}: not {ENCODING} (byte {e.object[e.start]:#x}, {e.reason}); try --encoding cp1252") from None
 
 
 def is_null(v) -> bool:
@@ -368,7 +373,9 @@ def day_counts(texts: list[str]) -> Counter:
 
 def date_warnings(texts: list[str], min_rows: int) -> list[str]:
     """Stand-ins for "no date", and the 1st of a month or 1 January holding three times its share of the calendar or
-    more: a date known only to the month or year is often stored that way. Quiet when every date is a first (periods)."""
+    more: a date known only to the month or year is often stored that way. Quiet when every date is a first (periods),
+    and when it does not stand out from the busiest other days: then the dates come in clumps. One such day is let
+    pass, since a bulk load often leaves one."""
     days = day_counts(texts)
     w = []
     for d in sorted(set(days) & STAND_INS):  # among dates of its own time it is history, unless it dwarfs them
@@ -388,7 +395,12 @@ def date_warnings(texts: list[str], min_rows: int) -> list[str]:
     for name, known, ds in ((("1 January", "year", january), ("the 1st of another month", "month", other))
                             if each[0] >= 3 * each[1] else (("the 1st of a month", "month", firsts),)):
         k, fair = sum(days[d] for d in ds), len(ds) / ((hi - lo).days + 1)
-        if k >= 10 and k / n >= 3 * fair:
+        rivals: Counter = Counter()
+        for d, c in days.items():
+            if d.day > 1:
+                rivals[(d.month, d.day) if known == "year" else d.day] += c
+        busy = sorted(rivals.values())[-2:-1]
+        if k >= 10 and k / n >= 3 * fair and k >= 1.5 * sum(busy):
             w.append(f"default-date:{k} of {n} dates ({k / n:.0%}) are {name}, {k / n / fair:.1f}x their share; "
                      f"known only to the {known}, or a real start-of-{known} effect?")
     return w
@@ -3200,6 +3212,8 @@ def find_index(con: sqlite3.Connection, path: str, cols: list[str], idcol: str |
     con.execute("CREATE TABLE IF NOT EXISTS find_meta (src TEXT, n INTEGER)")
     con.execute("CREATE TABLE IF NOT EXISTS find_vec (h TEXT PRIMARY KEY, v BLOB)")
     con.execute("CREATE TEMP TABLE IF NOT EXISTS find_skip (id TEXT PRIMARY KEY)")
+    con.execute("DROP TABLE IF EXISTS temp.find_mine")
+    con.execute("CREATE TEMP TABLE find_mine AS SELECT ? AS src", (src,))
     old = con.execute("SELECT src, n FROM find_meta").fetchone()
     if old and old[0] == src:
         return old[1]
@@ -3231,6 +3245,19 @@ def find_index(con: sqlite3.Connection, path: str, cols: list[str], idcol: str |
     finally:
         con.isolation_level = ""
     return n
+
+
+@contextmanager
+def index_view(con: sqlite3.Connection):
+    """One unchanging view of the index for the reads inside, and no lock on the file after them. Refuses when another
+    process has rebuilt the index since find_index: a row number would then name another row."""
+    con.execute("BEGIN")
+    try:
+        if not con.execute("SELECT 1 FROM find_meta JOIN temp.find_mine USING (src)").fetchone():
+            raise ValueError("another call rebuilt this index meanwhile (the file changed, or --db serves two files); run again")
+        yield
+    finally:
+        con.commit()
 
 
 def word_rank(con: sqlite3.Connection, query: str, ncols: int, pool: int) -> list[tuple[int, float]]:
@@ -3286,14 +3313,14 @@ def find(con: sqlite3.Connection, queries: list[str], ncols: int, pool: int = 20
          url: str = "http://127.0.0.1:11434", share: float = 0.8, chars: int = 1000) -> list[dict]:
     """Per query {rowid: score}. Words choose the pool; with a model, meaning orders it: SHARE of the score is the
     cosine between query and row, the rest the word score."""
-    out = [{i: s for i, s in word_rank(con, q, ncols, pool)} for q in queries]
-    if model:
-        gemma = "embeddinggemma" in model  # trained with these two prompts; other models get the plain text
-        text = {}
-        for i in {i for hits in out for i in hits}:
+    gemma, text = "embeddinggemma" in (model or ""), {}  # trained with two prompts; other models get the plain text
+    with index_view(con):
+        out = [{i: s for i, s in word_rank(con, q, ncols, pool)} for q in queries]
+        for i in {i for hits in out for i in hits} if model else ():
             first, *rest = con.execute(f"SELECT {', '.join(f'c{c}' for c in range(ncols))} FROM find_rows WHERE rowid = ?", (i,)).fetchone()
             title, body = (first, " ".join(rest)) if rest else ("", first)
             text[i] = f"title: {title or 'none'} | text: {body[:chars]}" if gemma else f"{title} {body[:chars]}".strip()
+    if model:
         asked = [f"task: search result | query: {q}" if gemma else q for q in queries]
         vec = vectors(con, [*asked, *text.values()], model, url)
         out = [{i: share * sum(map(operator.mul, vec[a], vec[text[i]])) + (1 - share) * s for i, s in hits.items()}
@@ -3316,18 +3343,20 @@ def cmd_find(a) -> int:
     try:
         n = find_index(con, a.file, cols, a.id)
         con.executemany("INSERT OR IGNORE INTO temp.find_skip VALUES (?)", ((i,) for i in had.split("\n")))
-        scored = find(con, queries, len(cols), a.pool, a.embed, a.embed_url)
+        con.commit()  # or the open transaction keeps a read lock on --db, and a second process fails
+        scored = find(con, queries, len(cols), min(a.pool, n), a.embed, a.embed_url)
         best = {}  # a row that answers several queries is listed once, where it fits best
         for q, hits in enumerate(scored):
             for i, s in hits.items():
                 if i not in best or s > best[i][0]:
                     best[i] = (s, q)
         out = []
-        for q, query in enumerate(queries):
-            top = sorted(((s, i) for i, (s, k) in best.items() if k == q), key=lambda x: (-x[0], x[1]))[:a.top]
-            rows = [(s, con.execute("SELECT * FROM find_rows WHERE rowid = ?", (i,)).fetchone()) for s, i in top]
-            out.append({"query": query, "candidates": len(scored[q]),
-                        "hits": [{"id": r[0], "score": round(s, 3), "text": dict(zip(cols, r[1:]))} for s, r in rows]})
+        with index_view(con):
+            for q, query in enumerate(queries):
+                top = sorted(((s, i) for i, (s, k) in best.items() if k == q), key=lambda x: (-x[0], x[1]))[:a.top]
+                rows = [(s, con.execute("SELECT * FROM find_rows WHERE rowid = ?", (i,)).fetchone()) for s, i in top]
+                out.append({"query": query, "candidates": len(scored[q]),
+                            "hits": [{"id": r[0], "score": round(s, 3), "text": dict(zip(cols, r[1:]))} for s, r in rows]})
     finally:
         con.close()
     if seen:
@@ -3341,7 +3370,7 @@ def cmd_find(a) -> int:
             for h in q["hits"]:
                 first, *rest = (" ".join(v.split()) for v in h["text"].values())
                 print(f"{h['score']:.2f} {h['id']}  {first[:160]}")
-                if a.show and any(rest):
+                if a.show > 0 and any(rest):
                     print(f"      {' '.join(rest)[:a.show]}")
     return 0 if any(q["hits"] for q in out) else 1
 

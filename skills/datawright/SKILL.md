@@ -111,7 +111,7 @@ For one machine and data that fits on its disk, use, in order of weight: CSV or 
 
 **Bulk public snapshots (hundreds of GB of Parquet on S3 or HTTP, such as OpenAlex) are mirrored, not queried remotely,** then cut once into small files on a fast disk. Before you pull, cut or count one, read [references/bulk-snapshots.md](references/bulk-snapshots.md): download and memory limits, the bad row that aborts a whole `COPY`, what the records and dates really are, rows newer than the dump.
 
-**Which rows are about X?** `DW find FILE --text title,body [--id id] [--db i.sqlite] [--embed embeddinggemma] "a full sentence, worded as the row might be" ["another wording"]` ranks rows by the telling words they share with each query, and with `--embed` lets a local Ollama model reorder the best 200. Use it before a regex or `ILIKE`: on two public test sets it was not tuned on, requiring every query word scored nDCG@10 0.06 and 0.21, words alone 0.26 and 0.33, words then meaning 0.40 and 0.37. It ranks, it does not count: for "how many", label a sample of the hits.
+**Which rows are about X?** `DW find FILE --text title,body [--id id] [--db i.sqlite] [--embed embeddinggemma] "a full sentence, worded as the row might be" ["another wording"]` ranks rows by the telling words they share with each query, and with `--embed` lets a local Ollama model reorder the best 200. Use it before a regex or `ILIKE`: on three public test sets it was not tuned on, requiring every query word scored nDCG@10 0.06 to 0.28, words alone 0.26 to 0.64, words then meaning 0.37 to 0.83. It ranks, it does not count: for "how many", label a sample of the hits.
 
 ## Report
 

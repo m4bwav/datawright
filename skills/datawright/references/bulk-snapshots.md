@@ -63,7 +63,7 @@ DW find papers.jsonl --text title,abstract --id id --db papers.sqlite --embed em
 
 - Word the query like a sentence from the row you hope to find, with the likely terms and synonyms. Pass several wordings in one call; each row is listed once, under the query it fits best.
 - A term that another field also uses brings that field in: "idempotent backfill of a data pipeline" returned four mining papers in eight. Ask again in plain words that say what happens. Keep both wordings, since each found good rows the other missed.
-- `--db` keeps the index and the vectors. Indexing 307,336 abstracts took 26 s, and the index is about 1.6 times the size of the input. After that two queries took 0.6 s by words and 5 s with the model. Embedding the whole month first would have taken about an hour.
+- `--db` keeps the index and the vectors, and several searches may use it at once. Indexing 307,336 abstracts took 26 s, and the index is about 1.6 times the size of the input. After that two queries took 0.6 s by words and 5 s with the model. Embedding the whole month first would have taken about an hour.
 - `--seen shown.txt` leaves out rows already listed, so the next call goes deeper.
 
 How good it is, nDCG@10 on public sets with relevance labels made by others (BEIR). Settings were chosen on SciFact only:
@@ -73,6 +73,7 @@ How good it is, nDCG@10 on public sets with relevance labels made by others (BEI
 | SciFact, 300 claims (tuning) | 5,183 | 0.07 | 0.69 | 0.78 |
 | NFCorpus, 323 health questions | 3,633 | 0.21 | 0.33 | 0.37 |
 | FiQA, 100 finance questions | 57,638 | 0.06 | 0.26 | 0.40 |
+| TREC-COVID, 50 needs, run by someone who did not build it | 171,332 | 0.28 | 0.64 | 0.83 |
 
 How far to trust it:
 
