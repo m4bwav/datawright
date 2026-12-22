@@ -6,6 +6,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-017 · 2026-12-22 · A test on the same neighbours the correction used passes by itself
+- Trigger: 2026-12-22, after `hedonic --area` subtracted each home's neighbours' median error, Moran's I found no location in any of 72 runs (36 township-years, with and without neighbourhood codes), also in the twelve where the step did not price unseen homes better. With errors shuffled between homes, so no location at all, the index still fell, from 0.002 to -0.065.
+- Hypothesis: the correction removes exactly what the test looks for, namely likeness between near homes, whether or not it was signal.
+- Rule: judge a correction on rows it has not seen, and print that figure next to the diagnostic. On the shuffled errors the unseen figure was right 20 times out of 20: the step made it worse. Give the baseline the trivial part of the correction first. Least-squares errors average zero but their median does not, and that shift alone was about half of the gain first measured on top of the neighbourhood codes.
+- Evidence: Cook County IL sales, townships 21, 31 and 71; C-20261222-3
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-22
+
 ### L-016 · 2026-12-22 · A weight of one over a fitted variance needs a floor tied to the average, not to the smallest value
 - Trigger: 2026-12-22, printing standard errors for `repeat --weighted` on real sales gave errors of 100% and more. The fitted variance had crossed zero, and the floor was the smallest squared residual, close to zero: 3 of 2,295 pairs held all the weight. The index itself had looked normal.
 - Hypothesis: a straight line through squared residuals can go below zero at either end, and a near-zero floor turns that into a near-infinite weight. Synthetic tests never showed it, because they were built with the slope the method expects.

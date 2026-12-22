@@ -118,3 +118,13 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Sources: Geltner, Miller, Clayton and Eichholtz, Commercial Real Estate Analysis and Investments, 2nd ed., 2007; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv (Assessor parcel sales); https://www.fhfa.gov/hpi/download/monthly/hpi_master.csv (both read 2026-12-22)
 - Magnitude: minor
 - Applied: C-20261222-2
+
+### R-20261222-2 · 2026-12-22 · Taking the area out of a price model's errors
+- Summary: Look at a price model's errors by neighbourhood and against the nearest homes' errors before trusting them (ch. 11, p. 288-293). One distance column rarely removes the pattern (p. 294-297). Three remedies: a column per neighbourhood (p. 298-303), the neighbours' average attributes in the fit, which least squares can handle (p. 308-314), and a model of the error itself, needed because the usual intervals are wrong when errors are related in space (p. 315-318). The gap between a home's error and its neighbours' errors grows with the number of neighbours and levels off near 20 (p. 321-323).
+- Checked on real sales (Cook County IL, single homes, ordinary and other deeds): neighbours' attributes alone, neighbours' errors alone and both, in six windows of two townships. Rank correlation of the pricing error with the gain at the next sale: 0.32 today, 0.33 errors only, 0.38 attributes only, 0.43 both, 0.43 with the assessor's codes. Sixteen neighbours did as well as 24 and better than 8. Of 40 random draws of one year's sales the step won 38 with 500 homes, 37 with 300, 34 with 150, 28 with 100 and 21 with 60. The last is a coin toss, hence the floor of 6 K rows.
+- Tried and left out: the mean instead of the median of the neighbours' errors, distance weights, taking off only a share of the area error, averages of the category columns. None gained more than the spread between windows.
+- Replaces the earlier advice to fit a second stage on the residuals by hand (Fahrländer 2005, a smooth surface over coordinates; El Maalouf and Ajami 2026, ridge first and spatial learning on the residuals). Both remain options where the sales are too few for neighbours.
+- Track: subject
+- Sources: Rey, Arribas-Bel and Wolf, Geographic Data Science with Python, 2023, ch. 7, 11 and 12; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv (sales), https://datacatalog.cookcountyil.gov/resource/x54s-btds (building facts), https://datacatalog.cookcountyil.gov/resource/pabr-t5kh (coordinates and codes), all read 2026-12-22
+- Magnitude: minor
+- Applied: C-20261222-3

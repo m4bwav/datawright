@@ -6,6 +6,15 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261222-3 · 2026-12-22 · 0.24.0: hedonic --area takes the area out of the pricing errors, and says what location does to the standard errors
+because: R-20261222-2, L-017
+files: scripts/dw.py (knn, _area_fit, _unseen, hedonic, _ols), SKILL.md (the hedonic line), tests/test_dw.py (seven tests)
+`hedonic` could say that location was still in its errors, but not what to do about it beyond adding columns the user may not have. `--area [K]` now takes the area out: the fit also sees the average attributes of the 16 nearest homes, and each error is taken against the median error of those homes. A home's other sales are never its neighbours (`--key`). Five folds of homes the model has not seen are priced with and without the step, and it says so when the step does not help. New JSON fields: `area`, `moran.I_ranks`, `moran.p_ranks`; new `--out` column: `area_error`.
+Measured on Cook County IL sales, three townships, 2013 to 2024, one of them held out: the typical miss on unseen homes fell from 26.1% to 20.4%. It fell in all 36 township-years. The assessor's own neighbourhood codes reach 20.2%. On top of those codes the step helped in 21 of 24 years in two townships but in 3 of 12 in the held-out one, so go by the printed line. Homes the model called cheap gained more at their next sale: rank correlation 0.49, 0.48 and 0.45 in three periods of the held-out township, against 0.44, 0.40 and 0.33 before.
+While location is in the errors, the printed standard errors are too small. Resampling whole neighbourhoods gave 1.5 to 2.7 times as much spread at the median of seven columns, and up to 6 times for age. With `--area` it was 1.05 to 1.18. The warning now says so.
+The location test also runs on the ranks of the errors, and the exit code follows the ranks: a few wild prices drown the plain index. With the codes in the model it flagged 17 of 24 years against 10; on shuffled errors both flagged 1 of 60.
+Neighbours are now searched in a grid: 5,000 homes in 0.4 seconds instead of 10, the same neighbours. A model with latitude and longitude as columns no longer overflows.
+
 ### C-20261222-2 · 2026-12-22 · 0.23.0: repeat prints the error of every change, its weights get a floor, unsmooth tells noise from smoothing
 because: R-20261222-1, L-016
 files: scripts/dw.py (repeat_index, repeat, lag1, unsmooth, help texts of sim and calibrate), SKILL.md (repeat and unsmooth lines), tests/test_dw.py (five tests)

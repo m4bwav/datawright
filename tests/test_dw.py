@@ -813,6 +813,121 @@ class CqrRepeatTests(unittest.TestCase):
         flat = [dict(r, price=math.exp(11 + 0.0004 * r["sqft"] - 0.005 * r["age"] + rng.gauss(0, 0.05))) for r in rows]
         self.assertGreater(dw.hedonic(flat, "price", ["sqft", "age"], (), "lat", "lon", 6, 99, 1)["moran"]["p"], 0.05)
 
+    # harvestwright: book sergio-rey-dani-arribas-bel-levi (Geographic Data Science with Python) - 2026-12-22
+    def test_knn_equals_brute_force(self):
+        rng = random.Random(11)
+        town = [(rng.gauss(0, 1), rng.gauss(0, 1)) for _ in range(150)] + [(rng.gauss(30, .1), rng.gauss(-8, .1)) for _ in range(80)]
+        sets = [town + town[:20], [(i * 1.0, 0.0) for i in range(40)], [(2.0, 3.0)] * 12, [(0.0, 0.0), (500.0, 0.0), (500.0, 1.0)]]
+        for pts in sets:
+            own = [i // 3 for i in range(len(pts))]
+            keep = [i % 4 != 0 for i in range(len(pts))]
+            for k in (1, 5, 16):
+                for o, m in ((None, None), (own, None), (own, keep)):
+                    want = [[j for _, j in sorted(((x - a) ** 2 + (y - b) ** 2, j) for j, (a, b) in enumerate(pts) if j != i
+                                                  and (o is None or o[j] != o[i]) and (m is None or m[j]))[:k]] for i, (x, y) in enumerate(pts)]
+                    self.assertEqual(dw.knn(pts, k, o, m), want)
+        self.assertEqual(dw.knn([(0, 0), (1, 1)], 3, None, [False, False]), [[], []])
+
+    def _town(self, seed, hidden, n=400):
+        """Homes on a map whose price holds a location premium no column shows, with ten real bargains in dear streets."""
+        rng = random.Random(seed)
+        rows = []
+        for i in range(n):
+            la, lo = 41.8 + rng.random() * 0.06, -87.9 + rng.random() * 0.08
+            dear = math.tanh((lo + 87.86) * 120)
+            size = rng.uniform(1000, 3000)
+            lp = 11 + 0.0004 * size + hidden * dear + rng.gauss(0, 0.08)
+            rows.append({"id": f"h{i}", "lat": la, "lon": lo, "size": size, "wall": "brick" if i % 3 else "wood", "lp": lp, "dear": dear})
+        cheap = [r for r in rows if r["dear"] > 0.9][:10]
+        for r in cheap:
+            r["lp"] -= 0.35
+        for r in rows:
+            r["price"] = round(math.exp(r.pop("lp")))
+        return rows, {r["id"] for r in cheap}
+
+    def test_area_step_finds_the_bargains_a_plain_fit_misses(self):
+        rows, cheap = self._town(3, 0.4)
+        found = {}
+        for area in (0, 16):
+            h = dw.hedonic(rows, "price", ["size"], ["wall"], "lat", "lon", 8, 99, 0, area, "id")
+            found[area] = len(cheap & {r["id"] for r, _ in sorted(h["rows"], key=lambda p: p[1])[:10]})
+        self.assertLessEqual(found[0], 2)
+        self.assertGreaterEqual(found[16], 8)  # a home on the cheap side of a sharp border still looks like one
+        seen = h["area"]["unseen"]
+        self.assertLess(seen["area"]["median_error_pct"], 0.5 * seen["plain"]["median_error_pct"])
+        self.assertGreater(h["moran"]["p_ranks"], 0.05)
+        self.assertEqual(h["terms"][-1], "area size")
+
+    def test_area_step_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, out = Path(d, "s.csv"), Path(d, "o.csv")
+            def run(rows, *more):
+                dw.write_rows(str(f), rows)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                    code = dw.main(["hedonic", str(f), "--target", "price", "--x", "size", "--key", "id", *more])
+                return code, buf.getvalue()
+            at = ["--lat", "lat", "--lon", "lon"]
+            rows, _ = self._town(3, 0.4)
+            code, text = run(rows, *at)
+            self.assertEqual(code, 1)
+            self.assertIn("run again with --area", text)
+            self.assertIn("standard errors above are too small", text)  # up to 6 times too small on real sales
+            code, text = run(rows, *at, "--area", "--out", str(out))
+            self.assertEqual(code, 0, text)
+            self.assertIn("rows the model has not seen are off by", text)
+            self.assertIn("passes almost by itself", text)  # subtracting the neighbours' error leaves no pattern to find
+            r = dw.load(str(out))[0]
+            self.assertAlmostEqual(math.log(float(r["price"]) / float(r["fitted"])), float(r["pricing_error"]), places=3)
+            self.assertIn("area_error", r)
+            flat, _ = self._town(4, 0.0)
+            code, text = run(flat, *at, "--area", "4")
+            self.assertEqual(code, 1)
+            self.assertIn("the area step does not help here", text)
+            self.assertGreaterEqual(dw.hedonic(flat, "price", ["size"], [], "lat", "lon", 8, 99, 0, 4, "id")["moran"]["p_ranks"], 0.05)
+            for more, why in ((["--area"], "needs --lat and --lon"), ([*at, "--area", "1"], "2 or more"), ([*at, "--area", "80"], "at least 480 usable rows")):
+                code, text = run(rows, *more)
+                self.assertEqual(code, 2)
+                self.assertIn(why, text)
+            code, text = run([dict(r, id="same") for r in rows], *at, "--area")
+            self.assertEqual(code, 2)
+            self.assertIn("must name one home", text)
+
+    def test_unseen_check_does_not_credit_the_area_step_with_recentring(self):
+        rng = random.Random(12)  # no location at all; skewed errors, so their median is not their mean
+        for seed in range(4):
+            rows, _ = self._town(20 + seed, 0.0, 600)
+            for r in rows:
+                r["price"] = round(math.exp(11 + 0.0004 * r["size"] + 0.5 * rng.expovariate(1)))
+            u = dw.hedonic(rows, "price", ["size"], [], "lat", "lon", 8, 49, 0, 16, "id")["area"]["unseen"]
+            self.assertGreater(u["area"]["median_error_pct"], u["plain"]["median_error_pct"])
+
+    def test_area_step_leaves_out_columns_about_the_place(self):
+        rows, _ = self._town(5, 0.4)
+        rows[7]["wall"] = "straw"  # one row holds this level, so the folds that test it cannot learn it
+        for r in rows:
+            r["far"] = abs(r["lon"] + 87.9) * 80
+        h = dw.hedonic(rows, "price", ["size", "far"], ["wall"], "lat", "lon", 8, 49, 0, 16, "id")
+        self.assertIn("area size", h["terms"])
+        self.assertNotIn("area far", h["terms"])
+        self.assertEqual(set(h["area"]["unseen"]), {"plain", "area"})
+
+    def test_coordinates_as_columns_do_not_overflow(self):
+        rows, _ = self._town(6, 0.4)
+        for r in rows:
+            r["price"] = round(math.exp(math.log(r["price"]) + 25 * (r["lon"] + 87.9)))
+        h = dw.hedonic(rows, "price", ["size", "lat", "lon"])
+        self.assertGreater(h["coef"]["intercept"]["b"], 700)
+        self.assertIsNone(h["coef"]["intercept"]["pct_per_unit"])
+
+    def test_location_is_seen_through_wild_prices(self):
+        rng = random.Random(8)
+        pts = [(rng.random() * 10, rng.random() * 10) for _ in range(600)]
+        near = dw.knn(pts, 8)
+        err = [0.08 * math.sin(x) + rng.gauss(0, 0.12) + (rng.choice([-3, 3]) if rng.random() < 0.05 else 0) for x, _ in pts]
+        self.assertGreater(dw.morans_i(err, near, 199, 0)["p"], 0.05)
+        self.assertLess(dw.morans_i(dw.ranks(err), near, 199, 0)["p"], 0.05)
+
     def test_debias_weights_surrogate(self):
         w = dw.debias_weights([100.0, 1000.0, 10000.0], 1.0)
         self.assertAlmostEqual(w[1], 1.0)
