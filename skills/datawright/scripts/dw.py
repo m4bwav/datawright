@@ -24,7 +24,8 @@
 
   dw.py profile FILE [--min-rows 30] [--json]
       Row count, nulls, distinct, min/max/median per column; columns with
-      fewer than --min-rows non-null values are marked "thin".
+      fewer than --min-rows non-null values are marked "thin". Warns on what
+      needs a look, e.g. dates piled up on the 1st of a month or 1 January.
       --schema-out FILE also writes a draft schema to hand-edit (type,
       nullable, unique, min/max, allowed set when distinct <= 20).
 
@@ -145,6 +146,16 @@
       --map-out saves column,from,to,code (codes by sorted label); --map
       reapplies it, so a rerun changes 0 rows. Exit 0 = no change, 1 = changed.
 
+  dw.py find FILE --text title,body [--id COL] [--db FILE.sqlite] [--embed MODEL]
+              [--pool 200] [--top 10] [--seen IDS.txt] [--queries FILE] [--json] "QUERY" ...
+      Rows by meaning. The rows sharing the most telling words with a query
+      (BM25 in sqlite's full-text search, word forms folded, first column
+      counted twice) are the candidates; --embed lets a local Ollama model
+      reorder them (0.8 cosine + 0.2 words). Write a query as a sentence the
+      row might contain. A row is listed once, under its best query. --db keeps
+      index and vectors; --seen leaves out ids listed there and adds new ones.
+      Exit 0 = rows found, 1 = none, 2 = usage, input or model error.
+
   Every command takes --encoding before the command name (default utf-8-sig),
   e.g. dw.py --encoding cp1252 profile export.csv. A decode error names the
   byte offset.
@@ -152,13 +163,17 @@
 from __future__ import annotations
 
 import argparse
+from array import array
 import bisect
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import csv
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import hashlib
+import io
 import json
 import math
+import operator
 import os
 import random
 import re
@@ -170,6 +185,11 @@ from pathlib import Path
 
 ENCODING = "utf-8-sig"
 NULLS = {"", "null", "none", "na", "n/a", "nan"}
+csv.field_size_limit(2**31 - 1)  # a long text field is data, not an error
+
+
+def _json_lines(s: str) -> list:
+    return [json.loads(l) for l in io.StringIO(s, newline=None) if l.strip()]  # only CR and LF end a line
 
 
 def load(path: str) -> list[dict]:
@@ -181,19 +201,36 @@ def load(path: str) -> list[dict]:
         raise ValueError(f"{path}: not {ENCODING} at byte {e.start} "
                          f"({raw[max(0, e.start - 10):e.start + 10]!r}); try --encoding cp1252") from None
     if p.suffix.lower() in (".json", ".jsonl", ".ndjson"):
-        s = text.strip()
-        if p.suffix.lower() != ".json" or (s and s[0] != "["):
-            return [json.loads(l) for l in s.splitlines() if l.strip()]
-        data = json.loads(s or "[]")
-        if isinstance(data, dict):
-            for v in data.values():
-                if isinstance(v, list):
-                    data = v
-                    break
-        if not isinstance(data, list):
-            raise ValueError(f"{path}: expected a JSON list of objects")
+        s, data = text.strip(), None
+        if p.suffix.lower() == ".json":
+            try:
+                data = json.loads(s or "[]")
+            except ValueError as e:
+                try:
+                    data = _json_lines(s)
+                except ValueError:
+                    raise e from None
+            if isinstance(data, dict):  # an API answer wraps its rows: {"meta": ..., "results": [...]}
+                data = next((v for v in data.values() if isinstance(v, list) and v and all(isinstance(r, dict) for r in v)), [data])
+            if not isinstance(data, list):
+                raise ValueError(f"{path}: expected a JSON list of objects")
+        else:
+            data = _json_lines(s)
         return [r for r in data if isinstance(r, dict)]
-    return list(csv.DictReader(text.splitlines()))
+    return list(csv.DictReader(io.StringIO(text, newline="")))
+
+
+def iter_rows(path: str):
+    """load() one row at a time, for a file too big to hold; only a .json file is still read whole."""
+    kind = Path(path).suffix.lower()
+    if kind == ".json":
+        yield from load(path)
+    elif kind in (".jsonl", ".ndjson"):
+        with open(path, encoding=ENCODING) as f:
+            yield from (r for r in (json.loads(l) for l in f if l.strip()) if isinstance(r, dict))
+    else:
+        with open(path, encoding=ENCODING, newline="") as f:
+            yield from csv.DictReader(f)
 
 
 def is_null(v) -> bool:
@@ -304,6 +341,59 @@ def skewness(xs: list[float]) -> float:
     return 0.0 if sd == 0 else sum((x - m) ** 3 for x in xs) / (len(xs) * sd ** 3)
 
 
+DAY = re.compile(r"(?:(\d{4})-(\d\d)-(\d\d)|(1[7-9]\d\d|2[01]\d\d)(\d\d)(\d\d))(?!\d)|(\d\d?)/(\d\d?)/(\d{4})(?!\d)")
+STAND_INS = {date(1, 1, 1), date(1601, 1, 1), date(1753, 1, 1), date(1899, 12, 30), date(1899, 12, 31),
+             date(1900, 1, 1), date(9999, 12, 31)}
+
+
+def day_counts(texts: list[str]) -> Counter:
+    """Rows per calendar day, empty when under 90% of the values are dates. Reads ISO, YYYYMMDD and slashes
+    (month first, unless some first part is over 12)."""
+    out: Counter = Counter()
+    if not any(map(DAY.match, texts[:50])):
+        return out
+    found = [m for m in map(DAY.match, texts) if m]
+    day_first = any(m[7] and int(m[7]) > 12 for m in found)
+    for m in found:
+        if m[7]:
+            y, mo, d = (m[9], m[8], m[7]) if day_first else (m[9], m[7], m[8])
+        else:
+            y, mo, d = m.group(1, 2, 3) if m[1] else m.group(4, 5, 6)
+        try:
+            out[date(int(y), int(mo), int(d))] += 1
+        except ValueError:
+            continue
+    return out if sum(out.values()) >= 0.9 * len(texts) else Counter()
+
+
+def date_warnings(texts: list[str], min_rows: int) -> list[str]:
+    """Stand-ins for "no date", and the 1st of a month or 1 January holding three times its share of the calendar or
+    more: a date known only to the month or year is often stored that way. Quiet when every date is a first (periods)."""
+    days = day_counts(texts)
+    w = []
+    for d in sorted(set(days) & STAND_INS):  # among dates of its own time it is history, unless it dwarfs them
+        near = {e: c for e, c in days.items() if e != d and abs(e.year - d.year) <= 10}
+        alike = sum(c for e, c in near.items() if (e.month, e.day) == (d.month, d.day)) / 20
+        if not near or days[d] >= 10 * max(1, alike):
+            w.append(f"placeholder-date:{days.pop(d)} values are {d.isoformat()}, a usual stand-in for no date")
+    n = sum(days.values())
+    if n < min_rows:
+        return w
+    lo, hi = min(days), max(days)
+    firsts = [d for y in range(lo.year, hi.year + 1) for m in range(1, 13) if lo <= (d := date(y, m, 1)) <= hi]
+    january, other = [d for d in firsts if d.month == 1], [d for d in firsts if d.month > 1]
+    each = [sum(days[d] for d in ds) / max(1, len(ds)) for ds in (january, other)]
+    if sum(days[d] for d in firsts) == n:
+        return w
+    for name, known, ds in ((("1 January", "year", january), ("the 1st of another month", "month", other))
+                            if each[0] >= 3 * each[1] else (("the 1st of a month", "month", firsts),)):
+        k, fair = sum(days[d] for d in ds), len(ds) / ((hi - lo).days + 1)
+        if k >= 10 and k / n >= 3 * fair:
+            w.append(f"default-date:{k} of {n} dates ({k / n:.0%}) are {name}, {k / n / fair:.1f}x their share; "
+                     f"known only to the {known}, or a real start-of-{known} effect?")
+    return w
+
+
 def warnings_for(present: list, nums: list[float], min_rows: int) -> list[str]:
     """Prompts to look, never failures: each names what a person should check."""
     w = []
@@ -323,6 +413,7 @@ def warnings_for(present: list, nums: list[float], min_rows: int) -> list[str]:
         variants = sorted(k for k, v in spell.items() if len(v) > 1)
         if variants:
             w.append(f"spelling:{len(variants)} values differ only by case or spaces, e.g. {variants[0]!r}")
+    w += date_warnings(texts, min_rows)
     counts = sorted(Counter(texts).values(), reverse=True)
     if n >= min_rows and len(counts) >= 2 and counts[0] / counts[1] > 19 and len(counts) / n < 0.1:
         w.append(f"near-zero-variance:top value {counts[0] / counts[1]:.0f}x the next; little signal")
@@ -3091,6 +3182,168 @@ def cmd_index(a) -> int:
     raise ValueError(f"unknown action {a.action}")
 
 
+# ---------- find: rows by meaning ----------
+
+STOPWORDS = frozenset(
+    "a about above after again all also am an and any are as at be because been before being below between both but by can "
+    "could did do does doing down during each few for from further had has have having he her here him his how i if in into "
+    "is it its just me more most my no nor not now of off on once only or other our out over own same she should so some "
+    "such than that the their them then there these they this those through to too under until up very was we were what "
+    "when where which while who whom why will with would you your".split())
+
+
+def find_index(con: sqlite3.Connection, path: str, cols: list[str], idcol: str | None) -> int:
+    """Word index of the text columns in sqlite's own full-text search, rebuilt when the file, the columns or the id
+    change. Vectors live in a second table under a hash of their text, so a new pull embeds only new texts."""
+    st = Path(path).stat()
+    src = json.dumps([Path(path).name, st.st_size, st.st_mtime_ns, cols, idcol, ENCODING])
+    con.execute("CREATE TABLE IF NOT EXISTS find_meta (src TEXT, n INTEGER)")
+    con.execute("CREATE TABLE IF NOT EXISTS find_vec (h TEXT PRIMARY KEY, v BLOB)")
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS find_skip (id TEXT PRIMARY KEY)")
+    old = con.execute("SELECT src, n FROM find_meta").fetchone()
+    if old and old[0] == src:
+        return old[1]
+    seen, n = set(), 0
+
+    def rows():
+        nonlocal n
+        for n, r in enumerate(iter_rows(path), 1):
+            seen.update(c for c in (*cols, idcol) if c in r)
+            rid = r.get(idcol) if idcol else None
+            yield (str(n if is_null(rid) else rid), *("" if is_null(r.get(c)) else str(r[c]) for c in cols))
+
+    con.isolation_level = None  # one explicit transaction: a failed build leaves the old index in place
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        con.execute("DROP TABLE IF EXISTS find_rows")
+        con.execute(f"CREATE VIRTUAL TABLE find_rows USING fts5(id UNINDEXED, {', '.join(f'c{i}' for i in range(len(cols)))}, "
+                    "tokenize='porter unicode61 remove_diacritics 2')")
+        con.executemany(f"INSERT INTO find_rows VALUES ({', '.join('?' * (len(cols) + 1))})", rows())
+        gone = [c for c in (*cols, idcol) if c and c not in seen]
+        if not n or gone:
+            raise ValueError(f"{path}: " + (f"no column {', '.join(gone)}" if n else "no rows"))
+        con.execute("DELETE FROM find_meta")
+        con.execute("INSERT INTO find_meta VALUES (?, ?)", (src, n))
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.isolation_level = ""
+    return n
+
+
+def word_rank(con: sqlite3.Connection, query: str, ncols: int, pool: int) -> list[tuple[int, float]]:
+    """The POOL rows that share the most telling words with the query (BM25, word forms folded, the first column
+    counted twice): (rowid, score), the best at 1."""
+    terms = dict.fromkeys(w for w in re.findall(r"[^\W_]+", query.lower()) if w not in STOPWORDS)
+    if not terms:
+        return []
+    weights = ", ".join(["0.0", "2.0" if ncols > 1 else "1.0"] + ["1.0"] * (ncols - 1))
+    hits = con.execute("SELECT rowid, rank FROM find_rows WHERE find_rows MATCH ? AND rank MATCH ? "
+                       "AND id NOT IN (SELECT id FROM temp.find_skip) ORDER BY rank LIMIT ?",
+                       (" OR ".join(f'"{w}"' for w in terms), f"bm25({weights})", pool)).fetchall()
+    best = -hits[0][1] if hits else 0
+    return [(i, -s / best if best > 0 else 1.0) for i, s in hits]
+
+
+def embed(texts: list[str], model: str, url: str) -> list[list[float]]:
+    """One vector per text from an Ollama server."""
+    import urllib.request  # slow to import, and only this needs it
+    req = urllib.request.Request(url.rstrip("/") + "/api/embed", headers={"Content-Type": "application/json"},
+                                 data=json.dumps({"model": model, "input": texts, "truncate": True}).encode())
+    with urllib.request.urlopen(req, timeout=300) as r:
+        return json.load(r)["embeddings"]
+
+
+def vectors(con: sqlite3.Connection, texts: list[str], model: str, url: str, batch: int = 32) -> dict[str, array]:
+    """Unit vectors by text, from the cache where it has them."""
+    keys = {t: hashlib.sha1(f"{model} {t}".encode("utf-8", "replace")).hexdigest() for t in texts}
+    out = {}
+    for t, h in keys.items():
+        hit = con.execute("SELECT v FROM find_vec WHERE h = ?", (h,)).fetchone()
+        if hit:
+            out[t] = array("f", hit[0])
+    todo = sorted((t for t in keys if t not in out), key=len)
+    parts = [todo[k:k + batch] for k in range(0, len(todo), batch)]
+    pool = ThreadPoolExecutor(4)  # four requests at once ran 3 to 5 times as many texts a second as one
+    try:
+        for part, got in zip(parts, pool.map(lambda p: embed(p, model, url), parts)):
+            for t, v in zip(part, got):
+                size = math.sqrt(sum(x * x for x in v)) or 1.0
+                out[t] = array("f", (x / size for x in v))
+                con.execute("INSERT OR REPLACE INTO find_vec VALUES (?, ?)", (keys[t], out[t].tobytes()))
+            con.commit()
+    except (OSError, KeyError, ValueError) as e:
+        raise ValueError(f"no embeddings from {url} ({e}); start the server and pull {model}, or run "
+                         "without --embed for the word ranking") from None
+    finally:
+        pool.shutdown(cancel_futures=True)
+    return out
+
+
+def find(con: sqlite3.Connection, queries: list[str], ncols: int, pool: int = 200, model: str | None = None,
+         url: str = "http://127.0.0.1:11434", share: float = 0.8, chars: int = 1000) -> list[dict]:
+    """Per query {rowid: score}. Words choose the pool; with a model, meaning orders it: SHARE of the score is the
+    cosine between query and row, the rest the word score."""
+    out = [{i: s for i, s in word_rank(con, q, ncols, pool)} for q in queries]
+    if model:
+        gemma = "embeddinggemma" in model  # trained with these two prompts; other models get the plain text
+        text = {}
+        for i in {i for hits in out for i in hits}:
+            first, *rest = con.execute(f"SELECT {', '.join(f'c{c}' for c in range(ncols))} FROM find_rows WHERE rowid = ?", (i,)).fetchone()
+            title, body = (first, " ".join(rest)) if rest else ("", first)
+            text[i] = f"title: {title or 'none'} | text: {body[:chars]}" if gemma else f"{title} {body[:chars]}".strip()
+        asked = [f"task: search result | query: {q}" if gemma else q for q in queries]
+        vec = vectors(con, [*asked, *text.values()], model, url)
+        out = [{i: share * sum(map(operator.mul, vec[a], vec[text[i]])) + (1 - share) * s for i, s in hits.items()}
+               for a, hits in zip(asked, out)]
+    return out
+
+
+def cmd_find(a) -> int:
+    cols = [c.strip() for c in a.text.split(",") if c.strip()]
+    queries = list(a.query)
+    if a.queries:
+        queries += [l.strip() for l in Path(a.queries).read_text(encoding="utf-8").splitlines() if l.strip() and l[0] != "#"]
+    if not cols or not queries or a.top < 1 or a.pool < 1:
+        raise ValueError("give --text columns, at least one query, and --top and --pool of 1 or more")
+    seen = Path(a.seen) if a.seen else None
+    skip = set(seen.read_text(encoding="utf-8").split("\n")) if seen and seen.exists() else set()
+    con = sqlite3.connect(a.db or ":memory:", timeout=60)
+    try:
+        n = find_index(con, a.file, cols, a.id)
+        con.executemany("INSERT OR IGNORE INTO temp.find_skip VALUES (?)", ((i,) for i in skip))
+        scored = find(con, queries, len(cols), a.pool, a.embed, a.embed_url)
+        best = {}  # a row that answers several queries is listed once, where it fits best
+        for q, hits in enumerate(scored):
+            for i, s in hits.items():
+                if i not in best or s > best[i][0]:
+                    best[i] = (s, q)
+        out = []
+        for q, query in enumerate(queries):
+            top = sorted(((s, i) for i, (s, k) in best.items() if k == q), key=lambda x: (-x[0], x[1]))[:a.top]
+            rows = [(s, con.execute("SELECT * FROM find_rows WHERE rowid = ?", (i,)).fetchone()) for s, i in top]
+            out.append({"query": query, "candidates": len(scored[q]),
+                        "hits": [{"id": r[0], "score": round(s, 3), "text": dict(zip(cols, r[1:]))} for s, r in rows]})
+    finally:
+        con.close()
+    if seen:
+        with open(seen, "a", encoding="utf-8") as f:
+            f.writelines(f"{h['id']}\n" for q in out for h in q["hits"])
+    if a.json:
+        print(json.dumps({"rows": n, "queries": out}, indent=2, ensure_ascii=False))
+    else:
+        for q in out:
+            print(f"## {q['query']}  ({len(q['hits'])} of {q['candidates']} candidates, {n} rows)")
+            for h in q["hits"]:
+                first, *rest = (" ".join(v.split()) for v in h["text"].values())
+                print(f"{h['score']:.2f} {h['id']}  {first[:160]}")
+                if a.show and any(rest):
+                    print(f"      {' '.join(rest)[:a.show]}")
+    return 0 if any(q["hits"] for q in out) else 1
+
+
 def main(argv=None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -3327,6 +3580,20 @@ def main(argv=None) -> int:
     ix.add_argument("--since", help="new: run name; list keys never seen up to and including it")
     ix.add_argument("--show", type=int, default=50)
     ix.add_argument("--json", action="store_true")
+    fi = sub.add_parser("find", help="rows by meaning: a word index picks candidates, a local embedding model may rank them")
+    fi.add_argument("file")
+    fi.add_argument("query", nargs="*", help="a full sentence, worded as the row itself might be; several are cheap")
+    fi.add_argument("--queries", help="file with one query per line (# comments)")
+    fi.add_argument("--text", required=True, help="text columns, comma separated; the first (a title) counts twice")
+    fi.add_argument("--id", help="column that names a row (default: its number)")
+    fi.add_argument("--db", help="keep the index and the vectors in this sqlite file; rebuilt when FILE changes")
+    fi.add_argument("--embed", metavar="MODEL", help="rank the candidates by meaning with this Ollama model, e.g. embeddinggemma")
+    fi.add_argument("--embed-url", default="http://127.0.0.1:11434")
+    fi.add_argument("--pool", type=int, default=200, help="candidates per query the word index hands over (default 200)")
+    fi.add_argument("--top", type=int, default=10)
+    fi.add_argument("--show", type=int, default=200, help="characters of the other text columns to print; 0 for none")
+    fi.add_argument("--seen", help="file of row ids to leave out; the rows shown are added to it")
+    fi.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     global ENCODING
     ENCODING = a.encoding
@@ -3339,8 +3606,8 @@ def main(argv=None) -> int:
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
-                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "index": cmd_index}[a.cmd](a)
-    except (OSError, ValueError) as e:
+                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "index": cmd_index, "find": cmd_find}[a.cmd](a)
+    except (OSError, ValueError, csv.Error, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 

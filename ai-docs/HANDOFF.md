@@ -1,5 +1,7 @@
 # Handoff: datawright
 
+State 2026-12-22: branch mirror-mining-lessons adds dw.py find (rows by meaning), date warnings in profile, fixes to load for text fields and wrapped JSON, and references/bulk-snapshots.md. 116 unit tests pass (87 before). The version is not bumped on the branch: bump it at the merge. Not built: an eval case for find; reading Parquet (export JSON lines with DuckDB); finding rows that share no word with the query (a second pool by embeddings would need every row embedded first).
+
 State 2026-12-12: 0.11.0 adds dw.py dedupe and normalize (Schildgen book round, branch books-schildgen); 61 unit tests pass. Not built: dedupe --agg col=mean and keep-by-max-of-column.
 
 State 2026-12-11: branch learnings-two-machine-run adds six lessons to skills/datawright/LEARNINGS.md (L-003 to L-008), in a pull request, not merged. No change to SKILL.md or dw.py, no version change. 39 unit tests pass. Possible builds they point to, none started: `dw.py join --weight COL` (rows and summed measure behind each unmatched key, largest first; L-003), an as-of field in the snapshot helper already listed under Next (L-004), and a tagged-run compare on top of `diff` (L-005).

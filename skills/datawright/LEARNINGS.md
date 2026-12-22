@@ -6,6 +6,22 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-015 · 2026-12-22 · One bad row aborts a whole COPY, and a trial on good files will not show it
+- Trigger: 2026-12-21, rebuilding OpenAlex abstracts in DuckDB with a cast from JSON to MAP: the first 185 files ran clean, then two passes died within three batches, on a word held twice (`Map keys must be unique`) and an index cut off at 32,759 bytes (`Malformed JSON`).
+- Hypothesis: a strict cast is all or nothing per query, and damage of one row in thousands does not show in a small trial.
+- Rule: wrap a conversion of outside data in `TRY(...)`, keep the rows that come out NULL countable, and compare that count with the rows read; plant one bad row of each known kind in the test.
+- Evidence: 1 of 14,220 and 1 of 2,507 rows NULL in the batches that had crashed, same text in 5,340 of 5,340 on a clean file; planted rows rerun 2026-12-22; references/bulk-snapshots.md
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-22
+
+### L-014 · 2026-12-22 · A job publishes its own result; the shell around it cannot know that it worked
+- Trigger: 2026-12-21, a three-pass cut in a shell loop printed "moved" after every pass; two of the three had failed and moved nothing, which only a look at the log showed.
+- Hypothesis: a loop that prints a fixed line after each command reports that the loop ran, not that the command did.
+- Rule: move or rename the finished output inside the script, after its last step; let the wrapper write FAILED on a non-zero exit; count the result against a count made another way before anything reads it.
+- Evidence: the cut log of 2026-12-21; references/bulk-snapshots.md
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-22
+
 ### L-013 · 2026-12-20 · OpenAlex misses most US dissertations: ask for the school, then read the department's PhD alumni list
 - Trigger: 2026-12-20, a person's 2011 classics PhD: a full scan of 1,563 name matches in the OpenAlex works mirror and the live API found nothing; the department's alumni web page listed the name, dissertation title, year and advisor at once.
 - Hypothesis: theses reach OpenAlex only through repositories that feed it; ProQuest-only theses are absent, so an empty result says nothing about whether the work exists.
