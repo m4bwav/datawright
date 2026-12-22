@@ -3268,7 +3268,7 @@ def shift(y, post, h, per, pre=None, news=None):
 def cmd_shift(a) -> int:
     def day(v, what):
         try:
-            return date.fromisoformat(v if len(v) != 7 else v + "-01")
+            return date.fromisoformat(v)
         except ValueError:
             raise ValueError(f"{what} must be a date, YYYY-MM-DD, not {v!r}") from None
     ev = day(a.event, "--event")
@@ -3318,7 +3318,7 @@ def cmd_shift(a) -> int:
     if a.json:
         print(json.dumps(r, indent=2))
         return 0 if r["verdict"] == "no change shown" else 1
-    print(f"{h} {a.every}{'s' if h > 1 else ''} after {ev}: {r['after']:g} rows, {r['season_before']} in the same season before"
+    print(f"{h} {a.every}{'s' if h > 1 else ''} after {ev}: {r['after']:,.0f} rows, {r['season_before']:,} in the same season before"
           f" ({r['ratio'] - 1:+.1%})" + (f"; the {a.every} of the event is left out" if mixed else ""))
     if r["earlier_dates"]:
         print(f"  the same comparison at {r['earlier_dates']} earlier dates: usually {r['usual'] - 1:+.1%}, nine in ten from"

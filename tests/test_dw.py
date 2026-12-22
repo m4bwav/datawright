@@ -774,6 +774,85 @@ class RatioConformalTests(unittest.TestCase):
             self.assertEqual(dw.main(["ratio", str(f), "--value", "av", "--price", "sp"]), 2)
 
 
+# harvestwright: 2502.03012 https://arxiv.org/abs/2502.03012 - 2026-12-22
+class ShiftTests(unittest.TestCase):
+    def months(self, n, cut=1.0, at=None, rush=1.0, seed=3, grow=0.0):
+        rng = random.Random(seed)
+        return [round((200 + 80 * math.cos(i * math.pi / 6)) * math.exp(rng.gauss(0, 0.05) + grow * i / 12)
+                      * (cut if at is not None and i >= at else rush if at is not None and at - 4 <= i < at else 1))
+                for i in range(n)]
+
+    def run_cli(self, text, *args):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "c.csv")
+            f.write_text(text, encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = dw.main(["shift", str(f), "--date", "d", *args])
+            return rc, out.getvalue(), err.getvalue()
+
+    def table(self, y, first=2015):
+        return "d,n\n" + "".join(f"{first + i // 12}-{i % 12 + 1:02d}-01,{v}\n" for i, v in enumerate(y))
+
+    def test_planted_cut_is_found_and_none_is_not(self):
+        r = dw.shift(self.months(78, 0.7, 72), 72, 6, 12)
+        self.assertEqual(r["verdict"], "change")
+        self.assertAlmostEqual(r["effect"], 0.7, delta=0.05)
+        self.assertEqual(dw.shift(self.months(78), 72, 6, 12)["verdict"], "no change shown")
+
+    def test_steady_growth_is_the_usual_and_its_end_is_a_change(self):
+        y = self.months(78, grow=0.2)
+        self.assertEqual(dw.shift(y, 72, 6, 12)["verdict"], "no change shown")
+        flat = y[:72] + [round(v / math.exp(0.2)) for v in y[72:]]
+        self.assertEqual(dw.shift(flat, 72, 6, 12)["verdict"], "change")
+
+    def test_rush_before_the_deadline_is_not_the_yardstick(self):
+        # the window's season a year before lies in the rush, which doubled the counts from the news on
+        y = self.months(96)
+        y = [v * 2 if 78 <= i < 90 else v for i, v in enumerate(y)]
+        self.assertLess(dw.shift(y, 90, 6, 12)["effect"], 0.6)
+        self.assertAlmostEqual(dw.shift(y, 90, 6, 12, news=78)["effect"], 1.0, delta=0.06)
+
+    def test_too_little_history_is_said(self):
+        r = dw.shift(self.months(42, 0.5, 36), 36, 6, 12)
+        self.assertEqual(r["verdict"], "too little history")
+
+    def test_cli_month_of_the_event_and_partial_ends_are_left_out(self):
+        y = self.months(84, 0.6, 76)
+        rc, out, _ = self.run_cli(self.table(y), "--event", "2021-04-15", "--count", "n", "--json")
+        r = json.loads(out)
+        self.assertEqual((rc, r["window"], r["after"]), (1, 8, sum(y[76:84])))
+        rows = "d\n" + "".join(f"{2015 + i // 12}-{i % 12 + 1:02d}-{k % 28 + 1:02d}\n" for i, v in enumerate(y) for k in range(v))
+        r = json.loads(self.run_cli(rows, "--event", "2021-04-15", "--json")[1])
+        self.assertEqual((r["window"], r["after"]), (7, sum(y[76:83])))  # the newest month may still be filling
+        r = json.loads(self.run_cli(rows, "--event", "2021-04-15", "--until", "2021-12-31", "--json")[1])
+        self.assertEqual((r["window"], r["after"]), (8, sum(y[76:84])))
+
+    def test_cli_weeks_start_at_the_event(self):
+        from datetime import date, timedelta
+        rng, day = random.Random(5), date(2018, 1, 1)
+        rows = "".join(f"{day + timedelta(i)}\n" for i in range(2200)
+                       for _ in range(rng.randint(8, 12) if i < 2000 else rng.randint(5, 7)))
+        rc, out, _ = self.run_cli("d\n" + rows, "--event", str(day + timedelta(2000)), "--every", "week", "--json")
+        r = json.loads(out)
+        self.assertEqual((rc, r["window"]), (1, 28))
+        self.assertAlmostEqual(r["effect"], 0.6, delta=0.05)
+
+    def test_cli_bad_input(self):
+        ok = self.table(self.months(84))
+        for text, args, word in (
+                ("d,n\n", ["--event", "2021-01-01"], "no usable rows"),
+                (ok, ["--event", "2021-13-01"], "--event"),
+                (ok, ["--event", "2031-01-01"], "both sides"),
+                (ok, ["--event", "2021-01-01", "--announced", "2021-02-01"], "--announced"),
+                (ok, ["--event", "2021-01-01", "--window", "-1"], "--window"),
+                ("d,n\n" + "2021-01-01,x\n2021-02-01,-4\n2021-03-01,nan\n", ["--event", "2021-01-01", "--count", "n"], "no usable rows"),
+                (ok + "0021-01-01,5\n", ["--event", "2021-01-01", "--count", "n"], "wrong year")):
+            rc, _, err = self.run_cli(text, *args)
+            self.assertEqual(rc, 2, args)
+            self.assertIn(word, err)
+
+
 # harvestwright: paper 1905.03222 and lo-repeat-sales - 2026-12-12
 class CqrRepeatTests(unittest.TestCase):
     def test_vei_flag_needs_ci_clear_of_range(self):
