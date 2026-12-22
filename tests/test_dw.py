@@ -821,12 +821,65 @@ class ShiftTests(unittest.TestCase):
         y = self.months(84, 0.6, 76)
         rc, out, _ = self.run_cli(self.table(y), "--event", "2021-04-15", "--count", "n", "--json")
         r = json.loads(out)
-        self.assertEqual((rc, r["window"], r["after"]), (1, 8, sum(y[76:84])))
+        self.assertEqual((rc, r["window"], r["after"]), (1, 7, sum(y[76:83])))  # the newest month may still be filling
         rows = "d\n" + "".join(f"{2015 + i // 12}-{i % 12 + 1:02d}-{k % 28 + 1:02d}\n" for i, v in enumerate(y) for k in range(v))
         r = json.loads(self.run_cli(rows, "--event", "2021-04-15", "--json")[1])
-        self.assertEqual((r["window"], r["after"]), (7, sum(y[76:83])))  # the newest month may still be filling
+        self.assertEqual((r["window"], r["after"]), (7, sum(y[76:83])))
         r = json.loads(self.run_cli(rows, "--event", "2021-04-15", "--until", "2021-12-31", "--json")[1])
         self.assertEqual((r["window"], r["after"]), (8, sum(y[76:84])))
+
+    def test_cli_unfinished_newest_period_is_left_out_of_totals_too(self):
+        from datetime import date, timedelta
+        rng = random.Random(5)
+        daily = "d,n\n" + "".join(f"{date(2012, 1, 1) + timedelta(i)},{rng.randint(18, 22)}\n" for i in range(4294))  # to 2023-10-03
+        for every, n in (("month", 2), ("week", 9)):
+            rc, out, _ = self.run_cli(daily, "--event", "2023-08-01", "--count", "n", "--every", every, "--json")
+            r = json.loads(out)
+            self.assertEqual((rc, r["window"]), (0, n))
+            self.assertAlmostEqual(r["ratio"], 1.0, delta=0.02)
+        # --until past the last row does not make October whole
+        self.assertEqual(self.run_cli(daily, "--event", "2023-08-01", "--count", "n", "--until", "2023-10-31")[0], 2)
+
+    def test_cli_from_before_the_first_row_adds_no_empty_months(self):
+        text, args = self.table(self.months(114, 0.7, 108)), ["--event", "2024-01-01", "--count", "n", "--window", "5", "--json"]
+        want = json.loads(self.run_cli(text, *args)[1])
+        self.assertEqual(want["verdict"], "change")
+        for start in ("2014-06-01", "2001-01-01"):
+            self.assertEqual(json.loads(self.run_cli(text, *args, "--from", start)[1]), want)
+
+    def test_cli_a_period_the_file_does_not_show_whole_is_never_a_zero(self):
+        lines = self.table(self.months(114)).splitlines()
+        args = ["--event", "2023-07-01", "--count", "n", "--window", "6"]
+        self.assertEqual(self.run_cli("\n".join(lines), *args)[0], 0)
+        for month in ("2023-08", "2022-09"):  # in the window, in the yardstick
+            i = next(i for i, x in enumerate(lines) if x.startswith(month))
+            for name, got in (("absent", []), ("blank", [month + "-01,"]), ("negative", [month + "-01,-5"]), ("huge", [month + "-01,1e308"]),
+                              ("given twice", [lines[i], month + "-01,190"])):
+                rc, _, err = self.run_cli("\n".join(lines[:i] + got + lines[i + 1:]), *args)
+                self.assertEqual(rc, 2, (month, name))
+                self.assertIn(month + "-01", err)
+        i = next(i for i, x in enumerate(lines) if x.startswith("2018-05"))  # elsewhere: said, and left out
+        rc, out, _ = self.run_cli("\n".join(lines[:i] + lines[i + 1:]), *args)
+        self.assertEqual(rc, 0)
+        self.assertIn("1 months missing", out)
+        two = "d,t,n\n" + "".join(f"{d},{t},{n}\n" for d, n in (x.split(",") for x in lines[1:]) for t in "ab"
+                                 if (d, t) != ("2023-08-01", "b"))
+        self.assertEqual(self.run_cli(two, *args)[0], 2)  # one type of thing lacks its total
+
+    def test_cli_hole_in_a_file_of_rows(self):
+        from datetime import date, timedelta
+        days = [date(2015, 1, 1) + timedelta(i) for i in range(2500)]  # to 2021-11-04
+        text = lambda gone: "d\n" + "".join(f"{d}\n" * 3 for d in days if not gone(d))
+        args = ["--event", "2021-04-01", "--window", "6"]
+        self.assertEqual(self.run_cli(text(lambda d: d.weekday() > 4), *args)[0], 0)  # closed at weekends
+        gone = text(lambda d: date(2021, 6, 5) < d < date(2021, 6, 25))
+        self.assertEqual(self.run_cli(gone, *args)[0], 2)
+        self.assertEqual(self.run_cli(gone, *args, "--empty-is-zero")[0], 1)
+        self.assertEqual(self.run_cli(text(lambda d: False), "--event", "2021-08-01", "--until", "2021-12-31")[0], 2)
+
+    def test_cli_a_fall_to_nothing_is_a_change(self):
+        rc, out, _ = self.run_cli(self.table(self.months(114, 0, 108)), "--event", "2024-01-01", "--count", "n", "--json")
+        self.assertEqual((rc, json.loads(out)["after"], json.loads(out)["verdict"]), (1, 0, "change"))
 
     def test_cli_weeks_start_at_the_event(self):
         from datetime import date, timedelta
