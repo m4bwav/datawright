@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261222-5 · 2026-12-22 · 0.24.2: the description fits every agent
+because: Copilot CLI drops a skill whose description is over 1,024 characters (the limit of the Agent Skills format) and Codex cuts it there, so the skill was missing in one agent and lost its last triggers in the other (https://docs.nvidia.com/skills/skillevaluator/harness-check)
+files: SKILL.md (description), tests/test_skill_header.py
+The description went from 1383 to 998 characters. It names the kinds of job instead of every dw.py command, and the body still lists them all.
+
 ### C-20261222-4 · 2026-12-22 · 0.24.1: bulk-snapshots reference, five more lessons from a pass over OpenAlex
 because: L-018
 files: references/bulk-snapshots.md (Out of memory, Know what you are counting, One bad row aborts a whole COPY, Papers newer than the dump, Find rows by meaning), SKILL.md (one pointer line), LEARNINGS.md
