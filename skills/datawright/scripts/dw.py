@@ -2569,13 +2569,19 @@ def cmd_conformal(a) -> int:
     return 1 if under or "warning" in res else 0
 
 
+def _year_month(d):
+    """(year, month) of 2010-06-15, 2010/6, 20100615, 201006 or 2010 (month 1); the month is None when it does not read."""
+    m = re.match(r"(\d{4})(?:[-/. ](\d\d?)(?!\d)|(\d\d)(?:(?:\d\d)?(?!\d)|\d{4})|()$|\D|\d{3}(?!\d))", d)
+    if not m:
+        raise ValueError(f"date {d!r} does not read YYYY-MM-DD, YYYYMMDD or YYYY-MM")
+    month = 1 if m[4] == "" else int(m[2] or m[3] or 0)
+    return int(m[1]), month if 1 <= month <= 12 else None
+
+
 def _period(d, by):
-    try:
-        y, m = int(d[:4]), int(d[5:7]) if len(d) >= 7 else 1
-    except ValueError:
-        m = 0
-    if not 1 <= m <= 12:
-        raise ValueError(f"date {d!r} does not read YYYY-MM-DD or YYYY-MM")
+    y, m = _year_month(d)
+    if by != "year" and m is None:
+        raise ValueError(f"date {d!r} has no month from 1 to 12; --by-period year needs only the year")
     return f"{y:04d}" if by == "year" else f"{y:04d}-Q{(m - 1) // 3 + 1}" if by == "quarter" else f"{y:04d}-{m:02d}"
 
 
@@ -2628,7 +2634,7 @@ def _sale_pairs(sales, by):
         for (d1, p1), (d2, p2) in zip(v, v[1:]):
             t1, t2 = _period(d1, by), _period(d2, by)
             if t1 != t2:
-                ym = [int(d[:4]) * 12 + (int(d[5:7]) if len(d) >= 7 else 1) for d in (d1, d2)]
+                ym = [y * 12 + (m or 1) for y, m in map(_year_month, (d1, d2))]
                 gap = (ym[1] - ym[0]) / 12
                 pairs.append((t1, t2, math.log(p2 / p1), max(gap, 0.0)))
                 ids.append(hid)
@@ -2764,14 +2770,15 @@ def area_index(sales, area_of, where, by="quarter", min_half=40, weights=None):
         return fits[group]
 
     def step(group, t0, t1):
-        """(log change, its variance) between two periods, or None when no chain of pairs links them."""
+        """(log change, its variance per unit of residual variance, the residual variance) between two periods, or None
+        when no chain of pairs links them."""
         base, at, beta, inv, s2 = fit(group)
         if t0 not in base or base.get(t1) != base[t0]:
             return None
         i, j = at.get(t0), at.get(t1)
         cov = lambda p, q: inv[p][q] if p is not None and q is not None else 0.0
         change = (beta[j] if j is not None else 0.0) - (beta[i] if i is not None else 0.0)
-        return change, None if s2 is None else max(s2 * (cov(i, i) + cov(j, j) - 2 * cov(i, j)), 0.0)
+        return change, max(cov(i, i) + cov(j, j) - 2 * cov(i, j), 0.0), s2
 
     market = frozenset(names)
     level = {a: [0.0] for a in names}
@@ -2813,8 +2820,13 @@ def area_index(sales, area_of, where, by="quarter", min_half=40, weights=None):
         if whole:
             part = {g: sum(share[a] for a in m) / whole for g, m in use.items()}
             total.append(total[-1] + sum(part[g] * moves[g][0] for g in use))
-            known = all(moves[g][1] is not None for g in use)
-            total_se[t1] = math.sqrt(sum(part[g] ** 2 * moves[g][1] for g in use)) if known else None
+            total_se[t1] = None
+            if all(moves[g][2] is not None for g in use):
+                var = sum(part[g] ** 2 * moves[g][1] * moves[g][2] for g in use)
+                if market in use:  # it holds the other groups' pairs too: least squares on a part and on the whole covary by
+                    # the whole's variance, here with the part's own residual variance
+                    var += 2 * part[market] * moves[market][1] * sum(part[g] * moves[g][2] for g in use if g != market)
+                total_se[t1] = math.sqrt(var)
     show = lambda v: {t: 100 * math.exp(x) for t, x in zip(periods, v)}
     out["areas"] = {a: {"index": show(level[a]), "pairs": sum(c[0] for c in cells[a].values()), "steps_shared": joined[a],
                         **({"weight": share[a] / whole} if whole else {})} for a in names}
@@ -2900,7 +2912,7 @@ def _repeat_by_area(a, rows, sales) -> int:
 
 def cmd_repeat(a) -> int:
     rows = load(a.file)
-    sales = [(row.get(a.id), (row.get(a.date) or "").strip(), num(row.get(a.price))) for row in rows]
+    sales = [(row.get(a.id), str(row.get(a.date) or "").strip(), num(row.get(a.price))) for row in rows]
     if a.by:
         return _repeat_by_area(a, rows, sales)
     if a.lat or a.lon or a.weights or a.out:

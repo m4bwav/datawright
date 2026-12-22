@@ -1127,6 +1127,33 @@ class CqrRepeatTests(unittest.TestCase):
                 n += 1
         self.assertTrue(0.88 < inside / n <= 1, inside / n)
 
+    def test_repeat_by_area_error_counts_shared_pairs(self):
+        """Without coordinates thin areas take the market's change, which holds the other areas' pairs as well."""
+        inside = n = 0
+        for seed in range(60):
+            rng = random.Random(seed)
+            homes = [(f"{a}-{h}", f"a{a}") for a in range(12) for h in range(400 if a > 9 else 60)]
+            sales = [(h, f"{2015 + t}-06-01", math.exp(0.05 * t + rng.gauss(0, 0.1))) for h, _ in homes for t in rng.sample(range(6), 2)]
+            r = dw.area_index(sales, dict(homes), {}, "year", 40, {f"a{a}": 400 if a > 9 else 60 for a in range(12)})
+            v = [math.log(x) for x in r["total"].values()]
+            inside += sum(abs(y - x - 0.05) < 1.96 * se for x, y, se in zip(v, v[1:], r["total_se"].values()))
+            n += 5
+        self.assertTrue(0.92 < inside / n < 0.98, inside / n)
+
+    def test_repeat_reads_dates_with_and_without_dashes(self):
+        iso = [("a", "2010-06-15", 100), ("a", "2012-11-15", 121), ("b", "2010-06-20", 100), ("b", "2011-02-20", 110),
+               ("c", "2011-02-01", 100), ("c", "2012-11-02", 110)]
+        for by in ("year", "quarter", "month"):
+            want = dw.repeat_index(iso, by, True)
+            for form in (lambda d: d.replace("-", ""), lambda d: d[:7].replace("-", ""), lambda d: d.replace("-", "/"),
+                         lambda d: d.replace("-0", "-"), lambda d: d.replace("-", "") + "120000"):
+                self.assertEqual(dw.repeat_index([(h, form(d), p) for h, d, p in iso], by, True), want)
+        for d in ("2010", "2010-13-01", "2010-00-00", "2010167"):
+            self.assertEqual(dw._period(d, "year"), "2010")
+        self.assertEqual(dw._period("2010", "quarter"), "2010-Q1")
+        for d, by in (("06/15/2010", "year"), ("40344", "year"), ("20101301", "quarter"), ("2010-13", "month")):
+            self.assertRaises(ValueError, dw._period, d, by)
+
     def test_repeat_by_area_without_coordinates_uses_the_whole_market(self):
         rows = [(*r[:4], "", "") for r in self.two_sides(random.Random(3))]
         _, r = self.by_area(rows, "--json")
