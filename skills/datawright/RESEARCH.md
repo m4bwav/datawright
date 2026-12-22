@@ -128,3 +128,11 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Sources: Rey, Arribas-Bel and Wolf, Geographic Data Science with Python, 2023, ch. 7, 11 and 12; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv (sales), https://datacatalog.cookcountyil.gov/resource/x54s-btds (building facts), https://datacatalog.cookcountyil.gov/resource/pabr-t5kh (coordinates and codes), all read 2026-12-22
 - Magnitude: minor
 - Applied: C-20261222-3
+
+### R-20261222-8 · 2026-12-22 · Interpolated rows leak the next real value
+- Summary: A set of 122 economics chart scripts fills between known years by straight line (one draws monthly values from seven known years per country) and extends series by a growth rate, then treats both like observations. Charted, that is a labelling fault; modelled, it is a leak, because a filled row is computed from the next known one.
+- Checked on 200 Gaussian random walks of 240 steps, 1 row in 12 kept and the rest filled by straight line. Forecasting each step as the one before it explains -0.99 of the step variance on the walks and 0.84 on the filled copies. A random walk's steps cannot be forecast, so all of the gain is the fill.
+- Track: subject
+- Sources: https://github.com/ishandutta2007/economics_plots (MIT, commit 2dd8b606), read 2026-12-22
+- Magnitude: minor
+- Applied: SKILL.md, Step 4b
