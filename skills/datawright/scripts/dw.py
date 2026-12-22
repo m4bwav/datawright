@@ -3075,6 +3075,11 @@ def spar_index(sales, by="year", shrink=10.0):
             bins[round(x, 2)] = bins.get(round(x, 2), 0) + 1
     usual_ratio = max(bins, key=bins.get)
     same = [t for t, v in cells.items() if len(v) >= 20 and sum(abs(x - usual_ratio) < 0.011 for x in v) > 0.3 * len(v)]
+    # a plain copy shows in few sales too: then the middle ratio of all sales is the copied one, and most sales have it
+    middle = statistics.median(x for v in cells.values() for x in v)
+    copies = {t: sum(abs(x - middle) < 0.005 for x in v) for t, v in cells.items()}
+    if sum(copies.values()) > max(4, 0.6 * sum(map(len, cells.values()))):
+        same = set(same) | {t for t, v in cells.items() if copies[t] > 0.6 * len(v)}
     both = lambda t: None if error[t] is None or error[first] is None else math.hypot(error[t], error[first])
     out = {"sales": len(sales), "periods": periods, "index": {t: 100 * math.exp(level[t] - level[first]) for t in periods},
            "count": {t: len(cells[t]) for t in periods}, "se": {t: both(t) for t in periods[1:]},
@@ -3112,6 +3117,7 @@ def cmd_spar(a) -> int:
         elif home and (home, d, price, value) in seen:
             left["the same sale again"] += 1
         else:
+            d = re.sub(r"^(\d{4})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$", r"\1-\2-\3", d)  # 20190131
             if not re.match(r"\d{4}-(0[1-9]|1[0-2])(?!\d)" if a.by_period != "year" else r"\d{4}$|\d{4}-(0[1-9]|1[0-2])(?!\d)", d):
                 raise ValueError(f"date {d!r} does not read YYYY-MM-DD or YYYY-MM")
             seen.add((home, d, price, value))

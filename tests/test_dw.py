@@ -1133,6 +1133,18 @@ class CqrRepeatTests(unittest.TestCase):
         self.assertIn("set from the sale prices", out)
         exact = [(i, d, round(p * (1.1 if d > "2021" else 1), 2), v) for i, d, p, v in chased]  # no noise, but the ratio moves
         self.assertEqual(self.ask("id,date,price,av", exact, *args)[0], 0)
+        for n in (2, 5, 19):  # a plain copy shows in few sales a period too, and dates may come without dashes
+            few = [(f"{y}-{i}", f"{y}0501", 90000 + 7770 * i + 9000 * (y - 2019), 90000 + 7770 * i + 9000 * (y - 2019)) for i in range(n) for y in (2019, 2020, 2021)]
+            code, out = self.ask("id,date,price,av", few, *args)
+            self.assertEqual(code, 1)
+            self.assertIn("many sales in 2019, 2020, 2021 have one and the same ratio", out)
+        rng = random.Random(4)  # honest values and prices, both rounded to 10,000, are no copy
+        homes = [(f"{y}-{i}", y, rng.lognormvariate(12, 0.4)) for y in (2019, 2020, 2021) for i in range(19)]
+        honest = [(i, f"{y}-05-01", round(t * 1.1 ** (y - 2019) * rng.lognormvariate(0, 0.15), -4), round(t, -4)) for i, y, t in homes]
+        self.assertEqual(self.ask("id,date,price,av", honest, *args)[0], 0)
+        bad = [("a", "20191301", 1e5, 1e5), ("b", "20200101", 1e5, 1e5)]
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.ask("id,date,price,av", bad, *args)[0], 2)
 
     def test_spar_odd_rows(self):
         cols, rows = "id,date,price,av,area", self.spar_rows()
