@@ -54,7 +54,7 @@ It lost 1 of 14,220 and 1 of 2,507 rows on the two batches that had crashed. On 
 
 From Python, DuckDB 2.0 hands out results differently (tested on 2.0.1). `duckdb.sql(q).fetchone()` is gone; use `con.execute(q).fetchall()`. After a `con.execute(q).fetchone()`, `con.sql()` on the same connection fails with `Resource In Use` until that result is read to the end.
 
-Pass a list of names as one parameter: `con.execute("select ... where name in (select unnest(?))", [names])` took 0.07 s for 100,000 names. A tuple pasted into the query text (`f"... in {names}"`) works until a name holds an apostrophe. Python then prints that name in double quotes and SQL reads it as a column: an error, or a wrong count if a column has that name. Filling a table with `executemany` is safe but slow (20,000 names took 4 s).
+Pass a list of names as one parameter: `con.execute("select ... where name in (select unnest(?))", [names])` took 0.07 s for 100,000 names. Give it a list, not a set, and take `None` out before a `not in`: one `None` there returns no rows at all. A tuple pasted into the query text (`f"... in {names}"`) works until a name holds an apostrophe. Python then prints that name in double quotes and SQL reads it as a column: an error, or a wrong count if a column has that name. Filling a table with `executemany` is safe but slow (20,000 names took 4 s).
 
 ## Papers newer than the dump
 
