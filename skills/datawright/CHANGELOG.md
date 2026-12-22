@@ -6,7 +6,7 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
-### C-20261222-2 · 2026-12-22 · 0.22.0: repeat prints the error of every change, its weights get a floor, unsmooth tells noise from smoothing
+### C-20261222-2 · 2026-12-22 · 0.23.0: repeat prints the error of every change, its weights get a floor, unsmooth tells noise from smoothing
 because: R-20261222-1, L-016
 files: scripts/dw.py (repeat_index, repeat, lag1, unsmooth, help texts of sim and calibrate), SKILL.md (repeat and unsmooth lines), tests/test_dw.py (five tests)
 `repeat` gave index values with no error, so a quarter's jump could not be told from chance. Each change now has its standard error from the regression, and a closing line says what share of the swing between periods is that error. New JSON fields: `change`, `change_se`, `noise_share`. Exit codes are unchanged.
@@ -14,6 +14,16 @@ Fixed: `repeat --weighted` could hand nearly all weight to a few pairs. It expec
 `unsmooth` stopped with a bare error when returns undo each other. It now says that this is random error, gives its size, and still exits 2.
 `dw.py --help` printed a Python dictionary for `sim` and `calibrate` (a bare percent sign).
 Measured on Cook County IL sales, four townships, two random halves of the homes against each other: the true gap was within two printed errors 89 to 96% of the time. With the floor, the halves of a held-out township disagreed by 12.0% on a quarter's change, against 13.7% before and 12.2% with no weights.
+Checked again by a second session on two other townships: 88 to 94% within two errors, and the halves agree as well with the weights as without (5.1% and 5.2% on a year's change, 30 draws). The errors match a separate least-squares fit. Of 408 US metros in the FHFA index, 54 are called noise; the level error is 0.94 times the published one at the median, 0.6 to 1.8 for most.
+Fixed: `unsmooth` divided by zero on returns that never change; it now says so and exits 2.
+
+### C-20261222-1 · 2026-12-22 · 0.22.0: dw.py find, default-date warning, text fields load intact, bulk-snapshot reference
+because: L-014, L-015; lessons from mining an OpenAlex mirror
+files: scripts/dw.py (find, date_warnings, load, iter_rows, main), references/bulk-snapshots.md (new), SKILL.md (description, Step 1, Step 5), LEARNINGS.md, README.md, tests/test_text.py (new), tests/test_dw.py (IndexTests)
+`dw.py find` ranks the rows of a CSV or JSON file by meaning: words first (BM25 in sqlite's full-text search), then a local embedding model if asked. Held-out nDCG@10 (BEIR, settings chosen on SciFact): NFCorpus 0.211 when every word must match, 0.330 words, 0.372 with `embeddinggemma`; FiQA (100 questions) 0.056, 0.255, 0.396; TREC-COVID (50 needs, 171,332 abstracts, run by the independent check) 0.278, 0.639, 0.828. Before: a hand-written regex. Several searches may share one `--db`; one whose index is rebuilt meanwhile stops with exit 2.
+`profile` warns when the 1st of a month or 1 January holds three times its share of the dates, and on stand-ins such as 1900-01-01. It fires on October 2026 papers (45,761 of 282,491), Cook County sales 2018-20 (5,632 of 40,000; the county's own flag marks where a more precise date replaced the first one, and 91% of the unmarked dates are firsts against 3% of the marked) and, held out, Wikidata birth dates (7,451 of 29,305 on 1 January). It stays quiet on ten precisely dated columns from Cook County, Austin, San Francisco and Wikidata. The independent check found it firing on 2 of 12 other day-exact columns, both with dates in clumps, so the first must now also hold 1.5 times what the second busiest other day holds. On a third set, fetched after that change, it fired on Crossref publication dates (half known only to the month or year) and on none of 13 day-exact columns; before the change it fired on one.
+Fixed in `load`, so in every command: a line break inside a quoted CSV field was dropped and glued two words together; U+2028, U+0085 and form feed cut a CSV row in two, and the first two broke JSON lines; a `.json` API answer (`{"results": [...]}`) read as one row or was refused; a field over 131,072 characters was refused. sqlite and csv errors now exit 2 instead of a traceback. `index` keys, like `find` queries, may follow an option on every supported Python; 3.10 refused them.
+The mirroring paragraph of Step 5 moved to the new reference, which adds cutting, counting, the `TRY()` form for abstracts and the list API.
 
 ### C-20261220-2 · 2026-12-20 · 0.21.0: dw.py bins, split-by-unit and forecasting baselines
 because: harvest of the AI x real estate x Atlanta OpenAlex subset (technique-harvest log 2026-12-20-atl-papers-mined)

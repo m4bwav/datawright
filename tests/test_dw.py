@@ -966,6 +966,10 @@ class CqrRepeatTests(unittest.TestCase):
         code, out = self.ask("ret", calm, "unsmooth", "--col", "ret", "--json")
         self.assertEqual((code, json.loads(out)["finding"]), (2, "no smoothing"))
         self.assertEqual(self.ask("ret", noisy, "unsmooth", "--col", "ret", "--a", "0.3")[0], 0)  # a given weight still filters
+        for extra in ((), ("--a", "0.3")):  # returns that never change divided by zero
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(self.ask("ret", [(0.01,)] * 8, "unsmooth", "--col", "ret", *extra)[0], 2)
+            self.assertIn("never change", err.getvalue())
 
     def test_help_lists_every_command_in_words(self):
         with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit):
@@ -995,6 +999,7 @@ class IndexTests(unittest.TestCase):
             self.assertEqual([x["present"] for x in b], [True, False, True])
             self.assertEqual(b[2]["changed"], [])  # compared with the last run it was present in
             self.assertEqual(dw.main(["index", "seen", db, "zz"]), 1)
+            self.assertEqual(dw.main(["index", "seen", db, "--show", "5", "a"]), 0)  # keys after an option
             self.assertEqual(dw.index_build(str(root), db, ["id"])["rows"], 7)  # rebuild replaces
             with self.assertRaises(ValueError):
                 dw.index_new(db, "nope")
