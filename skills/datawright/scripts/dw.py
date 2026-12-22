@@ -171,7 +171,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import csv
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 import hashlib
 import io
 import json
@@ -2457,7 +2457,7 @@ def rolling_q(cal, new, alpha, window=0, min_group=100, lag=60, gamma=0.0):
 
     cal and new hold (date or None, group, score or None). Undated rows use all of cal. Dated ones are
     recalibrated each month on rows (new ones included) at least `lag` days older than the month, the latest
-    `window` per group. A group under min_group rows borrows the overall scores. gamma > 0 is adaptive conformal
+    `window` per group plus any others dated the same day as the oldest of them. A group under min_group rows borrows the overall scores. gamma > 0 is adaptive conformal
     inference: a group whose published months missed too often gets a stricter level, and the reverse.
     Returns (one width per new row, the groups that borrowed)."""
     pool = {}
@@ -2472,11 +2472,14 @@ def rolling_q(cal, new, alpha, window=0, min_group=100, lag=60, gamma=0.0):
         months.setdefault(r[0].replace(day=1) if r[0] else None, []).append(i)
     out, borrowed, level, sent, prev = [None] * len(new), set(), {}, {}, date.min
     for m in sorted(months, key=lambda x: x or date.min):
-        cut = m - timedelta(days=lag) if m else None
+        cut = date.fromordinal(max(1, m.toordinal() - lag)) if m else None
         def scores(key):
             v = pool.get(key, [])
             v = v[:bisect.bisect_left(v, (cut,))] if cut else v
-            return [s for _, s in v[-window:]]
+            start = max(0, len(v) - window) if window else 0
+            if start:  # rows sharing the oldest date all count: any cut among them would depend on score or file order
+                start = bisect.bisect_left(v, (v[start][0],))
+            return [s for _, s in v[start:]]
         if gamma and cut:
             for g, seen in sent.items():
                 miss = [x for d, x in seen if prev <= d < cut]
@@ -2526,8 +2529,8 @@ def cmd_conformal(a) -> int:
         raise ValueError("--per-group needs --by")
     if a.feedback and not a.date:
         raise ValueError("--feedback needs --date")
-    if a.window < 1 or a.min_group < 1 or a.lag < 0 or not 0 <= a.feedback <= 1:
-        raise ValueError("--window and --min-group must be 1 or more, --lag 0 or more, --feedback 0 to 1")
+    if a.window < 1 or a.min_group < 1 or not 0 <= a.lag <= 36500 or not 0 <= a.feedback <= 1:
+        raise ValueError("--window and --min-group must be 1 or more, --lag 0 to 36500 days, --feedback 0 to 1")
     tf = (lambda v: math.log(v)) if a.relative else (lambda v: v)
     def pred_of(r):
         if a.lo:
@@ -3740,7 +3743,8 @@ def main(argv=None) -> int:
     cf.add_argument("--date", help="date column (YYYY-MM-DD): recalibrate every month on the latest known rows, "
                     "those of --new included once their target is known")
     cf.add_argument("--lag", type=int, default=60, help="with --date: days before a target becomes known")
-    cf.add_argument("--window", type=int, default=1000, help="with --date: latest rows used (per group)")
+    cf.add_argument("--window", type=int, default=1000, help="with --date: latest rows used (per group); rows dated "
+                    "the same as the oldest of them all count, so month-dated files use whole months")
     cf.add_argument("--feedback", type=float, default=0.0, help="with --date: tighten or loosen a group's level by "
                     "this times its latest coverage error (adaptive conformal inference; 0.1 is a fair start)")
     cf.add_argument("--lat", help="with --lon: weight calibration rows by distance (spatial conformal)")

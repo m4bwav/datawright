@@ -814,6 +814,14 @@ class CqrRepeatTests(unittest.TestCase):
         q = dw.rolling_q(cal, new, 0.1, window=30, min_group=10, lag=60)[0]
         self.assertEqual((q[0], q[-1]), (1.0, 3.0))
 
+    def test_rolling_q_window_never_picks_among_rows_of_one_date(self):
+        d = dw.date
+        scores = [i / 100 for i in range(100)]  # one month-dated batch: its 90% width is 0.9, the top 30 alone give 0.97
+        new = [(d(2024, 6, 1), "a", None)]
+        for order in (scores, scores[::-1]):  # a file sorted by price must not matter either
+            cal = [(d(2023, 1, 1), "a", 50.0)] * 40 + [(d(2024, 3, 1), "a", s) for s in order]
+            self.assertEqual(dw.rolling_q(cal, new, 0.1, window=30, min_group=10, lag=60)[0], [0.9])
+
     def test_rolling_q_feedback_moves_the_level_both_ways(self):
         d, rng = dw.date, random.Random(3)
         cal = [(d(2023, 12, 1), "a", rng.random()) for _ in range(200)]
@@ -844,7 +852,7 @@ class CqrRepeatTests(unittest.TestCase):
             self.assertEqual(dw.main(["conformal", str(cal), "--new", str(cal), "--target", "y", "--pred", "p",
                                       "--date", "d", "--out", str(out)]), 1)
             self.assertEqual({r["hi"] for r in dw.load(str(out))}, {""})
-            for bad in (["--date", "nope"], ["--feedback", "0.1"], ["--date", "d", "--lag", "-1"],
+            for bad in (["--date", "nope"], ["--feedback", "0.1"], ["--date", "d", "--lag", "-1"], ["--date", "d", "--lag", "99999999"],
                         ["--date", "d", "--window", "0"], ["--date", "d", "--feedback", "nan"],
                         ["--per-group", "--lat", "p", "--lon", "p"]):
                 self.assertEqual(dw.main(base + bad), 2, bad)
