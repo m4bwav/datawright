@@ -906,6 +906,7 @@ class IndexTests(unittest.TestCase):
             self.assertEqual([x["present"] for x in b], [True, False, True])
             self.assertEqual(b[2]["changed"], [])  # compared with the last run it was present in
             self.assertEqual(dw.main(["index", "seen", db, "zz"]), 1)
+            self.assertEqual(dw.main(["index", "seen", db, "--show", "5", "a"]), 0)  # keys after an option
             self.assertEqual(dw.index_build(str(root), db, ["id"])["rows"], 7)  # rebuild replaces
             with self.assertRaises(ValueError):
                 dw.index_new(db, "nope")

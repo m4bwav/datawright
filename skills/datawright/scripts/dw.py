@@ -3594,7 +3594,12 @@ def main(argv=None) -> int:
     fi.add_argument("--show", type=int, default=200, help="characters of the other text columns to print; 0 for none")
     fi.add_argument("--seen", help="file of row ids to leave out; the rows shown are added to it")
     fi.add_argument("--json", action="store_true")
-    a = ap.parse_args(argv)
+    a, rest = ap.parse_known_args(argv)
+    words = {"find": "query", "index": "keys"}.get(a.cmd)
+    if rest and (not words or any(r.startswith("-") for r in rest)):
+        ap.error("unrecognized arguments: " + " ".join(rest))
+    if rest:  # older argparse (seen on 3.10) ends a "*" positional at the first option and leaves the words after it over
+        setattr(a, words, getattr(a, words) + rest)
     global ENCODING
     ENCODING = a.encoding
     try:

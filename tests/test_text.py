@@ -161,6 +161,18 @@ class FindTests(TempCase):
     def test_word_ranking_finds_the_row_and_folds_word_forms(self):
         self.assertEqual(self.ids("estimating house values from comparable transactions")[0][0], "a1")
 
+    def test_queries_may_stand_before_and_after_the_options(self):
+        for q in (["dough"], ["dough", "house sales"]):
+            after = run(*self.base, "--json", *q)
+            self.assertEqual((after[0], len(json.loads(after[1])["queries"])), (0, len(q)))
+            self.assertEqual(run("find", self.f, *q, *self.base[2:], "--json"), after)
+
+    def test_an_unknown_option_or_extra_word_is_refused(self):
+        for bad in ((*self.base, "--bogus", "dough"), ("profile", self.f, "one", "two")):
+            with self.subTest(bad), self.assertRaises(SystemExit) as e:
+                run(*bad)
+            self.assertEqual(e.exception.code, 2)
+
     def test_a_row_is_listed_once_under_its_best_query(self):
         got = self.ids("value of a house from nearby sales", "house sales")
         self.assertEqual(sorted(sum(got, [])), sorted(set(sum(got, []))))
