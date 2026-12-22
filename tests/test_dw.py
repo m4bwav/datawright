@@ -799,6 +799,57 @@ class CqrRepeatTests(unittest.TestCase):
             self.assertAlmostEqual(float(row["lo"]), 10 - 19)  # q = largest score (19) at n=10, alpha 0.1
             self.assertEqual(dw.main(["conformal", cal, "--target", "y", "--lo", "lo"]), 2)
 
+    def test_rolling_q_per_group_lag_window_and_borrowing(self):
+        d = dw.date
+        cal = [(None, "a", 1.0)] * 50 + [(None, "b", 5.0)] * 50 + [(None, "c", 9.0)] * 3
+        q, borrowed = dw.rolling_q(cal, [(None, "a", None), (None, "b", None), (None, "c", None)], 0.1, min_group=20)
+        self.assertEqual((q, borrowed), ([1.0, 5.0, 5.0], {"c"}))
+        # June rows see only what was known 60 days before 1 June: the April rows (score 7) are not published yet
+        cal = [(d(2024, 1, 5), "a", 1.0)] * 30 + [(d(2024, 4, 5), "a", 7.0)] * 30
+        new = [(d(2024, 6, 9), "a", None), (d(2024, 7, 9), "a", None)]
+        self.assertEqual(dw.rolling_q(cal, new, 0.1, window=30, min_group=10, lag=60)[0], [1.0, 7.0])
+        self.assertEqual(dw.rolling_q(cal, new, 0.1, window=30, min_group=10, lag=0)[0], [7.0, 7.0])
+        # targets of the new rows count once published, never their own month's
+        new = [(d(2024, 6, 9), "a", 3.0)] * 40 + [(d(2024, 9, 9), "a", 3.0)]
+        q = dw.rolling_q(cal, new, 0.1, window=30, min_group=10, lag=60)[0]
+        self.assertEqual((q[0], q[-1]), (1.0, 3.0))
+
+    def test_rolling_q_feedback_moves_the_level_both_ways(self):
+        d, rng = dw.date, random.Random(3)
+        cal = [(d(2023, 12, 1), "a", rng.random()) for _ in range(200)]
+        def last(scale, gamma):
+            new = [(d(2024, m, 1 + i % 28), "a", scale * rng.random()) for m in range(1, 7) for i in range(100)]
+            return dw.rolling_q(cal, new, 0.1, window=5000, lag=0, gamma=gamma)[0][-1]
+        self.assertGreater(last(1.6, 0.3), last(1.6, 0.0))
+        self.assertLess(last(0.5, 0.3), last(0.5, 0.0))
+        self.assertFalse(math.isinf(last(50, 1.0)))
+
+    def test_conformal_cli_per_group_and_date(self):
+        with tempfile.TemporaryDirectory() as t:
+            cal, new, out = Path(t, "c.csv"), Path(t, "n.csv"), Path(t, "o.csv")
+            row = lambda m, i, g, w: f"2024-{m:02d}-{1 + i % 28:02d},{100 + w * (i % 10)},100,{g}\n"
+            head = "d,y,p,g\n"
+            cal.write_text(head + "".join(row(1, i, "a", 1) + row(1, i, "b", 9) for i in range(150)), encoding="utf-8")
+            new.write_text(head + "".join(row(6, i, "a", 1) + row(6, i, "b", 9) for i in range(30))
+                           + ",100,100,a\n2024-06-01,,100,b\n", encoding="utf-8")
+            base = ["conformal", str(cal), "--new", str(new), "--target", "y", "--pred", "p", "--by", "g", "--out", str(out)]
+            dw.main(base)
+            plain = dw.load(str(out))
+            self.assertEqual(plain[0]["hi"], plain[1]["hi"])  # one width for both groups
+            self.assertEqual(dw.main(base + ["--per-group", "--date", "d", "--feedback", "0.1"]), 0)
+            rows = dw.load(str(out))
+            self.assertEqual((float(rows[0]["hi"]), float(rows[1]["hi"])), (109.0, 181.0))
+            self.assertEqual((rows[-2]["hi"], float(rows[-1]["hi"])), ("", 181.0))  # no date; no target yet
+            # nothing was known 60 days before the first calibration month: no interval, and never counted as covered
+            self.assertEqual(dw.main(["conformal", str(cal), "--new", str(cal), "--target", "y", "--pred", "p",
+                                      "--date", "d", "--out", str(out)]), 1)
+            self.assertEqual({r["hi"] for r in dw.load(str(out))}, {""})
+            for bad in (["--date", "nope"], ["--feedback", "0.1"], ["--date", "d", "--lag", "-1"],
+                        ["--date", "d", "--window", "0"], ["--date", "d", "--feedback", "nan"],
+                        ["--per-group", "--lat", "p", "--lon", "p"]):
+                self.assertEqual(dw.main(base + bad), 2, bad)
+            self.assertEqual(dw.main(["conformal", str(cal), "--target", "y", "--pred", "p", "--per-group", "--by", "g"]), 2)
+
     def test_hedonic_recovers_coefficients_and_moran_flags_location(self):
         rng = random.Random(7)
         rows = []
