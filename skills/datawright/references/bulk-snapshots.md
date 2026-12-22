@@ -43,6 +43,8 @@ copy (from (
 
 It lost 1 of 14,220 and 1 of 2,507 rows on the two batches that had crashed. On a clean file all 5,340 rows came out the same as with the bare cast. The first 185 files had no bad row, so a trial on a few files proves nothing. Count the NULLs: a jump means a new kind of damage.
 
+From Python, DuckDB 2.0 hands out results differently (tested on 2.0.1). `duckdb.sql(q).fetchone()` is gone; use `con.execute(q).fetchall()`. After a `con.execute(q).fetchone()`, `con.sql()` on the same connection fails with `Resource In Use` until that result is read to the end.
+
 ## Papers newer than the dump
 
 The OpenAlex list endpoint costs $0.0001 per page of 100. One cursor per publication day, six days at once, brought 282,491 papers in 2,802 pages for $0.28 in about six minutes. Drop ids the mirror already has. It refused `group_by=publication_date`, `select=authors_count`, and `from_created_date` without a paid plan (403).
