@@ -2827,7 +2827,7 @@ def area_index(sales, area_of, where, by="quarter", min_half=40, weights=None):
 def _repeat_by_area(a, rows, sales) -> int:
     """`repeat --by`: an index per area, and with --weights a total that weighs areas by size."""
     for c in [a.by] + [c for c in (a.lat, a.lon) if c]:
-        if rows and c not in rows[0]:
+        if rows and not any(c in row for row in rows):  # a JSON row may leave an empty column out
             raise ValueError(f"no column {c!r} in {a.file}")
     if a.weighted or bool(a.lat) != bool(a.lon) or a.min_half < 1:
         raise ValueError("--by takes no --weighted, needs --lat and --lon together, and --min-half of 1 or more")
