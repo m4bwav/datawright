@@ -202,6 +202,12 @@ class FindTests(TempCase):
         self.assertEqual(self.ids("homes and house sales", "--seen", seen, code=1), [[]])
         self.assertEqual(sorted(Path(seen).read_text(encoding="utf-8").split()), ["a1", "a5"])
 
+    def test_a_seen_file_without_a_final_newline_keeps_its_last_id(self):
+        seen = self.d / "seen.txt"
+        seen.write_text("a1", encoding="utf-8")
+        self.assertEqual(self.ids("homes and house sales", "--seen", str(seen)), [["a5"]])
+        self.assertEqual(seen.read_text(encoding="utf-8").split(), ["a1", "a5"])
+
     def test_db_is_reused_until_the_file_changes(self):
         db = str(self.d / "i.sqlite")
         with mock.patch.object(dw, "iter_rows", wraps=dw.iter_rows) as it:

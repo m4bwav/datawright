@@ -3309,11 +3309,11 @@ def cmd_find(a) -> int:
     if not cols or not queries or a.top < 1 or a.pool < 1:
         raise ValueError("give --text columns, at least one query, and --top and --pool of 1 or more")
     seen = Path(a.seen) if a.seen else None
-    skip = set(seen.read_text(encoding="utf-8").split("\n")) if seen and seen.exists() else set()
+    had = seen.read_text(encoding="utf-8-sig") if seen and seen.exists() else ""
     con = sqlite3.connect(a.db or ":memory:", timeout=60)
     try:
         n = find_index(con, a.file, cols, a.id)
-        con.executemany("INSERT OR IGNORE INTO temp.find_skip VALUES (?)", ((i,) for i in skip))
+        con.executemany("INSERT OR IGNORE INTO temp.find_skip VALUES (?)", ((i,) for i in had.split("\n")))
         scored = find(con, queries, len(cols), a.pool, a.embed, a.embed_url)
         best = {}  # a row that answers several queries is listed once, where it fits best
         for q, hits in enumerate(scored):
@@ -3330,7 +3330,7 @@ def cmd_find(a) -> int:
         con.close()
     if seen:
         with open(seen, "a", encoding="utf-8") as f:
-            f.writelines(f"{h['id']}\n" for q in out for h in q["hits"])
+            f.write("\n" * (had[-1:] not in ("", "\n")) + "".join(f"{h['id']}\n" for q in out for h in q["hits"]))
     if a.json:
         print(json.dumps({"rows": n, "queries": out}, indent=2, ensure_ascii=False))
     else:
