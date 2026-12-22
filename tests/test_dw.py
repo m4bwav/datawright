@@ -211,7 +211,7 @@ class GroupsJoinTests(unittest.TestCase):
         for c in range(4):
             for a in range(areas):
                 mid = 100 + 20 * c + r.gauss(0, spread)
-                out += [{"id": f"{c}-{a}-{i}", "city": f"c{c}", "area": f"a{a}", "v": round(mid + r.gauss(0, 5), 3)} for i in range(per)]
+                out += [{"id": f"{c}-{a}-{i}", "city": f"c{c}", "area": f"a{c}-{a}", "v": round(mid + r.gauss(0, 5), 3)} for i in range(per)]
         return out
 
     def test_level_names_the_level_that_predicts(self):
@@ -246,7 +246,12 @@ class GroupsJoinTests(unittest.TestCase):
         self.assertIn("empty level", warned([{**r, "area": ""} if i % 4 == 0 else r for i, r in enumerate(rows)]))
         self.assertIn("empty level", warned([{**r, "area": float("nan")} if i % 4 == 0 else r for i, r in enumerate(rows)]))
         self.assertIn("empty id", " ".join(dw.level([{**r, "id": ""} for r in rows], "v", lv, key=["id"])["warnings"]))
-        self.assertEqual(warned([{**r, None: ["z"]} for r in rows]), "")  # a csv row longer than its header
+        self.assertIn("repeat another row", " ".join(dw.level([{**r, "k": ""} for r in rows + rows], "v", lv, key=["k"])["warnings"]))
+        self.assertIn("more cells than the header", warned([{**r, None: ["z"]} if i == 3 else r for i, r in enumerate(rows)]))
+        local = [{**r, "area": r["area"][3:]} for r in rows]  # areas 0 to 4 in each city
+        self.assertIn("names occur under more than one 'city'", warned(local))
+        self.assertNotIn("broad to fine", warned(local))
+        self.assertIn("broad to fine", warned(local, ["area", "city"]))
         self.assertIn("without a number", warned([{**r, "v": ["nan", "inf", "x"][i % 3]} if i < 9 else r for i, r in enumerate(rows)]))
         self.assertIn("typing errors", warned([{**r, "v": r["v"] * 1000} if i == 5 else r for i, r in enumerate(rows)]))
         self.assertIn("differ only by", warned([{**r, "area": f"{'0' * (i % 2)}{i % 5}"} for i, r in enumerate(rows)]))
@@ -256,6 +261,16 @@ class GroupsJoinTests(unittest.TestCase):
                           ([{**r, "v": 1.7e308 * (-1) ** i} for i, r in enumerate(rows)], lv, {})):
             with self.assertRaises(ValueError):
                 dw.level(bad, "v", a, **k)
+
+    def test_level_few_uneven_groups_keep_the_better_level(self):
+        for seed in range(5):
+            r = random.Random(seed)
+            rows = [{"city": c, "v": r.gauss(m, 10)} for c, m, n in (("X", 100, 600), ("Y", 400, 400)) for _ in range(n)]
+            out = dw.level(rows, "v", ["city"])
+            self.assertEqual(out["use"], "city")
+            self.assertIn("a few groups carry the lead of 'city' over 'overall'", " ".join(out["warnings"]))
+            rows += [{"city": f"s{i}", "v": r.gauss(100, 10)} for i in range(25) for _ in range(4)]  # many groups, two that matter
+            self.assertNotEqual(dw.level(rows, "v", ["city"])["use"], "overall")
 
     def test_level_command_writes_every_row(self):
         rows = self.nested(5, 15, 10) + [{"id": "x", "city": "c0", "area": "a0", "v": ""}]
@@ -267,6 +282,12 @@ class GroupsJoinTests(unittest.TestCase):
             back = dw.load(out)
             self.assertEqual(([r["id"] for r in back], back[-1]["expected"]), ([r["id"] for r in rows], ""))
             self.assertTrue(80 < float(back[0]["expected"]) < 220)
+            before = Path(f).read_bytes()
+            self.assertEqual(dw.main([*args, "--out", str(Path(d) / "." / "a.csv")]), 2)  # never writes over its input
+            self.assertEqual(Path(f).read_bytes(), before)
+            Path(f).write_text("city,area,v\n" + "".join(f"c{i % 2},a{i % 4},{i % 7}{',z' if i == 3 else ''}\n" for i in range(60)))
+            self.assertEqual(dw.main(["level", f, "--value", "v", "--levels", "city,area", "--out", str(Path(d) / "c.csv")]), 0)
+            self.assertEqual(list(dw.load(str(Path(d) / "c.csv"))[3]), ["city", "area", "v", "expected", "expected_from", "expected_rows"])
             self.assertEqual(dw.main(["level", out, *args[2:], "--out", f]), 2)  # never writes over columns of those names
 
     def test_join_counts_and_expectation(self):

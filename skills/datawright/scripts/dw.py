@@ -1014,14 +1014,27 @@ def level(rows: list[dict], value: str, levels: list[str], key: list[str] | None
         warn.append(f"{blank} rows have an empty level: they use the levels above it")
     if key and (lone := sum(k.startswith("\x1frow ") for *_, k in data)):
         warn.append(f"{lone} rows have an empty {','.join(key)}: each counts as a unit of its own")
-    if not key:
-        reps = len(rows) - len({repr(sorted(map(str, r.items()))) for r in rows})
+    if long := sum(None in r for r in rows):
+        warn.append(f"{long} rows have more cells than the header: an unquoted comma may have shifted their columns "
+                    "(--out leaves the extra cells off)")
+    alone = [rows[i] for i, *_, k in data if k.startswith("\x1frow ")]  # rows no key holds together
+    if alone:
+        reps = len(alone) - len({repr(sorted(map(str, r.items()))) for r in alone})
         if reps:
             warn.append(f"{reps} rows repeat another row exactly: if they are one record twice, the finest level looks "
                         "better than it is; dedupe first or give --key")
     paths = [len({p[:d] for _, p, _, _ in data if len(p) >= d}) for d in range(len(levels) + 1)]
     for d, c in enumerate(levels, 1):
         names = {p[d - 1] for _, p, _, _ in data if len(p) >= d}
+        above: dict[str, set] = {}
+        for _, p, _, _ in data:
+            if d > 1 and len(p) >= d:
+                above.setdefault(p[d - 1], set()).add(p[:d - 1])
+        if many := sum(len(x) > 1 for x in above.values()):
+            up = len({p[d - 2] for _, p, _, _ in data if len(p) >= d})
+            warn.append(f"{many} of {len(names)} {c!r} names occur under more than one {levels[d - 2]!r} and count as different "
+                        "groups there: right for local names (district 1 of each city), wrong if they are one thing"
+                        + (f"; {c!r} has fewer names than {levels[d - 2]!r}, so is the order broad to fine?" if len(names) < up else ""))
         if d > 1 and paths[d] <= paths[d - 1]:
             warn.append(f"{c!r} adds no groups below {levels[d - 2]!r}: is the order broad to fine?")
         if len({" ".join(norm(x).split()).casefold() for x in names}) < len(names):
@@ -1068,8 +1081,13 @@ def level(rows: list[dict], value: str, levels: list[str], key: list[str] | None
         return {"gain": m, "se": math.sqrt(sum(x * x for x in g.values()) * len(g) / max(1, len(g) - 1)) / n}
 
     low = min(range(D + 1), key=lambda d: (tot["level", d], d))
-    # the broadest level within one standard error of the lowest: a finer one has to earn its place
-    best = next(d for d in range(D + 1) if d == low or (g := gain(err["level", d], err["level", low]))["gain"] <= g["se"])
+    # the broadest level that misses at most 2% more than the lowest, by no more than one standard error. The error alone
+    # is not enough: when a few groups carry the whole gain it is as large as the gain, however clear the case
+    near = [d for d in range(D + 1) if d == low or (g := gain(err["level", d], err["level", low]))["gain"] <= g["se"]]
+    best = next(d for d in near if tot["level", d] <= 1.02 * tot["level", low])
+    if near[0] < best:
+        warn.append(f"a few groups carry the lead of {levels[best - 1]!r} over {['overall', *levels][near[0]]!r} "
+                    f"({paths[best]} groups): true of these rows, weak evidence for new groups")
     for d in range(1, D + 1):
         if not reach[d] and paths[d]:
             warn.append(f"no row has another row in its {levels[d - 1]!r} once its own fold is held out: that level is not tested")
@@ -1086,6 +1104,9 @@ def level(rows: list[dict], value: str, levels: list[str], key: list[str] | None
                           **{name: sum(e[j] for j in js) / len(js) for name, e in
                              (("parent", err["level", D - 1]), ("finest", err["level", D]), ("blend", honest))}})
     vs_level, vs_min = gain(err["level", best], honest), gain(err["min", 0], honest)
+    if 0.02 * tot["level", best] / n < vs_level["gain"] <= 2 * vs_level["se"]:
+        warn.append(f"the blend missed by {vs_level['gain'] * n / tot['level', best]:.0%} less than the advised level, "
+                    "but within two standard errors: not advised, not ruled out")
     use = "blend" if vs_level["gain"] > 2 * vs_level["se"] else (levels[best - 1] if best else "overall")
     names = ["overall", *levels]
 
@@ -1111,7 +1132,9 @@ def cmd_level(a) -> int:
         new = dict.fromkeys(("expected", "expected_from", "expected_rows"), "")
         if any(c in row for row in rows for c in new):
             raise ValueError(f"the file already has a column named {', '.join(new)}")
-        write_rows(a.out, [{**row, **exp.get(i, new)} for i, row in enumerate(rows)])
+        if Path(a.out).exists() and Path(a.out).samefile(a.file):
+            raise ValueError("--out is the input file: give another name")
+        write_rows(a.out, [{**{c: v for c, v in row.items() if c is not None}, **exp.get(i, new)} for i, row in enumerate(rows)])
     if a.json:
         print(json.dumps(r, indent=2))
         return 0
@@ -3778,7 +3801,7 @@ def main(argv=None) -> int:
     lv.add_argument("--value", required=True, help="number to compare, e.g. price per square foot")
     lv.add_argument("--levels", required=True, help="group columns, broad to fine, comma separated, e.g. city,area,block")
     lv.add_argument("--key", help="unit column(s): rows of one unit (a home sold twice) are held out together")
-    lv.add_argument("--relative", action="store_true", help="measure misses in percent (prices, rents, durations)")
+    lv.add_argument("--relative", action="store_true", help="misses in percent: exp of the mean absolute log error, minus 1 (prices, rents)")
     lv.add_argument("--min-rows", type=int, default=30, help="the usual rule to compare with: finest group this large")
     lv.add_argument("--seed", type=int, default=0)
     lv.add_argument("--out", help="all rows plus what the advice in use expects for each, from other rows only")
