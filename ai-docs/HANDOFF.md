@@ -1,6 +1,6 @@
 # Handoff: datawright
 
-State 2026-12-22: branch mirror-mining-lessons adds dw.py find (rows by meaning), date warnings in profile, fixes to load for text fields and wrapped JSON, and references/bulk-snapshots.md. 116 unit tests pass (87 before). The version is not bumped on the branch: bump it at the merge. Not built: an eval case for find; reading Parquet (export JSON lines with DuckDB); finding rows that share no word with the query (a second pool by embeddings would need every row embedded first).
+State 2026-12-22: branch mirror-mining-lessons adds dw.py find (rows by meaning), date warnings in profile, fixes to load for text fields and wrapped JSON, and references/bulk-snapshots.md. 121 unit tests pass (87 before). The version is not bumped on the branch: bump it at the merge. Not built: an eval case for find; reading Parquet (export JSON lines with DuckDB); finding rows that share no word with the query (a second pool by embeddings would need every row embedded first).
 
 State 2026-12-12: 0.11.0 adds dw.py dedupe and normalize (Schildgen book round, branch books-schildgen); 61 unit tests pass. Not built: dedupe --agg col=mean and keep-by-max-of-column.
 

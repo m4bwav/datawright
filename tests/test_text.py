@@ -208,6 +208,17 @@ class FindTests(TempCase):
         self.assertEqual(self.ids("homes and house sales", "--seen", str(seen)), [["a5"]])
         self.assertEqual(seen.read_text(encoding="utf-8").split(), ["a1", "a5"])
 
+    def test_a_seen_file_that_cannot_be_written_fails_before_the_search(self):
+        with mock.patch.object(dw, "find", side_effect=AssertionError("searched first")):
+            code, _, err = run(*self.base, "--seen", str(self.d / "no" / "seen.txt"), "dough")
+        self.assertEqual(code, 2)
+        self.assertIn("seen.txt", err)
+
+    def test_a_query_file_may_start_with_a_byte_order_mark(self):
+        q = self.d / "q.txt"
+        q.write_text("# needs" + LF + "dough" + LF, encoding="utf-8-sig")
+        self.assertEqual(self.ids("--queries", str(q)), self.ids("dough"))
+
     def test_db_is_reused_until_the_file_changes(self):
         db = str(self.d / "i.sqlite")
         with mock.patch.object(dw, "iter_rows", wraps=dw.iter_rows) as it:

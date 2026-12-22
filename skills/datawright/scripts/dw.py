@@ -3305,11 +3305,13 @@ def cmd_find(a) -> int:
     cols = [c.strip() for c in a.text.split(",") if c.strip()]
     queries = list(a.query)
     if a.queries:
-        queries += [l.strip() for l in Path(a.queries).read_text(encoding="utf-8").splitlines() if l.strip() and l[0] != "#"]
+        queries += [l.strip() for l in Path(a.queries).read_text(encoding="utf-8-sig").splitlines() if l.strip() and l[0] != "#"]
     if not cols or not queries or a.top < 1 or a.pool < 1:
         raise ValueError("give --text columns, at least one query, and --top and --pool of 1 or more")
     seen = Path(a.seen) if a.seen else None
-    had = seen.read_text(encoding="utf-8-sig") if seen and seen.exists() else ""
+    if seen:
+        seen.open("a").close()  # a path that cannot be written fails here, not after a long search
+    had = seen.read_text(encoding="utf-8-sig") if seen else ""
     con = sqlite3.connect(a.db or ":memory:", timeout=60)
     try:
         n = find_index(con, a.file, cols, a.id)
