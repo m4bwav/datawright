@@ -159,15 +159,16 @@
       Exit 0 = rows found, 1 = none, 2 = usage, input or model error.
 
   dw.py shift FILE --date COL --event DATE [--announced DATE] [--count COL]
-              [--every month|week] [--window N] [--from DATE] [--until DATE] [--empty-is-zero] [--json]
+              [--every month|week] [--window N] [--from DATE] [--until DATE] [--as-is] [--json]
       Did the number of rows (sales, visits, crashes) change at a date? Rows
       per month or week after the event against the same season before it, and
       that ratio against the same ratio at every earlier date: a change counts
       only when at most 5% of the earlier dates moved as far from the usual.
       --announced puts the comparison season before the news, so a rush ahead
       of the deadline is not the yardstick. --count: rows are already totals.
-      Months the file does not show whole are never read as zeros: the first and
-      newest are left out, a gap stops the run unless --empty-is-zero is given.
+      The first and newest month are left out, as they may be cut short. A month
+      to compare that has no row, an unreadable total or the same row twice stops
+      the run unless --as-is is given; rows unlike those before only warn.
       Exit 0 = no change shown, 1 = a change, or too little history to tell,
       2 = usage or input error.
 
@@ -3268,30 +3269,19 @@ def shift(y, post, h, per, pre=None, news=None):
     return out
 
 
-def known_periods(tot, stamps, bad, first, last, at, begin, totals, zero):
-    """Counts for periods first..last, None where the file does not show the whole period once: a skipped total,
-    a total given twice, or no row where rows were due. stamps: period -> Counter of dates. zero: periods and days
-    without a row are true zeros."""
-    bad, seen = set(bad), [i for i in range(first, last + 1) if i in tot]
-    if totals and seen:
-        times = [n for i in seen for n in stamps[i].values()]  # rows per date: one, or one per type of thing
-        k = statistics.median_low(times)
-        even = sum(n == k for n in times) >= 0.9 * len(times)
-        bad |= {i for i in seen if even and max(stamps[i].values()) > k}
-        if not zero:  # one date a month, one a week, one a day: a period short of its usual dates lacks totals
-            size = lambda i: (begin(i + 1) - begin(i)).days
-            have = {i: sum(not even or n >= k for n in stamps[i].values()) for i in seen}
-            usual = statistics.median(have.values())
-            daily = usual >= 0.9 * statistics.median(size(i) for i in seen)
-            bad |= {i for i in range(first, last + 1) if have.get(i, 0) < (size(i) if daily else 0.87 * usual)}
-    elif seen and not zero:  # rows: 10 days without one, where 10 or more were due, are a hole and not a quiet spell
-        lo, hi = begin(first).toordinal(), begin(last + 1).toordinal()
-        days = sorted(d.toordinal() for i in seen for d in stamps[i])
-        rate = sum(tot[i] for i in seen) / (days[-1] - days[0] + 1)
-        for a, b in zip([lo - 1] + days, days + [hi]):
-            if b - a > 10 and (b - a - 1) * rate >= 10:
-                bad |= set(range(at(date.fromordinal(a + 1)), at(date.fromordinal(b - 1)) + 1))
-    return [None if i in bad else tot.get(i, 0) for i in range(first, last + 1)]
+def odd_periods(stamps, before, compared, begin, totals):
+    """Compared periods whose rows look unlike nearly all periods before them: more or fewer rows (totals only, as
+    in a file of rows that is the count itself) or a longer stretch of days without one. stamps: period -> dates."""
+    def look(i):
+        days = sorted(d.toordinal() for d in stamps[i])
+        edges = [begin(i).toordinal() - 1, *days, begin(i + 1).toordinal()]
+        return len(days) if totals else 0, max(b - a for a, b in zip(edges, edges[1:]))
+    looks = [look(i) for i in before if i in stamps]
+    if not looks:
+        return []
+    aside = int(0.015 * len(looks))  # a rare hole long ago is not the usual; a yearly holiday week is
+    n, gap = (sorted(x) for x in zip(*looks))
+    return [i for i in compared if i not in stamps or not (n[aside] <= look(i)[0] <= n[-1 - aside] and look(i)[1] <= gap[-1 - aside])]
 
 
 def cmd_shift(a) -> int:
@@ -3311,7 +3301,7 @@ def cmd_shift(a) -> int:
     per = 12 if month else 52  # weeks are counted from the event, and 52 of them keep the weekday
     at = (lambda d: d.year * 12 + d.month - 1) if month else (lambda d: (d - ev).days // 7)
     begin = ((lambda i: date(i // 12, i % 12 + 1, 1)) if month else (lambda i: date.fromordinal(ev.toordinal() + 7 * i)))
-    tot, stamps, bad, skipped, newest, oldest = {}, {}, set(), 0, None, None
+    tot, stamps, bad, seen, skipped, newest, oldest = {}, {}, set(), set(), 0, None, None
     for r in load(a.file):
         v = str(r.get(a.date) or "").strip()[:10]
         n = num(r.get(a.count)) if a.count else 1
@@ -3324,7 +3314,11 @@ def cmd_shift(a) -> int:
             bad |= {at(d)} if d else set()
         elif not (start and d < start or until and d > until):
             tot[at(d)] = tot.get(at(d), 0) + n
-            stamps.setdefault(at(d), Counter())[d] += 1
+            stamps.setdefault(at(d), []).append(d)
+            if a.count:
+                k = tuple(map(str, r.values()))
+                bad |= {at(d)} if k in seen else set()  # the same total twice
+                seen.add(k)
             newest, oldest = max(newest or d, d), min(oldest or d, d)
     if not tot:
         raise ValueError(f"no usable rows: check --date {a.date}" + (f" and --count {a.count}" if a.count else ""))
@@ -3333,11 +3327,10 @@ def cmd_shift(a) -> int:
     if start and begin(at(start)) == start and at(start) == min(tot):
         first -= 1
     if until and until < date.max:
-        end = at(date.fromordinal(until.toordinal() + 1)) - 1  # the last period that --until covers whole
-        last = end if a.empty_is_zero or not a.count else min(end, max(tot))
+        last = at(date.fromordinal(until.toordinal() + 1)) - 1
     if last - first > 200 * per:
         raise ValueError(f"the dates run from {oldest} to {until or newest}: a wrong year? give --from or --until")
-    y = known_periods(tot, stamps, bad, first, last, at, begin, bool(a.count), a.empty_is_zero)
+    y = [tot.get(i, 0) if a.as_is or i in tot and i not in bad else None for i in range(first, last + 1)]
     mixed = month and ev.day > 1
     pre, post = at(ev) - first, at(ev) - first + mixed
     h = min(len(y) - post, a.window or per)
@@ -3346,15 +3339,17 @@ def cmd_shift(a) -> int:
                          " (the newest one is left out unless --until says it is whole)")
     lead = post - min(pre, at(news) - first if news else pre)
     back = per * max(1, math.ceil((h + lead) / per))
-    holes = [i for i in (*range(max(post - back, 0), max(post - back + h, 0)), *range(post, post + h)) if y[i] is None]
+    compared = [*range(max(post - back, 0), max(post - back + h, 0)), *range(post, post + h)]
+    name = lambda ii: ", ".join(str(begin(first + i)) for i in ii[:5]) + (", ..." if len(ii) > 5 else "")
+    holes = [i for i in compared if y[i] is None]
     if holes:
-        raise ValueError(f"{len(holes)} of the {a.every}s to compare are missing, cut short or given twice in the file ({a.every} of "
-                         + ", ".join(str(begin(first + i)) for i in holes[:5]) + (", ..." if len(holes) > 5 else "")
-                         + "): repair the file, choose another --window, or say --empty-is-zero if days without a row are true zeros")
+        raise ValueError(f"{len(holes)} of the {a.every}s to compare have no row, an unreadable total or the same row twice"
+                         f" ({a.every} of {name(holes)}): repair the file, choose another --window, or say --as-is if the file is right")
+    odd = [i - first for i in odd_periods(stamps, range(first, first + compared[0]), [first + i for i in compared], begin, bool(a.count))]
     r = shift(y, post, h, per, pre, post - lead if news else None)
     r.update(event=str(ev), every=a.every, skipped=skipped, first_row=str(oldest), newest_row=str(newest),
              judged_from=str(begin(first)), judged_to=str(date.fromordinal(begin(last + 1).toordinal() - 1)),
-             unknown=y.count(None), empty_as_zero=sum(v == 0 and first + i not in tot for i, v in enumerate(y)))
+             left_out=y.count(None), check_file=[str(begin(first + i)) for i in odd])
     if a.json:
         print(json.dumps(r, indent=2))
         return 0 if r["verdict"] == "no change shown" else 1
@@ -3367,10 +3362,12 @@ def cmd_shift(a) -> int:
     print(f"  judged on whole {a.every}s, {r['judged_from']} to {r['judged_to']}"
           + (f"; only {h} of the {a.window} asked for are there" if h < a.window else ""))
     for n, what in ((skipped, "rows skipped: no date or no usable count"),
-                    (r["unknown"], f"{a.every}s missing, cut short or given twice, left out with every comparison they touch"),
-                    (r["empty_as_zero"], f"{a.every}s without a row counted as 0")):
+                    (r["left_out"], f"other {a.every}s without a row, with an unreadable total or the same row twice are left out (--as-is keeps them)")):
         if n:
             print(f"  ! {n} {what}")
+    if odd:
+        print(f"  ! check the file, a change may come from it: {a.every} of {name(odd)} has more or fewer rows, or a longer"
+              " stretch of days without one, than was usual before")
     print({"change": "change: more than the usual swings, whatever the cause; anything else that happened then would look the same",
            "no change shown": "no change shown: ordinary dates move this much too; not proof of no effect",
            "too little history": f"too little history: {r['history']:.1f} windows of earlier dates, 8 needed"
@@ -3964,7 +3961,7 @@ def main(argv=None) -> int:
     sf.add_argument("--window", type=int, default=0, help="months or weeks after the event to judge (default: all, up to a year)")
     sf.add_argument("--from", dest="start", help="ignore rows before this day (bad or sparse early dates)")
     sf.add_argument("--until", help="last day the file is complete for; default: the period of the newest row is left out")
-    sf.add_argument("--empty-is-zero", action="store_true", help="periods and days without a row are true zeros, not gaps in the file")
+    sf.add_argument("--as-is", action="store_true", help="the file is right: no row means 0, repeated rows count, unreadable totals are skipped")
     sf.add_argument("--json", action="store_true")
     ix = sub.add_parser("index", help="rebuildable sqlite index over many run folders: new --since, history, seen")
     ix.add_argument("action", choices=["build", "runs", "new", "history", "seen"])

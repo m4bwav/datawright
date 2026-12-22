@@ -838,7 +838,8 @@ class ShiftTests(unittest.TestCase):
             self.assertEqual((rc, r["window"]), (0, n))
             self.assertAlmostEqual(r["ratio"], 1.0, delta=0.02)
         # --until past the last row does not make October whole
-        self.assertEqual(self.run_cli(daily, "--event", "2023-08-01", "--count", "n", "--until", "2023-10-31")[0], 2)
+        rc, out, _ = self.run_cli(daily, "--event", "2023-08-01", "--count", "n", "--until", "2023-10-31", "--json")
+        self.assertEqual(json.loads(out)["check_file"], ["2023-10-01"])
 
     def test_cli_from_before_the_first_row_adds_no_empty_months(self):
         text, args = self.table(self.months(114, 0.7, 108)), ["--event", "2024-01-01", "--count", "n", "--window", "5", "--json"]
@@ -847,35 +848,52 @@ class ShiftTests(unittest.TestCase):
         for start in ("2014-06-01", "2001-01-01"):
             self.assertEqual(json.loads(self.run_cli(text, *args, "--from", start)[1]), want)
 
-    def test_cli_a_period_the_file_does_not_show_whole_is_never_a_zero(self):
+    ARGS = ["--event", "2023-07-01", "--count", "n", "--window", "6"]
+
+    def test_cli_certain_faults_stop_and_as_is_gets_past(self):
         lines = self.table(self.months(114)).splitlines()
-        args = ["--event", "2023-07-01", "--count", "n", "--window", "6"]
-        self.assertEqual(self.run_cli("\n".join(lines), *args)[0], 0)
+        self.assertEqual(self.run_cli("\n".join(lines), *self.ARGS)[0], 0)
         for month in ("2023-08", "2022-09"):  # in the window, in the yardstick
             i = next(i for i, x in enumerate(lines) if x.startswith(month))
-            for name, got in (("absent", []), ("blank", [month + "-01,"]), ("negative", [month + "-01,-5"]), ("huge", [month + "-01,1e308"]),
-                              ("given twice", [lines[i], month + "-01,190"])):
-                rc, _, err = self.run_cli("\n".join(lines[:i] + got + lines[i + 1:]), *args)
+            for name, got in (("absent", []), ("blank", [month + "-01,"]), ("negative", [month + "-01,-5"]),
+                              ("huge", [month + "-01,1e308"]), ("twice", [lines[i]] * 2)):
+                text = "\n".join(lines[:i] + got + lines[i + 1:])
+                rc, _, err = self.run_cli(text, *self.ARGS)
                 self.assertEqual(rc, 2, (month, name))
                 self.assertIn(month + "-01", err)
+                rc, out, _ = self.run_cli(text, *self.ARGS, "--as-is")
+                self.assertIn(rc, (0, 1), (month, name))
+                self.assertIn("! check the file", out)
+        for n in (13, 18):  # overlapping exports
+            self.assertEqual(self.run_cli("\n".join(lines + lines[-n:]), *self.ARGS)[0], 2)
         i = next(i for i, x in enumerate(lines) if x.startswith("2018-05"))  # elsewhere: said, and left out
-        rc, out, _ = self.run_cli("\n".join(lines[:i] + lines[i + 1:]), *args)
+        rc, out, _ = self.run_cli("\n".join(lines[:i] + lines[i + 1:]), *self.ARGS)
         self.assertEqual(rc, 0)
-        self.assertIn("1 months missing", out)
-        two = "d,t,n\n" + "".join(f"{d},{t},{n}\n" for d, n in (x.split(",") for x in lines[1:]) for t in "ab"
-                                 if (d, t) != ("2023-08-01", "b"))
-        self.assertEqual(self.run_cli(two, *args)[0], 2)  # one type of thing lacks its total
+        self.assertIn("! 1 other months without a row", out)
 
-    def test_cli_hole_in_a_file_of_rows(self):
+    def test_cli_uncertain_faults_warn_and_keep_the_verdict(self):
         from datetime import date, timedelta
-        days = [date(2015, 1, 1) + timedelta(i) for i in range(2500)]  # to 2021-11-04
-        text = lambda gone: "d\n" + "".join(f"{d}\n" * 3 for d in days if not gone(d))
-        args = ["--event", "2021-04-01", "--window", "6"]
-        self.assertEqual(self.run_cli(text(lambda d: d.weekday() > 4), *args)[0], 0)  # closed at weekends
-        gone = text(lambda d: date(2021, 6, 5) < d < date(2021, 6, 25))
-        self.assertEqual(self.run_cli(gone, *args)[0], 2)
-        self.assertEqual(self.run_cli(gone, *args, "--empty-is-zero")[0], 1)
-        self.assertEqual(self.run_cli(text(lambda d: False), "--event", "2021-08-01", "--until", "2021-12-31")[0], 2)
+        def odd(text, *args):
+            rc, out, err = self.run_cli(text, *(args or self.ARGS))
+            self.assertIn(rc, (0, 1), err)
+            self.assertEqual("! check the file" in out, bool(json.loads(self.run_cli(text, *(args or self.ARGS), "--json")[1])["check_file"]))
+            return json.loads(self.run_cli(text, *(args or self.ARGS), "--json")[1])["check_file"]
+        rows = [x.split(",") for x in self.table(self.months(114)).splitlines()[1:]]
+        text = lambda rr: "d,t,n\n" + "".join(f"{d},{t},{n}\n" for d, t, n in rr)
+        self.assertEqual(odd(text([(d, "a", n) for d, n in rows] + [("2023-08-31", "a", 180)])), ["2023-08-01"])  # another day
+        types = [(d, t, n) for d, n in rows for t in "abcd"]
+        self.assertEqual(odd(text([x for x in types if x[:2] != ("2023-08-01", "b")])), ["2023-08-01"])  # a type lacks its total
+        self.assertEqual(odd(text([x for x in types if x[1] < "d" or x[0] > "2023-10"])),
+                         ["2023-10-01", "2023-11-01", "2023-12-01"])  # a type is new
+        weeks = [(str(date(2014, 1, 6) + timedelta(7 * i)), "a", 200) for i in range(530)]
+        self.assertEqual(odd(text(weeks)), [])
+        self.assertEqual(odd(text([x for x in weeks if x[0] not in ("2023-10-16", "2022-08-01")])), ["2022-08-01", "2023-10-01"])
+        days = [date(2014, 1, 1) + timedelta(i) for i in range(3700)]
+        sales = lambda gone: "d\n" + "".join(f"{d}\n" * 3 for d in days if not gone(d))
+        args = ["--event", "2023-07-01", "--window", "6"]
+        closed = lambda d: d.weekday() > 4 or (d.month, d.day) > (12, 23)
+        self.assertEqual(odd(sales(closed), *args), [])
+        self.assertEqual(odd(sales(lambda d: closed(d) or date(2023, 9, 4) < d < date(2023, 9, 19)), *args), ["2023-09-01"])
 
     def test_cli_a_fall_to_nothing_is_a_change(self):
         rc, out, _ = self.run_cli(self.table(self.months(114, 0, 108)), "--event", "2024-01-01", "--count", "n", "--json")
