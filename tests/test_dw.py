@@ -1072,6 +1072,83 @@ class CqrRepeatTests(unittest.TestCase):
                 marks += "! about" in out
             self.assertIn(marks, flagged)
 
+    @staticmethod
+    def two_sides(rng, east_rate=0.10, west_rate=0.0, east_homes=900, west_homes=100, noise=0.05):
+        """Two sides of a city, four areas each, over eight years. East gains east_rate a year and trades more."""
+        rows = []
+        for side, rate, homes, lon in (("e", east_rate, east_homes, 0.0), ("w", west_rate, west_homes, 1.0)):
+            for h in range(homes):
+                k = h % 4
+                a, b = sorted(rng.sample(range(8), 2))
+                rows += [(f"{side}{h}", f"{2015 + t}-06-01", round(1e5 * math.exp(rate * t + rng.gauss(0, noise)), 2), f"{side}{k}",
+                          40 + k / 100, -80 + lon) for t in (a, b)]
+        return rows
+
+    def by_area(self, rows, *more, weights=None):
+        """`repeat --by area` on these rows, yearly, as (exit code, JSON or text)."""
+        with tempfile.TemporaryDirectory() as d:
+            if weights is not None:
+                w = Path(d) / "w.csv"
+                w.write_text("area,weight\n" + "".join(f"{k},{v}\n" for k, v in weights), encoding="utf-8")
+                more += ("--weights", str(w))
+            code, out = self.ask("id,date,price,area,lat,lon", rows, "repeat", "--id", "id", "--date", "date", "--price", "price",
+                                 "--by-period", "year", "--by", "area", *more)
+        return code, json.loads(out) if "--json" in more else out
+
+    def test_repeat_by_area_total_follows_size_not_sales(self):
+        """Half the homes stand in the west, a tenth of the sales happen there: the total must sit halfway."""
+        rows = self.two_sides(random.Random(3))
+        size = [(f"{s}{k}", 100) for s in "ew" for k in range(4)]
+        code, r = self.by_area(rows, "--lat", "lat", "--lon", "lon", "--min-half", "10", "--json", weights=size)
+        self.assertEqual(code, 0)
+        self.assertAlmostEqual(math.log(r["total"]["2022"] / 100), 0.35, delta=0.04)  # half of 0.70 and half of 0
+        self.assertGreater(math.log(r["pooled"]["2022"] / 100), 0.55)
+        self.assertGreater(r["areas"]["w0"]["steps_shared"], 0)  # thin, joined to its own side and not to the east
+        self.assertAlmostEqual(r["areas"]["w0"]["index"]["2022"], 100, delta=8)
+        self.assertAlmostEqual(math.log(r["areas"]["e0"]["index"]["2022"] / 100), 0.70, delta=0.05)
+
+    def test_repeat_by_area_of_one_area_is_the_pooled_index(self):
+        rows = [(*r[:3], "all", *r[4:]) for r in self.two_sides(random.Random(4))]
+        _, r = self.by_area(rows, "--json", weights=[("all", 7)])
+        plain = dw.repeat_index([r[:3] for r in rows], "year")
+        for t, v in plain["index"].items():
+            self.assertAlmostEqual(r["total"][t], v, places=6)
+        for t, v in plain["change_se"].items():
+            self.assertAlmostEqual(r["total_se"][t], v, places=9)
+
+    def test_repeat_by_area_error_covers_the_truth(self):
+        inside = n = 0
+        for seed in range(12):
+            _, r = self.by_area(self.two_sides(random.Random(seed), west_homes=400), "--lat", "lat", "--lon", "lon", "--json",
+                                weights=[(f"{s}{k}", 1) for s in "ew" for k in range(4)])
+            v = [math.log(x) for x in r["total"].values()]
+            for x, y, se in zip(v, v[1:], r["total_se"].values()):
+                inside += abs(y - x - 0.05) < 2 * se
+                n += 1
+        self.assertTrue(0.88 < inside / n <= 1, inside / n)
+
+    def test_repeat_by_area_without_coordinates_uses_the_whole_market(self):
+        rows = [(*r[:4], "", "") for r in self.two_sides(random.Random(3))]
+        _, r = self.by_area(rows, "--json")
+        self.assertNotIn("total", r)
+        self.assertGreater(r["areas"]["w0"]["index"]["2022"], 150)
+        self.assertIn("give --lat and --lon", self.by_area(rows)[1])
+
+    def test_repeat_by_area_says_what_it_leaves_out(self):
+        rows = self.two_sides(random.Random(5)) + [("x", "2015-01-01", 5, "", "", ""), ("x", "2018-01-01", 6, "", "", "")]
+        code, out = self.by_area(rows, "--lat", "lat", "--lon", "lon", weights=[("e0", 1), ("nowhere", 1)])
+        self.assertEqual(code, 1)
+        self.assertIn("50.0% of the total size lies in areas with no sale", out)
+        self.assertIn("7 areas have no size", out)
+        self.assertIn("2 rows name no area", out)
+        with contextlib.redirect_stderr(io.StringIO()):
+            for bad in ([("e0", -1)], [("e0", "nan")], [("e0", 1), ("e0", 2)], [("other", 1)], [("e0", 0)]):
+                self.assertEqual(self.by_area(rows, weights=bad)[0], 2, bad)
+            for more in (["--lat", "lat"], ["--weighted"], ["--min-half", "0"]):
+                self.assertEqual(self.by_area(rows, *more)[0], 2, more)
+            self.assertEqual(self.by_area([], "--json")[0], 2)
+        self.assertEqual(self.by_area(rows[:2], "--json")[0], 1)  # one home: an index, marked thin
+
     def test_unsmooth_tells_noise_from_smoothing(self):
         rng = random.Random(4)
         level, seen = 0.0, [0.0]
