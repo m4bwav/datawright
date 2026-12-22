@@ -3269,19 +3269,32 @@ def shift(y, post, h, per, pre=None, news=None):
     return out
 
 
-def odd_periods(stamps, before, compared, begin, totals):
-    """Compared periods whose rows look unlike nearly all periods before them: more or fewer rows (totals only, as
-    in a file of rows that is the count itself) or a longer stretch of days without one. stamps: period -> dates."""
+def odd_periods(stamps, history, compared, begin, totals):
+    """Periods whose rows look unlike the others, the compared ones first: more or fewer rows (totals only, as in a
+    file of rows that is the count itself), a longer stretch of days without one, or a date with more rows than nearly
+    every other date (a revised total beside the old one). stamps: period -> its dates."""
     def look(i):
         days = sorted(d.toordinal() for d in stamps[i])
         edges = [begin(i).toordinal() - 1, *days, begin(i + 1).toordinal()]
         return len(days) if totals else 0, max(b - a for a, b in zip(edges, edges[1:]))
-    looks = [look(i) for i in before if i in stamps]
-    if not looks:
-        return []
-    aside = int(0.015 * len(looks))  # a rare hole long ago is not the usual; a yearly holiday week is
-    n, gap = (sorted(x) for x in zip(*looks))
-    return [i for i in compared if i not in stamps or not (n[aside] <= look(i)[0] <= n[-1 - aside] and look(i)[1] <= gap[-1 - aside])]
+    looks = {i: look(i) for i in [*history, *compared] if i in stamps}
+    def usual(ii, aside):  # fewest rows, most rows, longest stretch, with the rarest few set aside
+        n, gap = (sorted(x) for x in zip(*(looks[i] for i in ii)))
+        k = int(aside * len(n))
+        return n[k], n[-1 - k], gap[-1 - k]
+    odd, past = [], [i for i in history if i in looks]
+    if past:  # judged among themselves, so with room: twice the stretch, half the rows or half as many again
+        lo, hi, gap = usual(past, 0.05)
+        odd = [i for i in past if not (lo / 2 <= looks[i][0] <= 1.5 * hi and looks[i][1] <= 2 * gap)]
+    before = [i for i in past if i < compared[0] and i not in odd]
+    if before:  # a rare hole long ago is not the usual; a yearly holiday week is
+        lo, hi, gap = usual(before, 0.015)
+        odd = [i for i in compared if i not in looks or not (lo <= looks[i][0] <= hi and looks[i][1] <= gap)] + odd
+    each = {i: Counter(ds) for i, ds in stamps.items()} if totals else {}
+    n = sorted(v for c in each.values() for v in c.values())
+    if n and n[-1 - int(0.015 * len(n))] == n[len(n) // 2]:  # else the number of rows a date has varies by itself
+        odd += [i for i in [*compared, *past] if i in each and max(each[i].values()) > n[len(n) // 2]]
+    return sorted(set(odd), key=lambda i: (i not in compared, i))
 
 
 def cmd_shift(a) -> int:
@@ -3345,7 +3358,8 @@ def cmd_shift(a) -> int:
     if holes:
         raise ValueError(f"{len(holes)} of the {a.every}s to compare have no row, an unreadable total or the same row twice"
                          f" ({a.every} of {name(holes)}): repair the file, choose another --window, or say --as-is if the file is right")
-    odd = [i - first for i in odd_periods(stamps, range(first, first + compared[0]), [first + i for i in compared], begin, bool(a.count))]
+    odd = [i - first for i in odd_periods(stamps, [first + i for i in range(post - lead) if i not in compared],
+                                            [first + i for i in compared], begin, bool(a.count))]
     r = shift(y, post, h, per, pre, post - lead if news else None)
     r.update(event=str(ev), every=a.every, skipped=skipped, first_row=str(oldest), newest_row=str(newest),
              judged_from=str(begin(first)), judged_to=str(date.fromordinal(begin(last + 1).toordinal() - 1)),
@@ -3366,8 +3380,8 @@ def cmd_shift(a) -> int:
         if n:
             print(f"  ! {n} {what}")
     if odd:
-        print(f"  ! check the file, a change may come from it: {a.every} of {name(odd)} has more or fewer rows, or a longer"
-              " stretch of days without one, than was usual before")
+        print(f"  ! check the file, the verdict may come from it: {a.every} of {name(odd)} has more or fewer rows (in all or"
+              " on one date), or a longer stretch of days without one, than is usual")
     print({"change": "change: more than the usual swings, whatever the cause; anything else that happened then would look the same",
            "no change shown": "no change shown: ordinary dates move this much too; not proof of no effect",
            "too little history": f"too little history: {r['history']:.1f} windows of earlier dates, 8 needed"

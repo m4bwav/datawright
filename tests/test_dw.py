@@ -895,6 +895,27 @@ class ShiftTests(unittest.TestCase):
         self.assertEqual(odd(sales(closed), *args), [])
         self.assertEqual(odd(sales(lambda d: closed(d) or date(2023, 9, 4) < d < date(2023, 9, 19)), *args), ["2023-09-01"])
 
+    def test_cli_a_fault_in_the_older_history_is_named(self):
+        from datetime import date, timedelta
+        rng = random.Random(9)
+        days = [date(2014, 1, 1) + timedelta(i) for i in range(3652)]
+        n = {d: rng.randint(18, 22) * (0.7 if d.year == 2023 else 1) for d in days}
+        text = lambda gone: "d,n\n" + "".join(f"{d},{n[d]:g}\n" for d in days if not gone(d))
+        args = ["--event", "2023-01-01", "--window", "6", "--count", "n"]
+        self.assertNotIn("! check", self.run_cli(text(lambda d: False), *args)[1])
+        for late, months in ((2018, (3, 4)), (2022, (9, 10))):  # long ago, and between the yardstick and the event
+            rc, out, _ = self.run_cli(text(lambda d: d.year == late and d.month in months and d.day > 3), *args)
+            self.assertIn(rc, (0, 1))
+            self.assertIn(f"! check the file, the verdict may come from it: month of {late}-{months[0]:02d}-01, {late}-{months[1]:02d}-01 has", out)
+
+    def test_cli_a_revised_total_beside_the_old_one_is_named(self):
+        from datetime import date, timedelta
+        weeks = [(date(2014, 1, 6) + timedelta(7 * i), 95 + i * 7 % 11) for i in range(521)]
+        args = ["--event", "2023-01-01", "--window", "6", "--count", "n", "--json"]
+        for again, want in (((), []), (("2023-02-13", "2023-04-17"), ["2023-02-01", "2023-04-01"]), (("2018-02-12",), ["2018-02-01"])):
+            text = "d,n\n" + "".join(f"{d},{n}\n" + f"{d},{n + 1}\n" * (str(d) in again) for d, n in weeks)
+            self.assertEqual(json.loads(self.run_cli(text, *args)[1])["check_file"], want)
+
     def test_cli_a_fall_to_nothing_is_a_change(self):
         rc, out, _ = self.run_cli(self.table(self.months(114, 0, 108)), "--event", "2024-01-01", "--count", "n", "--json")
         self.assertEqual((rc, json.loads(out)["after"], json.loads(out)["verdict"]), (1, 0, "change"))
