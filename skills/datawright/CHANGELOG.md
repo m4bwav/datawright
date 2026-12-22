@@ -6,6 +6,12 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261222-4 · 2026-12-22 · 0.24.1: bulk-snapshots reference, five more lessons from a pass over OpenAlex
+because: L-018
+files: references/bulk-snapshots.md (Out of memory, Know what you are counting, One bad row aborts a whole COPY, Papers newer than the dump, Find rows by meaning), SKILL.md (one pointer line), LEARNINGS.md
+What DuckDB's two out-of-memory messages mean and what to do about each. A list of names goes in as one parameter, never as pasted text. One OpenAlex record costs nothing and lists every copy. Zenodo has one number for a deposit and one for each version. When two papers with one first-author name are by one person, and how to look up what else the authors of your finds wrote.
+Checked by a second session with its own scripts: both messages came back under a 300 MB limit and a 1.2 GB cap, and the limit turned out to have a second wording. Two more months of same-name pairs: one person in 23 of 24 with a shared institution and 23 of 24 where neither names one, 7 of 24 where only one does, 1 of 24 with different ones. DataCite calls OpenAlex's number for a Zenodo deposit the one for all versions, and the number in the file link one version of it, in nine of nine. The author lookup had to be rewritten: joining names across a month took 17 seconds, because one name stood on 6,198 papers; starting from the names of the finds takes 0.1.
+
 ### C-20261222-3 · 2026-12-22 · 0.24.0: hedonic --area takes the area out of the pricing errors, and says what location does to the standard errors
 because: R-20261222-2, L-017
 files: scripts/dw.py (knn, _area_fit, _unseen, hedonic, _ols), SKILL.md (the hedonic line), tests/test_dw.py (seven tests)
