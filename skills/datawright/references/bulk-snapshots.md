@@ -62,6 +62,7 @@ DW find papers.jsonl --text title,abstract --id id --db papers.sqlite --embed em
 ```
 
 - Word the query like a sentence from the row you hope to find, with the likely terms and synonyms. Pass several wordings in one call; each row is listed once, under the query it fits best.
+- A term that another field also uses brings that field in: "idempotent backfill of a data pipeline" returned four mining papers in eight. Ask again in plain words that say what happens. Keep both wordings, since each found good rows the other missed.
 - `--db` keeps the index and the vectors. Indexing 307,336 abstracts took 26 s, and the index is about 1.6 times the size of the input. After that two queries took 0.6 s by words and 5 s with the model. Embedding the whole month first would have taken about an hour.
 - `--seen shown.txt` leaves out rows already listed, so the next call goes deeper.
 
