@@ -6,6 +6,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-018 · 2026-12-22 · DuckDB's "Allocation failure" is the machine, not your memory_limit
+- Trigger: 2026-12-22, cutting a mirror into monthly files: a pass of 101 batches died at batch 34 with `Out of Memory Error: Allocation failure`; five minutes later 42 GB were free.
+- Hypothesis: both cases raise the same `OutOfMemoryException`, so it reads as one's own limit. Only the text tells them apart: the limit names a block and how much of the limit is used.
+- Rule: on `Allocation failure` close the connection, wait three minutes, delete the batch's half-written files and try again, four times at most. Change `memory_limit` only for the message that shows used and total.
+- Evidence: both messages reproduced on DuckDB 2.0.1 (limit set to 400 MB; process capped at 1.5 GB); a planted failure in the cutting script cost one wait, four in a row ended the pass; references/bulk-snapshots.md
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-22
+
 ### L-016 · 2026-12-22 · A weight of one over a fitted variance needs a floor tied to the average, not to the smallest value
 - Trigger: 2026-12-22, printing standard errors for `repeat --weighted` on real sales gave errors of 100% and more. The fitted variance had crossed zero, and the floor was the smallest squared residual, close to zero: 3 of 2,295 pairs held all the weight. The index itself had looked normal.
 - Hypothesis: a straight line through squared residuals can go below zero at either end, and a near-zero floor turns that into a near-infinite weight. Synthetic tests never showed it, because they were built with the slope the method expects.
