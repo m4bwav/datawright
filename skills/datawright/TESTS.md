@@ -8,6 +8,10 @@ Entry shape: `### T-YYYYMMDD-n · date · harness · env · passed/total`, then 
 
 ## Runs
 
+### T-20261223-1 · 2026-12-23 · claude -p headless, one run, this branch · Windows 11 · 1/1
+- Not a suite run: one new task with the skill named, on Haiku 4.5, to see whether the short guide leads to the command. A scored file of 1,200 invented customers, 2 dollars per mailing, 9 per sale, at most 300 mailings. It ran `profile`, `about lift`, then `lift --benefit 7,-2,0,0 --budget 300`, and gave the cut-off (0.399) and the profit (457 dollars) that the command prints.
+- led to: C-20261223-1
+
 ### T-20261204-4 · 2026-12-04 · claude -p headless, plugin 0.3.1 installed · Windows 11 · 21/21
 - 3 runs per case, 7 cases (new action-2: upsert new.csv into parcels.db keyed by id; all three ran `dw.py upsert ... --key id`, 40 rows, 40 distinct ids). Harness now takes `--runs N` and reports sqlite row counts.
 - led to: C-20261204-5

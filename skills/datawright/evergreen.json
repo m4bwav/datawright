@@ -36,9 +36,9 @@
   ],
   "counts": {
     "learnings": 8,
-    "changes": 2,
-    "research": 2,
-    "tests": 0
+    "changes": 3,
+    "research": 3,
+    "tests": 1
   },
   "consolidate_every": 25,
   "tests": {
