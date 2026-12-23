@@ -78,7 +78,7 @@ Newest first. One entry per material finding; a quiet refresh gets one entry say
 - Track: methods
 - Sources: https://doi.org/10.2139/ssrn.7460013, https://doi.org/10.5281/zenodo.24050102 (CC-BY-4.0), https://data.ct.gov/d/5mzw-sjtu, https://datacatalog.cookcountyil.gov/d/wvhk-k5uv, https://datacatalog.cookcountyil.gov/d/uzyt-m557
 - Magnitude: medium
-- Applied: `conformal --per-group --date --feedback`
+- Applied: C-20261222-9
 
 ### R-20261216-1 · 2026-12-16 · Practice: expected answers as code, factoid scoring
 - harvestwright: 2609.16487 https://arxiv.org/abs/2609.16487 tier - 2026-12-16
@@ -157,7 +157,7 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Track: subject
 - Sources: https://arxiv.org/abs/2502.03012; https://data.ct.gov/d/5mzw-sjtu, https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv and https://data.cityofchicago.org/d/ijzp-q8t2 (monthly counts, read 2026-12-22)
 - Magnitude: minor
-- Applied: `shift`
+- Applied: C-20261222-12
 
 ### R-20261222-5 · 2026-12-22 · A city price index from its areas, weighted by what stands there
 - Summary: A pooled repeat-sales index weighs each area by its sales, so it drifts from the market it is meant to stand for whenever areas gain at different rates and trade at different rates; both must hold. Remedy: an index per area, then a weighted mean of the areas' changes with weights chosen for the question (homes, value, loans, people). For thin areas, at each step an area with fewer than 40 pairs touching either period joins the nearest one by centre until the group has enough, and its index uses all of the group's sales. The authors tried 25 and 100 with like results.
@@ -198,4 +198,4 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Track: subject
 - Sources: https://github.com/ishandutta2007/economics_plots (MIT, commit 2dd8b606), read 2026-12-22
 - Magnitude: minor
-- Applied: SKILL.md, Step 4b
+- Applied: C-20261222-11
