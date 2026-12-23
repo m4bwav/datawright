@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261223-3 · 2026-12-23 · near lists spellings that may name one thing, and normalize applies the ones you confirm (0.28.0)
+because: R-20261223-9
+files: scripts/dw.py (near, confirmed, normalize), SKILL.md (Look at a file), references/files.md (near), RESEARCH.md, README.md, tests/test_near.py
+`normalize` folded only case and spaces, so `Meridian Holdings Ltd` and `MERIDIAN HOLDINGS, Limited` stayed two names. `near` lists such pairs, closest first, and changes nothing; write `yes` under `ok` in its file and pass that file to `normalize --map`. On two public files looked at only after every setting was fixed it found 82 of the 87 and 23 of the 34 joins that `normalize` leaves open. Lists under about 30 names need `--min 0.3`. Many listed pairs are wrong (86% for film and person names), so read each one. A new casing of a spelling that a saved map already moves now follows the map. Idea from Ishan Dutta's Vishnu, https://github.com/ishandutta2007/Vishnu.
+
 ### C-20261223-2 · 2026-12-23 · 0.27.0: every option has a help text, and values may start with a minus
 because: 150 options of 35 commands printed no text in `--help`, so an agent had to read the source or guess; `lift --benefit -1,10,0,0` stopped with "expected one argument" on Python 3.10 to 3.13, which the README promises
 files: scripts/dw.py (main, _Parser), tests/test_skill_guide.py

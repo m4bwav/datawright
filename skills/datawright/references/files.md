@@ -2,7 +2,7 @@
 
 What a file holds, whether it keeps its promises, and two repairs with a stated policy. `DW` is `python "<the skill's folder>/scripts/dw.py"`; `DW about NAME` prints one section of this page.
 
-Contents: [profile](#profile) · [check](#check) · [schema-diff](#schema-diff) · [series](#series) · [late](#late) · [dedupe](#dedupe) · [normalize](#normalize) · [fd](#fd)
+Contents: [profile](#profile) · [check](#check) · [schema-diff](#schema-diff) · [series](#series) · [late](#late) · [dedupe](#dedupe) · [normalize](#normalize) · [near](#near) · [fd](#fd)
 
 ## profile
 
@@ -55,6 +55,16 @@ A fix for what profile flags, with a stated policy instead of a silent default. 
 ## normalize
 
 Spelling variants: `DW normalize FILE --cols a,b --out OUT --map-out map.csv` folds values that differ only by case or whitespace onto the most common spelling (ties never depend on row order) and saves `column,from,to,code`, codes by sorted label. Read the folded list before trusting it: one column can hold two real names that differ only by case (two albums 'Fade' and 'fade'). Edit the map by hand if needed, then rerun with `--map map.csv` on every later pull so codes stay stable; new spellings are folded and named.
+
+## near
+
+One name spelled differently (`Meridian Holdings Ltd`, `MERIDIAN HOLDINGS, Limited`, `Meridain Holdings Ltd`): `DW near FILE --cols name[,address] --out pairs.csv` lists pairs of spellings that may be one thing, closest first, and changes nothing. Read them, write `yes` under `ok` where both are the same thing, then `DW normalize FILE --cols name --map pairs.csv --out OUT --map-out map.csv` applies the yes rows only; spellings joined by yes rows all end on one.
+
+Compare name and address together when the file has both. Names count by how rare their letters are in the column, so under about 30 names add `--min 0.3`: the default lists nothing for the three names above.
+
+How far to trust it, from eight public files and one of invented names, all with known answers: the list held 55 to 94% of the joins still missing once case and spaces are folded, so an empty list is not proof that a column is clean. A listed pair is a hint: 65 to 98% right for company names, 92% or more for names with an address, 61 to 67% for site names and paper titles, 14 to 54% for bare restaurant, product, film and person names. Never fill in `yes` without reading the pair.
+
+It cannot see names that share no letters (`IBM`, `International Business Machines`) and is weak on Chinese names (`北京大學` and `北京大学` score 0.2), and codes and ids do not belong in it: neighbours differ by one digit.
 
 ## fd
 
