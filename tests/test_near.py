@@ -72,6 +72,10 @@ class NearTests(unittest.TestCase):
         self.assertEqual(r["spellings"], 3)
         self.assertEqual(dw.near([], ["n"])["pairs"], [])
 
+    def test_the_example_in_the_skill_works_on_a_list_that_short(self):
+        got = pairs(["Meridian Holdings Ltd", "MERIDIAN HOLDINGS, Limited", "Meridain Holdings Ltd"], least=0.3)
+        self.assertEqual(len(got), 2)
+
     def test_only_confirmed_pairs_are_applied_and_chains_end_on_one_spelling(self):
         f, p, o, m = self.path("a.csv", [{"id": i, "n": n} for i, n in enumerate(FIRMS)]), self.path("p.csv"), self.path("o.csv"), self.path("m.csv")
         self.assertEqual(self.run_dw("near", f, "--cols", "n", "--out", p)[0], 1)
@@ -102,8 +106,10 @@ class NearTests(unittest.TestCase):
             self.assertEqual(self.run_dw("near", f, "--cols", "n", "--min", bad)[0], 2, bad)
         self.assertEqual(self.run_dw("near", f, "--cols", "zz")[0], 2)
         self.assertEqual(self.run_dw("near", f, "--cols", ",")[0], 2)
+        self.assertEqual(self.run_dw("near", f, "--cols", "n", "--show", "-3")[0], 2)
         self.assertEqual(self.run_dw("near", f, "--cols", "n", "--out", p)[0], 0)
-        self.assertEqual(self.run_dw("normalize", f, "--cols", "n", "--map", p, "--out", o)[0], 0)
+        code, _, err = self.run_dw("normalize", f, "--cols", "n", "--map", p, "--out", o)
+        self.assertEqual((code, err), (0, f"{p}: 0 pairs, 0 spellings to change by its yes rows\n"))
         dw.write_rows(p, [{"column": "n,b", "from": "alpha | x", "to": "omega | y", "ok": "yes"}])
         code, _, err = self.run_dw("normalize", f, "--cols", "n", "--map", p, "--out", o)
         self.assertEqual(code, 2)

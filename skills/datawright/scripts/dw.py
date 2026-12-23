@@ -172,10 +172,11 @@
       A pairs file from near also works as --map: only its yes rows count.
 
   dw.py near FILE --cols name[,address] [--min 0.6] [--out pairs.csv] [--show 20] [--json]
-      Different spellings that may name one thing ("Acme Ltd" and "ACME
-      Limited"), closest first, for a person to confirm; it changes nothing.
-      Rare letter runs count most, so a shared "Inc" says little. Several
-      columns are compared together. Exit 0 = none, 1 = pairs found, 2 = input error.
+      Different spellings that may name one thing ("Meridian Holdings Ltd" and
+      "MERIDIAN HOLDINGS, Limited"), closest first, for a person to confirm; it
+      changes nothing. Rare letter runs count most, so a shared "Inc" says
+      little; under about 30 names nothing is rare yet, so give --min 0.3.
+      Several columns are compared together. Exit 0 = none, 1 = pairs found, 2 = input error.
 
   dw.py find FILE --text title,body [--id COL] [--db FILE.sqlite] [--embed MODEL]
               [--pool 200] [--top 10] [--seen IDS.txt] [--queries FILE] [--json] "QUERY" ...
@@ -2426,8 +2427,8 @@ def near(rows: list[dict], cols: list[str], least: float = 0.6) -> dict:
 
 def cmd_near(a) -> int:
     cols = [c.strip() for c in a.cols.split(",") if c.strip()]
-    if not cols or not 0 < a.min <= 1:
-        raise ValueError("give --cols, and --min above 0 and at most 1")
+    if not cols or not 0 < a.min <= 1 or a.show < 0:
+        raise ValueError("give --cols, --min above 0 and at most 1, and --show 0 or more")
     rows = load(a.file)
     if rows and any(c not in rows[0] for c in cols):
         raise ValueError(f"--cols {a.cols!r} not in {a.file} columns {list(rows[0])}")
@@ -2536,7 +2537,7 @@ def cmd_normalize(a) -> int:
         if mapping and any(k not in mapping[0] for k in ("column", "from", "to")):
             raise ValueError(f"{a.map}: needs columns column,from,to")
         if mapping and "ok" in mapping[0]:  # a pairs file from near
-            pairs, mapping = len(mapping), confirmed(mapping)
+            pairs, mapping = sum(1 for m in mapping if m["from"]), confirmed(mapping)  # near without a find writes one empty row
             other = {m["column"] for m in mapping} - set(cols)
             if other:
                 raise ValueError(f"{a.map}: yes rows for {sorted(other)}, which is not one of --cols {cols}")
