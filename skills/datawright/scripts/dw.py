@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# harvestwright: book joe-reis-matt-housley-fundamentals-of (Fundamentals of Data Engineering, Reis and Housley; late, with the chain ladder of Mack 1993 https://doi.org/10.2143/AST.23.2.2005092) - 2026-12-22
 # harvestwright: paper atl-fha-race-nn https://doi.org/10.1108/03074350010766503 (Non-linearity in race and FHA mortgage lending, dw.py bins) - 2026-12-20
 # harvestwright: paper rosen-hedonic https://doi.org/10.1086/260169 (Rosen 1974; Kaplan-Meier survival and Wickham tidy wide-table check from papers round 3, item km-survival; Anselin and Bera 1998 Moran's I; Geltner 1993 unsmoothing; arXiv:2312.06531 spatial conformal; Quintos quantile equity; arXiv:2611.27009 Fair Property Tax debias weights, item fair-tax-debias) - 2026-12-12
 # harvestwright: paper lo-vei-ci https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf (IAAO 2026 Appendix E step 6, VEI confidence interval) - 2026-12-12
@@ -81,6 +82,24 @@
       median, mixed UTC offsets, integer epoch unit (s/ms/us/ns), and the
       longest run of one value in each numeric column (warn at 10% of rows).
       Exit 0 = ok, 1 = duplicates, unparsed or out-of-order rows, 2 = input error.
+
+  dw.py late FILE --event COL --arrived COL [--by day|week|month|quarter|year] [--count COL]
+              [--as-of DATE] [--since DATE] [--horizon DAYS] [--enough 0.95] [--show 6] [--json]
+      Is the newest month low, or only not all in yet? From the day each row
+      happened and the day it came in: the share of each recent period that is
+      in, the count to expect, every period at the age the newest one has now,
+      and how long to wait until --enough of a period is in. The growth still to
+      come is the middle one of the last few periods, step by step (a chain
+      ladder on medians); the same sum on earlier periods, as they stood then,
+      gives the range (it held 79 to 98% of the final counts by month on three
+      sets of public records, 60 to 87% by quarter on one). A row counts when it
+      came in within --horizon days of its event (default a third of the history,
+      at most 365). --count COL for a
+      file already counted per pair of days, or to add up an amount. FILE may
+      also come from `index build`: then leave out --arrived, and the first run
+      that holds a key is its arrival.
+      Exit 0 = every finished period shown is in, 1 = one is not, 2 = usage or
+      input error, or too little history.
 
   dw.py corr FILE [--cols a,b] [--min 0.9] [--perm 0] [--json]
       Pearson and Spearman for each numeric pair; lists pairs with |r| >= --min
@@ -172,8 +191,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import csv
 from datetime import date, datetime, timezone
+import functools
 import hashlib
 import io
+import itertools
 import json
 import math
 import operator
@@ -352,6 +373,18 @@ STAND_INS = {date(1, 1, 1), date(1601, 1, 1), date(1753, 1, 1), date(1899, 12, 3
              date(1900, 1, 1), date(9999, 12, 31)}
 
 
+def day_of(m: re.Match, day_first: bool) -> date | None:
+    """The calendar day a DAY match names, None when there is no such day."""
+    if m[7]:
+        y, mo, d = (m[9], m[8], m[7]) if day_first else (m[9], m[7], m[8])
+    else:
+        y, mo, d = m.group(1, 2, 3) if m[1] else m.group(4, 5, 6)
+    try:
+        return date(int(y), int(mo), int(d))
+    except ValueError:
+        return None
+
+
 def day_counts(texts: list[str]) -> Counter:
     """Rows per calendar day, empty when under 90% of the values are dates. Reads ISO, YYYYMMDD and slashes
     (month first, unless some first part is over 12)."""
@@ -360,24 +393,19 @@ def day_counts(texts: list[str]) -> Counter:
         return out
     found = [m for m in map(DAY.match, texts) if m]
     day_first = any(m[7] and int(m[7]) > 12 for m in found)
-    for m in found:
-        if m[7]:
-            y, mo, d = (m[9], m[8], m[7]) if day_first else (m[9], m[7], m[8])
-        else:
-            y, mo, d = m.group(1, 2, 3) if m[1] else m.group(4, 5, 6)
-        try:
-            out[date(int(y), int(mo), int(d))] += 1
-        except ValueError:
-            continue
+    out.update(d for m in found if (d := day_of(m, day_first)))
     return out if sum(out.values()) >= 0.9 * len(texts) else Counter()
 
 
 def date_warnings(texts: list[str], min_rows: int) -> list[str]:
+    return day_warnings(day_counts(texts), min_rows)
+
+
+def day_warnings(days: Counter, min_rows: int) -> list[str]:
     """Stand-ins for "no date", and the 1st of a month or 1 January holding three times its share of the calendar or
     more: a date known only to the month or year is often stored that way. Quiet when every date is a first (periods),
     and when it does not stand out from the busiest other days: then the dates come in clumps. One such day is let
     pass, since a bulk load often leaves one."""
-    days = day_counts(texts)
     w = []
     for d in sorted(set(days) & STAND_INS):  # among dates of its own time it is history, unless it dwarfs them
         near = {e: c for e, c in days.items() if e != d and abs(e.year - d.year) <= 10}
@@ -1221,6 +1249,265 @@ def cmd_series(a) -> int:
             if x["warn"]:
                 print(f"  warn {c}: {x['longest_run']} identical values in a row (stuck sensor or filled gap?)")
     return 1 if r["problems"] else 0
+
+
+UNIT = {"day": 1, "week": 7, "month": 30, "quarter": 91, "year": 365}  # days in a period, about
+RECENT = {"day": 28, "week": 13, "month": 6, "quarter": 4, "year": 3}  # earlier periods that say what is still to come
+
+
+def period_of(o: int, by: str) -> int:
+    """Number of the day, week (from Monday), month, quarter or year that holds this day ordinal."""
+    if by in ("day", "week"):
+        return (o - 1) // UNIT[by]
+    d = date.fromordinal(o)
+    return (d.year * 12 + d.month - 1) // {"month": 1, "quarter": 3, "year": 12}[by]
+
+
+def period_start(p: int, by: str) -> int:
+    if by in ("day", "week"):
+        return p * UNIT[by] + 1
+    m = p * {"month": 1, "quarter": 3, "year": 12}[by]
+    return date(m // 12, m % 12 + 1, 1).toordinal()
+
+
+def to_day(text: str, day_first: bool = False) -> date | None:
+    """The day of a date, a timestamp or an epoch number; a number too small for an epoch is no date."""
+    m = DAY.match(text[:8] if len(text) == 14 and text.isdigit() else text)  # 20261222153000
+    if m:
+        return day_of(m, day_first)
+    try:
+        p = parse_time(text)
+        if p and not (p[2] and p[0] < 1e8):
+            return datetime.fromtimestamp(p[0], timezone.utc).date()
+    except (ValueError, OverflowError, OSError):
+        pass
+    return None
+
+
+def arrivals(rows, event: str, arrived: str, count: str | None = None) -> tuple[Counter, Counter]:
+    """Rows per (event day, arrival day) as ordinals, and the rows left out by reason; holds one row at a time."""
+    raw, left, pairs, read = Counter(), Counter(), Counter(), []
+    for i, r in enumerate(rows):
+        for c in (event, arrived, count) if not i else ():
+            if c and c not in r:
+                raise ValueError(f"no column {c!r}")
+        w = num(r.get(count)) if count else 1
+        if w is None or not 0 <= w < math.inf:
+            left[f"no usable {count}"] += 1
+            continue
+        w = int(w) if w == int(w) else w
+        texts = ["" if is_null(v) else str(v).strip() for v in (r.get(event), r.get(arrived))]
+        raw[tuple(m[0] if (m := DAY.match(t)) else t for t in texts)] += w  # without the time of day
+    if not raw:
+        raise ValueError("no rows" + (f" with a usable {count}" if left else ""))
+    for i, c in enumerate((event, arrived)):
+        n = Counter()
+        for pair, w in raw.items():
+            if pair[i]:
+                n[pair[i]] += w
+        day_first = any(int(m[7]) > 12 for m in map(DAY.match, n) if m and m[7])
+        read.append({t: to_day(t, day_first) for t in n})
+        bad = [t for t, d in read[i].items() if d is None]
+        lost, of = sum(n[t] for t in bad), sum(n.values())
+        if not n:
+            raise ValueError(f"{c}: every value is empty")
+        if lost > 0.1 * of:
+            raise ValueError(f"{c}: {lost:,.0f} of {of:,.0f} values are not dates, e.g. {bad[0]!r}")
+    for (e, a), w in raw.items():
+        x, y = read[0].get(e), read[1].get(a)
+        if x and y and y not in STAND_INS:  # an arrival in 1900 says "not recorded", and is no first arrival
+            pairs[x.toordinal(), y.toordinal()] += w
+        else:
+            left[f"no {arrived if x else event} date"] += w
+    return pairs, left
+
+
+def late(pairs: dict, by: str = "month", as_of: int | None = None, since: int | None = None,
+         horizon: int | None = None, enough: float = 0.95, show: int = 6) -> dict:
+    """How much of each recent period is in, from rows per (event day, arrival day).
+
+    A row that came before its event counts from the event day on. Periods that began before the first arrival are not
+    used: when their early rows came is unknown. The growth from one age to a later one is the median over the last
+    RECENT periods that have reached it, so one odd month cannot bend it; the steps double, and their product is the
+    growth still to come. The range is the 90% rank of what the same sum missed on up to 24 earlier periods at the
+    same age, each time with only the rows that had arrived by then."""
+    came, happened, n, lags, notes = Counter(), Counter(), Counter(), {}, []
+    for (_, a), w in pairs.items():
+        if a <= (as_of or date.today().toordinal() + 1):  # a later one is a typing error
+            came[a] += w
+    if not sum(came.values()):
+        raise ValueError("no row has an arrival date up to then" if pairs else "no rows with both dates")
+    if not as_of:
+        *before, as_of = sorted(came)
+        usual = statistics.median(came[d] for d in before[-28:]) if before else 0
+        if came[as_of] < usual / 2:
+            notes.append(f"part-day:{came.pop(as_of):,.0f} rows came on {date.fromordinal(as_of)}, usually {usual:,.0f}; "
+                         "taken as a day still running and left out (--as-of DATE to choose)")
+            as_of -= 1
+    for (e, a), w in pairs.items():
+        n["after" if a > as_of else "early" if a < e else "same day" if a == e else "late"] += w
+    total = sum(came.values())
+    start = since or min(came)
+    load, most = came.most_common(1)[0]
+    if not since and len(came) >= 10 and most >= 0.2 * total:
+        start = load + 1
+        notes.append(f"bulk-load:{most:,.0f} of {total:,.0f} rows came on {date.fromordinal(load)}; only what happened "
+                     "after that day is used (--since DATE to choose)")
+    if n["early"] > n["late"]:
+        notes.append(f"early:{n['early']:,.0f} rows arrived before the day they happened, {n['late']:,.0f} after it; "
+                     "are the columns swapped?")
+    span = as_of - start
+    horizon = horizon or max(1, min(365, span // 3))
+    if span <= horizon:
+        raise ValueError(f"{max(0, span)} days of arrivals since {date.fromordinal(start)} are too few for a horizon of "
+                         f"{horizon}; the arrival day is when a row first came in" + "".join("; " + x for x in notes))
+    for (e, a), w in pairs.items():
+        if a > as_of or e < start:
+            continue
+        lag = max(0, a - e)
+        n["future" if e > as_of else "later" if lag > horizon else "used"] += w
+        if e <= as_of:
+            happened[date.fromordinal(e)] += w
+            if lag <= horizon:
+                lags.setdefault(e, Counter())[lag] += w
+    sums = {e: (ds := sorted(c), list(itertools.accumulate(c[d] for d in ds))) for e, c in lags.items()}
+    notes += day_warnings(happened, 30)
+    end = functools.lru_cache(None)(lambda p: period_start(p + 1, by) - 1)
+
+    @functools.lru_cache(None)
+    def at(p: int, age: int) -> float:
+        """Rows of a period that were in this many days after it ended."""
+        got = 0
+        for e in range(period_start(p, by), end(p) + 1):
+            if e in sums:
+                i = bisect.bisect_right(sums[e][0], min(horizon, end(p) + age - e))
+                got += sums[e][1][i - 1] if i else 0
+        return got
+
+    first = period_of(start, by)
+    first += period_start(first, by) < start  # the first whole period
+    newest = period_of(as_of + 1, by) - 1
+
+    def growth(p: int, age: int, day: int) -> tuple[float, int] | None:
+        """Final rows per row in at this age, from the periods before p as they stood on that day; and the fewest
+        periods behind a step."""
+        g, b, few = 1.0, age, RECENT[by]
+        while b < horizon:
+            to, seen = min(horizon, 2 * b - age + UNIT[by]), []
+            for q in range(p - 1, first - 1, -1):
+                if end(q) + to <= day and at(q, b):
+                    seen.append(at(q, to) / at(q, b))
+                    if len(seen) == RECENT[by]:
+                        break
+            if not seen:
+                return None
+            g, b, few = g * statistics.median(seen), to, min(few, len(seen))
+        return g, few
+
+    def tried(p: int, age: int) -> list[tuple[float, float]]:
+        """What this sum, and the bare count, missed on earlier periods at this age whose final count is known."""
+        out = []
+        for q in range(p - 1, first - 1, -1):
+            if end(q) + horizon <= as_of and at(q, age) and len(out) < 24:
+                g = growth(q, age, end(q) + age)
+                if g is None:
+                    break
+                out.append((at(q, age) * g[0] / at(q, horizon) - 1, at(q, age) / at(q, horizon) - 1))
+        return out
+
+    age = as_of - end(newest)
+    now = growth(newest, age, as_of) if newest >= first else None
+    if now is None:
+        raise ValueError(f"no earlier {by} has {horizon} days behind it; try a finer --by or a shorter --horizon")
+    if now[1] < 3 and age < horizon:
+        notes.append(f"thin:only {now[1]} earlier {by}(s) to learn the delay from")
+    usual = statistics.median(at(q, horizon) for q in range(max(first, newest - RECENT[by]), newest + 1))
+    if usual < 30:
+        notes.append(f"thin:a {by} holds about {usual:g} rows, so few that counts move by chance; try a coarser --by")
+    periods = []
+    for p in range(max(first, newest - show + 1), newest + 1):
+        old, seen = as_of - end(p), at(p, as_of - end(p))
+        g, misses = growth(p, old, as_of), sorted(abs(m) for m, _ in tried(p, old)) if old < horizon else []
+        miss = 0 if old >= horizon else misses[min(len(misses), math.ceil(0.9 * (len(misses) + 1))) - 1] if len(misses) > 2 else None
+        want = g and seen * g[0]
+        periods.append({"period": date.fromordinal(period_start(p, by)).isoformat(), "age_days": old, "seen": seen,
+                        "same_age": at(p, age), "share_in": g and 1 / g[0], "expected": want,
+                        "low": None if want is None or miss is None else max(seen, want * (1 - miss)),
+                        "high": None if want is None or miss is None else want * (1 + miss)})
+    lo, hi = 0, horizon
+    while lo < hi:
+        mid = (lo + hi) // 2
+        g = growth(newest + 1, mid, as_of)
+        lo, hi = (lo, mid) if g and 1 / g[0] >= enough else (mid + 1, hi)
+    known = Counter()
+    for e, c in lags.items():
+        if e + horizon <= as_of:
+            known.update(c)
+    waits, got = {}, 0
+    for d in sorted(known):
+        got += known[d]
+        for q in (0.5, 0.9, 0.95):
+            if got >= q * sum(known.values()):
+                waits.setdefault(q, d)
+    tests = tried(newest, age) if age < horizon else []
+    current = {"period": date.fromordinal(end(newest) + 1).isoformat(), "days": age, "of": end(newest + 1) - end(newest),
+             "seen": at(newest + 1, as_of - end(newest + 1))} if age else None
+    return {"by": by, "as_of": date.fromordinal(as_of).isoformat(), "since": date.fromordinal(start).isoformat(),
+            "horizon": horizon, "rows": n["used"], "later": n["later"], "future": n["future"], "after": n["after"],
+            "waits": waits, "periods": periods, "so_far": current, "enough": enough, "days_to_enough": lo,
+            "tests": len(tests), "miss": statistics.median(abs(m) for m, _ in tests) if tests else None,
+            "worst": max(abs(m) for m, _ in tests) if tests else None,
+            "short": statistics.median(abs(b) for _, b in tests) if tests else None,
+            "warnings": notes, "in": all(p["share_in"] is None or p["share_in"] >= enough for p in periods)}
+
+
+def cmd_late(a) -> int:
+    day = {}
+    for name in ("as_of", "since"):
+        text = getattr(a, name)
+        d = to_day(text.strip()) if text else None
+        if text and not d:
+            raise ValueError(f"--{name.replace('_', '-')}: {text!r} is not a date")
+        day[name] = d and d.toordinal()
+    if a.horizon is not None and a.horizon < 1 or a.show < 1 or not 0 < a.enough < 1:
+        raise ValueError("--horizon and --show must be 1 or more, --enough between 0 and 1")
+    pairs, left = arrivals(iter_rows(a.file) if a.arrived else first_runs(a.file), a.event, a.arrived or "run", a.count)
+    r = late(pairs, a.by, day["as_of"], day["since"], a.horizon, a.enough, a.show)
+    r["left_out"] = dict(left)
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 0 if r["in"] else 1
+    name = lambda iso: iso if a.by in ("day", "week") else _period(iso, a.by)
+    num0 = lambda x: "-" if x is None else f"{x:,.0f}"
+    print(f"{r['rows']:,.0f} rows since {r['since']}, as of {r['as_of']}; in = arrived within {r['horizon']} days of the event"
+          + (f" ({r['later']:,.0f} came later and are not counted)" if r["later"] else ""))
+    if r["waits"]:
+        print(f"  half arrived within {r['waits'][0.5]} days, 90% within {r['waits'][0.9]}, 95% within {r['waits'][0.95]}")
+    for why, k in {**left, "an event after the last arrival": r["future"], "an arrival after that day": r["after"]}.items():
+        if k:
+            print(f"  left out {k:,.0f}: {why}")
+    newest = r["periods"][-1]
+    head = [a.by, "seen", f"at {newest['age_days']} days", "share in", "expected", "range"]
+    rows = [[name(p["period"]), num0(p["seen"]), num0(p["same_age"]), "-" if p["share_in"] is None else f"{p['share_in']:.1%}",
+             num0(p["expected"]), "-" if p["low"] is None else f"{p['low']:,.0f} to {p['high']:,.0f}"] for p in r["periods"]]
+    wide = [max(len(x[i]) for x in [head, *rows]) for i in range(6)]
+    for x in [head, *rows]:
+        print("  " + "  ".join(v.ljust(w) if i in (0, 5) else v.rjust(w) for i, (v, w) in enumerate(zip(x, wide))).rstrip())
+    if r["so_far"]:
+        s = r["so_far"]
+        print(f"  {name(s['period']).ljust(wide[0])}  {num0(s['seen']).rjust(wide[1])}  ({s['days']} of {s['of']} days so far, not judged)")
+    if len(r["periods"]) > 1 and r["periods"][-2]["seen"] and r["periods"][-2]["same_age"]:
+        last = r["periods"][-2]
+        bare, fair = newest["seen"] / last["seen"] - 1, newest["seen"] / last["same_age"] - 1
+        way = lambda x: f"{abs(x):.1%} {'below' if x < 0 else 'above'}"
+        print(f"  {name(newest['period'])} is {way(bare)} {name(last['period'])} as the file stands, {way(fair)} it at the same age")
+    print(f"  a {a.by} is {a.enough:.0%} in about {r['days_to_enough']} days after it ends")
+    if r["tests"]:
+        print(f"  tried on {r['tests']} earlier {a.by}s at this age: expected missed by {r['miss']:.1%} (median) and "
+              f"{r['worst']:.1%} (worst); the bare count was {r['short']:.1%} short")
+    for w in r["warnings"]:
+        print(f"  warn {w}")
+    return 0 if r["in"] else 1
 
 
 def ranks(xs: list[float]) -> list[float]:
@@ -2845,10 +3132,11 @@ def _ols(X, y, w=None):
     A = [[0.0] * k for _ in range(k)]
     b = [0.0] * k
     for r, yi, wi in zip(X, y, w):
-        for i in range(k):
-            b[i] += wi * r[i] * yi
-            for j in range(i, k):
-                A[i][j] += wi * r[i] * r[j]
+        full = [(i, v) for i, v in enumerate(r) if v]  # most dummy columns are 0 in a row, and a 0 adds nothing
+        for at, (i, v) in enumerate(full):
+            b[i] += wi * v * yi
+            for j, u in full[at:]:
+                A[i][j] += wi * v * u
     for i in range(k):
         for j in range(i):
             A[i][j] = A[j][i]
@@ -2870,12 +3158,37 @@ def _km_xy(lat, lon, lat0):
     return lon * 111.32 * math.cos(math.radians(lat0)), lat * 110.57
 
 
-def knn(pts, k):
-    """k nearest neighbours of each point (brute force, fine to a few thousand rows)."""
+def knn(pts, k, own=None, keep=None):
+    """k nearest neighbours of each point, nearest first, searched in rings of grid cells that hold about k points each.
+    Rows with the same `own` value (one home sold twice) are never neighbours; `keep` marks the rows that may be one."""
+    pool = [j for j in range(len(pts)) if keep is None or keep[j]]
+    if not pool:
+        return [[] for _ in pts]
+    end = len(pool) // 20  # cells are sized on the middle 90%, so one wrong coordinate cannot put a whole town in one cell
+    w, h = (v[-1 - end] - v[end] for v in (sorted(pts[j][axis] for j in pool) for axis in (0, 1)))
+    cell = max(math.sqrt(w * h * k / len(pool)), max(w, h) * k / len(pool), 1e-9)
+    grid = {}
+    for j in pool:
+        grid.setdefault((int(pts[j][0] // cell), int(pts[j][1] // cell)), []).append(j)
     out = []
     for i, (x, y) in enumerate(pts):
-        d = sorted(((x - a) ** 2 + (y - b) ** 2, j) for j, (a, b) in enumerate(pts) if j != i)
-        out.append([j for _, j in d[:k]])
+        def add(js):
+            near.extend(((x - pts[j][0]) ** 2 + (y - pts[j][1]) ** 2, j) for j in js if j != i and (own is None or own[j] != own[i]))
+        gx, gy = int(x // cell), int(y // cell)
+        edge = min(x - gx * cell, (gx + 1) * cell - x, y - gy * cell, (gy + 1) * cell - y)
+        near, ring = [], 0
+        while len(near) < k or near[k - 1][0] >= max((ring - 1) * cell + edge, 0.0) ** 2:  # a cell further out may hold a nearer one
+            if (2 * ring + 1) ** 2 > 4 * len(grid) + 25:  # far from everything: looking at every point is cheaper
+                near = []
+                add(pool)
+                near.sort()
+                break
+            for a in range(-ring, ring + 1):
+                for b in range(-ring, ring + 1) if abs(a) == ring else (-ring, ring):
+                    add(grid.get((gx + a, gy + b), ()))
+            near.sort()
+            ring += 1
+        out.append([j for _, j in near[:k]])
     return out
 
 
@@ -2899,9 +3212,50 @@ def morans_i(vals, nbrs, perms=499, seed=0):
     return {"I": obs, "p": (hits + 1) / (perms + 1), "expected": -1 / (n - 1)}
 
 
-def hedonic(rows, target, xs, cats=(), lat=None, lon=None, k=8, perms=499, seed=0):
+def _area_fit(X, y, nx, nb, train=None):
+    """Errors with the area taken out: the model also sees the average of the neighbours' number columns (X[1..nx]), and
+    each row gives up its neighbours' median error. Rows outside `train` are only priced, never learned from.
+    Returns (columns averaged, fit, errors, area errors) or None if singular. From Rey, Arribas-Bel and Wolf, Geographic
+    Data Science with Python, ch. 11 (neighbours' attributes in the regression, errors against the neighbours' errors)."""
+    if not all(nb):
+        return None
+    train = range(len(y)) if train is None else train
+    near = [[sum(X[j][c] for j in nn) / len(nn) for nn in nb] for c in range(1, nx + 1)]
+    # a column that is about the place already (a distance, a zone's income) says nothing new as an area average
+    cols = [c for c in range(nx) if abs(pearson([r[c + 1] for r in X], near[c]) or 0.0) < 0.95 and min(near[c]) < max(near[c])]
+    XX = [r + [near[c][i] for c in cols] for i, r in enumerate(X)]
+    used = [c for c in range(len(XX[0])) if any(XX[i][c] for i in train)]  # a rare level can be missing from a fold
+    fit = _ols([[XX[i][c] for c in used] for i in train], [y[i] for i in train])
+    if fit is None:
+        return None
+    raw = [yi - sum(b * r[c] for b, c in zip(fit[0], used)) for r, yi in zip(XX, y)]
+    shift = [statistics.median(raw[j] for j in nn) for nn in nb]
+    return cols, fit, [e - s for e, s in zip(raw, shift)], shift
+
+
+def _unseen(X, y, nx, pts, own, area, seed, folds=5):
+    """How far off prices are for rows the model has not seen, without and with the area step. All sales of a home fall
+    in one fold, and neighbours come from the other folds only."""
+    fold = [int(split_bucket(str(i if own is None else own[i]), f"area{seed}") * folds) for i in range(len(y))]
+    miss = {"plain": [], "area": []}
+    for f in range(folds):
+        keep = [v != f for v in fold]
+        train, test = [i for i, v in enumerate(keep) if v], [i for i, v in enumerate(keep) if not v]
+        used = [c for c in range(len(X[0])) if any(X[i][c] for i in train)]
+        plain = _ols([[X[i][c] for c in used] for i in train], [y[i] for i in train])
+        near = _area_fit(X, y, nx, knn(pts, area, own, keep), train)
+        if not test or plain is None or near is None:
+            continue
+        mid = statistics.median(plain[1])  # errors average 0 but their median does not: without this the area step gets credit for it
+        miss["plain"] += [abs(y[i] - sum(b * X[i][c] for b, c in zip(plain[0], used)) - mid) for i in test]
+        miss["area"] += [abs(near[2][i]) for i in test]
+    return {name: {"median_error_pct": math.exp(statistics.median(m)) - 1, "rmse_log": math.sqrt(sum(v * v for v in m) / len(m)),
+                   "within_20pct": sum(v < math.log(1.2) for v in m) / len(m)} for name, m in miss.items() if m}
+
+
+def hedonic(rows, target, xs, cats=(), lat=None, lon=None, k=8, perms=499, seed=0, area=0, key=None):
     """Log-price hedonic regression (Rosen 1974): implicit price of each attribute and each row's pricing error;
-    with coordinates, Moran's I of the residuals says whether location is still in the errors."""
+    with coordinates, Moran's I of the residuals says whether location is still in the errors. area=K takes it out."""
     levels = {}
     for c in cats:
         cnt = {}
@@ -2918,7 +3272,8 @@ def hedonic(rows, target, xs, cats=(), lat=None, lon=None, k=8, perms=499, seed=
         vals = [num(r.get(c)) for c in xs]
         cv = [str(r.get(c, "")).strip() for c in cats]
         pt = (num(r.get(lat)), num(r.get(lon))) if lat else None
-        if t is None or t <= 0 or any(v is None for v in vals) or any(not v for v in cv) or (pt and None in pt):
+        if t is None or t <= 0 or any(v is None for v in vals) or any(not v for v in cv) or (
+                pt and (None in pt or abs(pt[0]) > 90 or abs(pt[1]) > 360)):
             skipped += 1
             continue
         X.append([1.0] + vals + [1.0 if v == lv else 0.0 for c, v in zip(cats, cv) for lv in levels[c][1:]])
@@ -2933,15 +3288,36 @@ def hedonic(rows, target, xs, cats=(), lat=None, lon=None, k=8, perms=499, seed=
         out["error"] = "columns are collinear (a dummy level always set, or one column a copy of another)"
         return out
     beta, res, se, r2 = fit
-    out["r2"] = r2
-    out["rmse_log"] = math.sqrt(sum(e * e for e in res) / len(res))
-    out["coef"] = {nm: {"b": b, "se": s, "pct_per_unit": math.exp(b) - 1} for nm, b, s in zip(names, beta, se)}
-    out["rows"] = [(r, e) for (r, _), e in zip(used, res)]
     if lat:
         lat0 = sum(p[0] for _, p in used) / len(used)
         pts = [_km_xy(p[0], p[1], lat0) for _, p in used]
-        out["moran"] = morans_i(res, knn(pts, min(k, len(pts) - 1)), perms, seed)
-        out["moran"]["k"] = min(k, len(pts) - 1)
+    if area:
+        if len(y) < 6 * area:
+            out["error"] = f"--area {area} needs at least {6 * area} usable rows, have {len(y)}"
+            return out
+        own = [str(r.get(key) or "").strip() or i for i, (r, _) in enumerate(used)] if key else None
+        nb = knn(pts, area, own)
+        near = _area_fit(X, y, len(xs), nb)
+        if near is None:
+            out["error"] = ("columns are collinear once the area averages are added" if all(nb) else
+                            f"--key {key} is the same for every row: it must name one home")
+            return out
+        cols, (beta, _, se, _), res, out["area_error"] = near
+        out["terms"] = names = names + [f"area {xs[c]}" for c in cols]
+        my = sum(y) / len(y)
+        sst = sum((v - my) ** 2 for v in y)
+        r2 = 1 - sum(e * e for e in res) / sst if sst else math.nan
+        out["area"] = {"k": area, "unseen": _unseen(X, y, len(xs), pts, own, area, seed)}
+    out["r2"] = r2
+    out["rmse_log"] = math.sqrt(sum(e * e for e in res) / len(res))
+    # with latitude and longitude as columns the intercept is a price at the equator, too large for a float
+    out["coef"] = {nm: {"b": b, "se": s, "pct_per_unit": math.expm1(b) if b < 700 else None} for nm, b, s in zip(names, beta, se)}
+    out["rows"] = [(r, e) for (r, _), e in zip(used, res)]
+    if lat:
+        near = knn(pts, min(k, len(pts) - 1))
+        out["moran"] = morans_i(res, near, perms, seed)
+        by_rank = morans_i(ranks(res), near, perms, seed)  # a few wild prices drown the raw index; ranks still see location
+        out["moran"].update(I_ranks=by_rank["I"], p_ranks=by_rank["p"], k=min(k, len(pts) - 1))
     return out
 
 
@@ -2953,25 +3329,40 @@ def cmd_hedonic(a) -> int:
         raise ValueError("give --x and/or --cat")
     if bool(a.lat) != bool(a.lon):
         raise ValueError("--lat and --lon go together")
-    h = hedonic(rows, a.target, xs, cats, a.lat, a.lon, a.k, a.perms, a.seed)
-    pairs = h.pop("rows", [])
+    if a.area and not a.lat:
+        raise ValueError("--area needs --lat and --lon")
+    if a.area and a.area < 2:
+        raise ValueError("--area must be 2 or more neighbours")
+    gone = [c for c in (a.target, *xs, *cats, a.lat, a.lon, a.key) if c and rows and not any(c in r for r in rows)]
+    if gone:
+        raise ValueError(f"no column {', '.join(gone)}")
+    if a.k < 1:
+        raise ValueError("--k must be 1 or more neighbours")
+    if a.lat and a.perms < 20:
+        raise ValueError("--perms must be 20 or more: with fewer the p-value cannot fall below 0.05, so the test always passes")
+    h = hedonic(rows, a.target, xs, cats, a.lat, a.lon, a.k, a.perms, a.seed, a.area, a.key)
+    pairs, shift = h.pop("rows", []), h.pop("area_error", None)
     if a.out and pairs:
         with open(a.out, "w", newline="", encoding="utf-8") as fh:
-            cols = list(pairs[0][0].keys()) + ["fitted", "pricing_error", "pricing_error_pct"]
+            cols = list(pairs[0][0].keys()) + ["fitted", "pricing_error", "pricing_error_pct"] + (["area_error"] if shift else [])
             wr = csv.DictWriter(fh, fieldnames=cols)
             wr.writeheader()
-            for r, e in pairs:
+            for i, (r, e) in enumerate(pairs):
                 t = num(r.get(a.target))
                 wr.writerow({**r, "fitted": round(t / math.exp(e), 2), "pricing_error": round(e, 5),
-                             "pricing_error_pct": round(math.exp(e) - 1, 5)})
+                             "pricing_error_pct": round(math.exp(e) - 1, 5), **({"area_error": round(shift[i], 5)} if shift else {})})
     low = sorted(pairs, key=lambda p: p[1])[:a.show]
     h["cheapest_for_attributes"] = [{"key": r.get(a.key) if a.key else None, "pricing_error_pct": math.exp(e) - 1}
                                     for r, e in low]
-    flag = "moran" in h and h["moran"]["p"] < 0.05
+    left = "moran" in h and h["moran"]["p_ranks"] < 0.05
+    seen = h.get("area", {}).get("unseen", {})
+    if len(seen) == 2:
+        h["area"]["helps"] = seen["area"]["median_error_pct"] < seen["plain"]["median_error_pct"]
+    flag = left or not h.get("area", {}).get("helps", True)
     if a.json:
         print(json.dumps(h, indent=2))
         return 2 if "error" in h else 1 if flag else 0
-    print(f"log({a.target}) on {len(h['terms']) - 1} terms: {h['n']} rows ({h['skipped']} skipped for blanks)")
+    print(f"log({a.target}) on {len(h['terms']) - 1} terms: {h['n']} rows ({h['skipped']} skipped: blank or impossible values)")
     if "error" in h:
         print(f"  ! {h['error']}")
         return 2
@@ -2980,19 +3371,32 @@ def cmd_hedonic(a) -> int:
         if nm == "intercept":
             continue
         t = c["b"] / c["se"] if c["se"] else math.nan
-        print(f"  {nm:24s} {c['pct_per_unit']:+8.2%} per unit  (b {c['b']:+.4f}, se {c['se']:.4f}, t {t:+.1f})")
+        print(f"  {nm:24s} {math.inf if c['pct_per_unit'] is None else c['pct_per_unit']:+8.2%} per unit  (b {c['b']:+.4f}, se {c['se']:.4f}, t {t:+.1f})")
     print("  implicit prices hold the other columns fixed; correlated columns share credit, so read them together")
+    if a.area:
+        print(f"  'area' terms are averages of the {a.area} nearest rows; each error is also taken against their median error")
     if low:
-        print(f"  lowest prices for their attributes (pricing error), first {len(low)}:")
+        print(f"  lowest prices for their attributes{' and area' if a.area else ''} (pricing error), first {len(low)}:")
         for d in h["cheapest_for_attributes"]:
             print(f"    {d['key'] if d['key'] is not None else '-'}  {d['pricing_error_pct']:+.1%}")
     if "moran" in h:
         m = h["moran"]
-        print(f"  Moran's I of residuals {m['I']:+.3f} (expected {m['expected']:+.3f}, {m['k']} nearest, permutation p {m['p']:.3f})")
-        if flag:
-            print("  ! location is still in the errors: add location columns (zone, distance), or fit a second stage on"
-                  " the residuals (a smooth surface over coordinates or a spatial model) and re-check; until then a"
-                  " low pricing error may only mean a cheaper area")
+        print(f"  Moran's I of residuals {m['I']:+.3f} (expected {m['expected']:+.3f}, {m['k']} nearest, permutation p {m['p']:.3f});"
+              f" of their ranks {m['I_ranks']:+.3f} (p {m['p_ranks']:.3f})")
+        if left:
+            print("  ! some location is left in the errors: a neighbourhood or zone column in --cat may take out more" if a.area else
+                  "  ! location is still in the errors, so a low pricing error may only mean a cheaper area, and the standard errors above"
+                  " are too small: run again with --area, and with a neighbourhood or zone column in --cat if there is one")
+        elif a.area:
+            print("  after the area step this test passes almost by itself; what counts is the next line")
+    if len(seen) == 2:
+        p, q = seen["plain"], seen["area"]
+        print(f"  rows the model has not seen are off by {p['median_error_pct']:.1%} without the area step and {q['median_error_pct']:.1%}"
+              f" with it (median); {p['within_20pct']:.0%} and {q['within_20pct']:.0%} land within 20%")
+        if not h["area"]["helps"]:
+            print("  ! the area step does not help here: leave --area out, the plain list is as good")
+    elif a.area:
+        print("  ! no check on rows the model has not seen: columns are collinear in every part of the data")
     return 1 if flag else 0
 
 
@@ -3299,6 +3703,18 @@ def _index_con(db: str) -> sqlite3.Connection:
     if not Path(db).is_file():
         raise ValueError(f"{db} not found; run `dw.py index build` first")
     return sqlite3.connect(db)
+
+
+def first_runs(db: str):
+    """Every key of an `index build` file as it was in the first run that holds it, with the name of that run."""
+    con = _index_con(db)
+    try:
+        for data, run in con.execute("SELECT data, MIN(run) FROM rows GROUP BY key"):
+            yield {**json.loads(data), "run": run}
+    except sqlite3.DatabaseError:
+        raise ValueError(f"{db} is no file of `index build`, so --arrived COL is needed") from None
+    finally:
+        con.close()
 
 
 def index_new(db: str, since: str) -> dict:
@@ -3633,6 +4049,19 @@ def main(argv=None) -> int:
     t.add_argument("--time", required=True)
     t.add_argument("--key", help="series key column(s); checks each series apart")
     t.add_argument("--json", action="store_true")
+    la = sub.add_parser("late", help="how much of each recent day, week or month is in while rows still arrive")
+    la.add_argument("file")
+    la.add_argument("--event", required=True, help="column with the day it happened")
+    la.add_argument("--arrived", help="column with the day the row came in (created, recorded, first seen); leave it out "
+                    "when FILE comes from `index build`: the first run that holds a key counts")
+    la.add_argument("--by", choices=list(UNIT), default="month")
+    la.add_argument("--count", help="column with the number of rows per line, or an amount to add up")
+    la.add_argument("--as-of", help="look at the file as it stood on this day (default: the last arrival)")
+    la.add_argument("--since", help="learn only from what happened from this day on")
+    la.add_argument("--horizon", type=int, help="days after the event when a row counts as final (default: a third of the history, at most 365)")
+    la.add_argument("--enough", type=float, default=0.95, help="share of a period that is enough (default 0.95)")
+    la.add_argument("--show", type=int, default=6, help="finished periods to list")
+    la.add_argument("--json", action="store_true")
     o = sub.add_parser("corr", help="Pearson and Spearman pairs, for pruning predictors (not cause)")
     o.add_argument("file")
     o.add_argument("--cols", help="columns to test (default: all numeric)")
@@ -3766,9 +4195,11 @@ def main(argv=None) -> int:
     hd.add_argument("--target", required=True, help="sale price column")
     hd.add_argument("--x", help="numeric attribute columns, comma separated (log them first if skewed)")
     hd.add_argument("--cat", help="category columns, comma separated; the most common level is the base")
-    hd.add_argument("--key", help="id column for the underpriced list")
+    hd.add_argument("--key", help="id column for the underpriced list; with --area use the home's id, so its other sales are not its neighbours")
     hd.add_argument("--lat"); hd.add_argument("--lon")
     hd.add_argument("--k", type=int, default=8, help="nearest neighbours for Moran's I")
+    hd.add_argument("--area", type=int, nargs="?", const=16, default=0, metavar="K",
+                    help="take the area out of the pricing errors, using the K nearest rows (16 if no number is given)")
     hd.add_argument("--perms", type=int, default=499)
     hd.add_argument("--seed", type=int, default=0)
     hd.add_argument("--show", type=int, default=10)
@@ -3837,13 +4268,13 @@ def main(argv=None) -> int:
         return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check,
                 "schema-diff": cmd_schema_diff,
                 "groups": cmd_groups, "join": cmd_join, "compare": cmd_compare,
-                "series": cmd_series, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
+                "series": cmd_series, "late": cmd_late, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
                 "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "index": cmd_index, "find": cmd_find}[a.cmd](a)
-    except (OSError, ValueError, csv.Error, sqlite3.Error) as e:
+    except (OSError, ValueError, OverflowError, csv.Error, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 

@@ -6,6 +6,30 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-021 · 2026-12-22 · Choose a method on two unlike data sets, then hold a third back
+- Trigger: 2026-12-22, building `late`: delay rates pooled over all events did as well as medians on San Francisco police reports and were about to be built in. On OpenAlex they missed by 9 to 13% where the medians missed by 2 to 3%.
+- Hypothesis: one data set has one kind of trouble. San Francisco has steady delays; the odd group (papers dated only to the year) was not in it.
+- Rule: before settling on a method, run every candidate on a second set from another source with other faults. Then test the winner once on a third set nobody has looked at.
+- Evidence: R-20261222-9, ai-docs/log/2026-12-22-200000-late-rows-replayed.md
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-22
+
+### L-018 · 2026-12-22 · DuckDB's "Allocation failure" is the machine, not your memory_limit
+- Trigger: 2026-12-22, cutting a mirror into monthly files: a pass of 101 batches died at batch 34 with `Out of Memory Error: Allocation failure`; five minutes later 42 GB were free.
+- Hypothesis: both cases raise the same `OutOfMemoryException`, so it reads as one's own limit. Only the text tells them apart: the limit's message (`could not allocate block of size`, `failed to allocate data of size`) ends in how much of the limit is used.
+- Rule: on `Allocation failure` close the connection, wait three minutes, delete the batch's half-written files and try again, four times at most. Change `memory_limit` only for the message that shows used and total.
+- Evidence: both messages reproduced twice on DuckDB 2.0.1, by two sessions (limit 400 and 300 MB; process capped at 1.5 and 1.2 GB, where a 600 MB limit with a `temp_directory` finished); a planted failure in the cutting script cost one wait, four in a row ended the pass; references/bulk-snapshots.md
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-22
+
+### L-017 · 2026-12-22 · A test on the same neighbours the correction used passes by itself
+- Trigger: 2026-12-22, after `hedonic --area` subtracted each home's neighbours' median error, Moran's I found no location in any of 72 runs (36 township-years, with and without neighbourhood codes), also in the twelve where the step did not price unseen homes better. With errors shuffled between homes, so no location at all, the index still fell, from 0.002 to -0.065.
+- Hypothesis: the correction removes exactly what the test looks for, namely likeness between near homes, whether or not it was signal.
+- Rule: judge a correction on rows it has not seen, and print that figure next to the diagnostic. On the shuffled errors the unseen figure was right 20 times out of 20: the step made it worse. Give the baseline the trivial part of the correction first. Least-squares errors average zero but their median does not, and that shift alone was about half of the gain first measured on top of the neighbourhood codes.
+- Evidence: Cook County IL sales, townships 21, 31 and 71; C-20261222-3
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-22
+
 ### L-016 · 2026-12-22 · A weight of one over a fitted variance needs a floor tied to the average, not to the smallest value
 - Trigger: 2026-12-22, printing standard errors for `repeat --weighted` on real sales gave errors of 100% and more. The fitted variance had crossed zero, and the floor was the smallest squared residual, close to zero: 3 of 2,295 pairs held all the weight. The index itself had looked normal.
 - Hypothesis: a straight line through squared residuals can go below zero at either end, and a near-zero floor turns that into a near-infinite weight. Synthetic tests never showed it, because they were built with the slope the method expects.
@@ -46,7 +70,7 @@ Write an entry the moment a real signal happens: a user correction, the same err
 - Scope: global
 - Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-20
 
-### L-012 · 2026-12-20 · A heavy filter over a full dump: extract the subset once, then ask every question of the subset
+### L-019 · 2026-12-20 · A heavy filter over a full dump: extract the subset once, then ask every question of the subset
 - Trigger: 2026-12-20, OpenAlex mirror (release 2026-10-14), "AI x real estate x Atlanta": one DuckDB pass filtering works by `list_has_any(flatten([[i.id for i in a.institutions] for a in authorships]), <316 Atlanta ids>)` OR `lower(abstract_inverted_index::varchar) like '%atlanta%'` took 1 h 32 min at 12 threads, against about 3 to 4 min for a plain group-by over the same table. The 692,602-row subset it wrote (608 MB parquet) then answered the AI and real estate filters in about 15 s.
 - Hypothesis: building nested lists per row and casting a large map or struct column to text on every row cost far more than the scan itself; the progress bar's early estimate (4 min) was off by 20x.
 - Rule: when a filter builds lists or casts nested columns per row, run it once in the background, write the matching rows (with the columns later questions need, abstract already cast) to a parquet subset, and run every follow-up question against the subset. Don't trust DuckDB's early time estimate for such a filter. Also, an abstract stored as an inverted index (word -> positions) cannot match a phrase: match each word as a quoted key (`'%"estate"%'`) and require all of them, accept that word order is lost, and check a sample of the hits by hand (18 keyword hits, 10 genuine).
@@ -130,8 +154,9 @@ Write an entry the moment a real signal happens: a user correction, the same err
 - Trigger: T-20261204-2; the model ran or reimplemented dw.py without loading SKILL.md, and a regression prompt missed 'fit a model to these values'
 - Hypothesis: a description that already says what the script does reads as enough; matching needs the user's words (regression, assessor, diff X by id)
 - Rule: say in the description that the skill holds the script's path and flags and must load first; quote real prompt shapes, not paraphrases
+- Evidence: T-20261204-2, C-20261204-4
 
-### L-002 · 2026-12-13 · A rebuildable sqlite index beats per-question diff scripts across many runs
+### L-020 · 2026-12-13 · A rebuildable sqlite index beats per-question diff scripts across many runs
 - Trigger: parcelwright Atlanta squeeze, 2026-12-13: 186 dated runs in JSON, 92,376 parcels; the agent kept writing one-off diff scripts to compare runs and check the seen list. One `parcel_index.py` (stdlib sqlite3, about 240 lines, 5 s rebuild) replaced them at once.
 - Hypothesis: when questions repeat across runs, joins in SQL are cheaper than re-reading files each time; a cache rebuilt from the files avoids schema migration and drift.
 - Rule: at the second hand-written cross-run diff, build a drop-and-rebuild sqlite index with the recurring questions as subcommands; keep files as the source of truth and the database out of git.
@@ -146,13 +171,3 @@ Write an entry the moment a real signal happens: a user correction, the same err
 - Evidence: tests/test_dw.py test_no_change_rerun_has_zero_false_positives
 - Scope: skill
 - Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-04
-
-<!-- Example (delete once you have a real entry):
-### L-001 · 2026-12-04 · One-line lesson in plain words
-- Trigger: what happened, with dates or counts
-- Hypothesis: why
-- Rule: the shortest instruction that prevents the trigger
-- Evidence: C-20261204-1, T-20261204-1, confirmed 2026-12-04
-- Scope: skill | repo:<slug> | env:<name> | global
-- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-04
--->

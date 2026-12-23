@@ -6,6 +6,54 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261222-6 · 2026-12-22 · 0.25.0: late says how much of the newest periods is in
+because: R-20261222-9, L-021
+files: scripts/dw.py (late, arrivals, first_runs, to_day, day_warnings), SKILL.md (Step 1, one more trigger in the description), references/bulk-snapshots.md (The newest months are not all in), README.md, LEARNINGS.md, tests/test_dw.py (LateTests)
+Nothing here could see that the newest month was low only because its rows were still on their way. `dw.py late` says how much of each recent day, week, month, quarter or year is in, and how many rows to expect, with a range. It shows what every period held at the age the newest one has now, and how long to wait until a period is 95% in. It needs the day a row happened and the day it came in; for dated pulls the file of `index build` will do. One big load, a last day cut short, dates still to come and arrivals dated 1900-01-01 ("not recorded") are left out and named. Exit 1 while a finished period is not in yet.
+Measured with replays that see only what had come in by that day. Held out, 628,395 New York City deeds, signed against recorded, 95 months:
+
+| Days after the month ended | Bare count short by | Expected count off by | Range held | Change from the month before in the wrong direction: bare, same age |
+|---|---|---|---|---|
+| 0 | 54.5% | 9.5% | 82% | 51 and 20 of 95 |
+| 10 | 30.6% | 6.5% | 92% | 50 and 18 |
+| 30 | 12.2% | 1.7% | 88% | 27 and 3 |
+| 60 | 5.8% | 0.7% | 91% | 8 and 2 |
+
+The misses are medians. By hand one divides by the share of rows that old among all rows so far. That comes close at the median (10.9, 6.7, 2.2 and 0.8%) and is worse in the bad months. One month in ten missed by 35.8, 20.6, 6.0 and 3.7% or more, against 27.7, 14.3, 4.2 and 2.4% here. The range missed 20 times at 30 and 60 days; 18 of those were months of 2020, when recording slowed down.
+
+Then two more sets nobody had looked at, each scored with a second program that cuts the file off at that day: Austin crime reports (1,038,147 rows, 95 months) and New York City crime complaints (5,460,040 rows, 96 months). The expected count was nearer than the bare count in all 764 tries.
+
+| Days after the month ended | Austin: bare short by, expected off by, range held | New York: the same |
+|---|---|---|
+| 0 | 8.8%, 1.0%, 79% | 8.0%, 0.6%, 92% |
+| 10 | 4.3%, 0.4%, 80% | 4.6%, 0.4%, 97% |
+| 30 | 2.4%, 0.2%, 87% | 2.9%, 0.2%, 97% |
+| 60 | 1.5%, 0.1%, 88% | 1.8%, 0.2%, 98% |
+
+Austin by week, every fourth week: nearer in 414 of 416 tries, range held 90 to 92%. By quarter the range held only 60 to 87% of 30, since there are few quarters to learn from. So read the range as four in five by week or month, not as nine in ten, and less by quarter.
+
+### C-20261222-5 · 2026-12-22 · 0.24.2: the description fits every agent
+because: Copilot CLI drops a skill whose description is over 1,024 characters (the limit of the Agent Skills format) and Codex cuts it there, so the skill was missing in one agent and lost its last triggers in the other (https://docs.nvidia.com/skills/skillevaluator/harness-check)
+files: SKILL.md (description), tests/test_skill_header.py
+The description went from 1383 to 998 characters. It names the kinds of job instead of every dw.py command, and the body still lists them all.
+
+### C-20261222-4 · 2026-12-22 · 0.24.1: bulk-snapshots reference, five more lessons from a pass over OpenAlex
+because: L-018
+files: references/bulk-snapshots.md (Out of memory, Know what you are counting, One bad row aborts a whole COPY, Papers newer than the dump, Find rows by meaning), SKILL.md (one pointer line), LEARNINGS.md
+What DuckDB's two out-of-memory messages mean and what to do about each. A list of names goes in as one parameter, never as pasted text. One OpenAlex record costs nothing and lists every copy. Zenodo has one number for a deposit and one for each version. When two papers with one first-author name are by one person, and how to look up what else the authors of your finds wrote.
+Checked by a second session with its own scripts: both messages came back under a 300 MB limit and a 1.2 GB cap, and the limit turned out to have a second wording. Two more months of same-name pairs: one person in 23 of 24 with a shared institution and 23 of 24 where neither names one, 7 of 24 where only one does, 1 of 24 with different ones. DataCite calls OpenAlex's number for a Zenodo deposit the one for all versions, and the number in the file link one version of it, in nine of nine. The author lookup had to be rewritten: joining names across a month took 17 seconds, because one name stood on 6,198 papers; starting from the names of the finds takes 0.1.
+
+### C-20261222-3 · 2026-12-22 · 0.24.0: hedonic --area takes the area out of the pricing errors, and says what location does to the standard errors
+because: R-20261222-2, L-017
+files: scripts/dw.py (knn, _area_fit, _unseen, hedonic, _ols), SKILL.md (the hedonic line), tests/test_dw.py (seven tests)
+`hedonic` could say that location was still in its errors, but not what to do about it beyond adding columns the user may not have. `--area [K]` now takes the area out: the fit also sees the average attributes of the 16 nearest homes, and each error is taken against the median error of those homes. A home's other sales are never its neighbours (`--key`). Five folds of homes the model has not seen are priced with and without the step, and it says so when the step does not help. New JSON fields: `area`, `moran.I_ranks`, `moran.p_ranks`; new `--out` column: `area_error`.
+Measured on Cook County IL sales, three townships, 2013 to 2024, one of them held out: the typical miss on unseen homes fell from 26.1% to 20.4%. It fell in all 36 township-years. The assessor's own neighbourhood codes reach 20.2%. On top of those codes the step helped in 21 of 24 years in two townships but in 3 of 12 in the held-out one, so go by the printed line. Homes the model called cheap gained more at their next sale: rank correlation 0.49, 0.48 and 0.45 in three periods of the held-out township, against 0.44, 0.40 and 0.33 before.
+While location is in the errors, the printed standard errors are too small. Resampling whole neighbourhoods gave 1.5 to 2.7 times as much spread at the median of seven columns, and up to 6 times for age. With `--area` it was 1.05 to 1.18. The warning now says so.
+The location test also runs on the ranks of the errors, and the exit code follows the ranks: a few wild prices drown the plain index. With the codes in the model it flagged 17 of 24 years against 10; on shuffled errors both flagged 1 of 60.
+Neighbours are now searched in a grid: 5,000 homes in 0.4 seconds instead of 10, the same neighbours. A model with latitude and longitude as columns no longer overflows.
+Checked by a second session with its own least squares and folds. Two more townships (17 and 39): 21.5% to 18.9% and 17.5% to 16.4%, better in all 24 years; on top of the codes a draw, 11 of 24. California block groups of the 1990 census, 19,448 rows: 24.4% to 10.8%, its own figure 24.4% to 10.7%.
+Input checks from that session: a mistyped column is named instead of ending in "0 rows", `--k` below 1 and `--perms` below 20 are refused (with fewer than 20 the test can never fail), and a row with an impossible coordinate is skipped and counted.
+
 ### C-20261222-2 · 2026-12-22 · 0.23.0: repeat prints the error of every change, its weights get a floor, unsmooth tells noise from smoothing
 because: R-20261222-1, L-016
 files: scripts/dw.py (repeat_index, repeat, lag1, unsmooth, help texts of sim and calibrate), SKILL.md (repeat and unsmooth lines), tests/test_dw.py (five tests)
@@ -46,12 +94,12 @@ files: scripts/dw.py (hazard), SKILL.md (survival section, description), tests/t
 A spread s with recovery R implies a constant hazard lambda = s/(1-R) and P(event by T) = 1-exp(-lambda T); the output warns that this is risk-neutral and overstates real-world rates. Held-out: 200 bp, R 0.40, 5 y gives lambda 0.0333 and P 0.1535.
 
 ### C-20261213-2 · 2026-12-13 · 0.19.0: dw.py index (build, runs, new --since, history, seen)
-because: user request, L-002
+because: user request, L-020
 files: scripts/dw.py (index), SKILL.md (Step 5, description), tests/test_dw.py (IndexTests)
 The index advice of 0.18.2 now has a command: each subfolder of a runs folder is a run, one row per key per run in a stdlib sqlite file rebuilt whole into a temp file and swapped in (WAL, key index); `new --since RUN` lists keys never seen up to that run, `history KEY` marks present, absent and changed columns run by run, `seen KEY` exits 1 for keys never seen.
 
 ### C-20261213-1 · 2026-12-13 · 0.18.2: when to add a rebuildable sqlite index over many runs
-because: user request, L-002
+because: user request, L-020
 files: SKILL.md (Step 5), LEARNINGS.md
 Signs, shape and limits of a drop-and-rebuild sqlite index as a cache over dated JSON runs.
 

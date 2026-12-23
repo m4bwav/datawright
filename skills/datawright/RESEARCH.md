@@ -60,6 +60,16 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261222-9 · 2026-12-22 · Rows that come in late: how much of a period is in
+- Summary: Late rows are normal in every feed. Reports that take the arrival time for the event time come out wrong, and a cutoff has to be chosen (Reis and Housley 2022, ch. 7). Streaming engines call it a watermark, a guess at how complete the input is (Akidau et al. 2015). Two other fields have worked on it for longer. Insurers carry claims from one age to the next with the growth of earlier years, the chain ladder (Mack 1993). Epidemiologists add the AIDS cases not reported yet, with delay rates taken backwards in time (Kalbfleisch and Lawless 1989; Lawless 1994).
+- Tried as replays that see only what had come in by then, on San Francisco police reports (1,093,117, incident against report day, 2018 to 2026) and OpenAlex articles (publication against creation day, 11 months). Ten days after a month ended, daily delay rates pooled over all events missed by 0.6% at the median in San Francisco and medians of the monthly growth by 0.5%. On OpenAlex the pooled rates missed by 9 to 13% and the medians by 2 to 3%: January holds the papers dated only to the year, and those come in all year long.
+- Six months of history beat 12 and 24, because delays drift. Steps that double beat steps of one period when the period is a day: a median over hundreds of small steps loses the slow tail (6% too low on average).
+- The arrivals of one load (83 million works on 2025-10-09) say nothing about delay, and a last day cut short makes the newest day look empty. Both are taken out by rule: a fifth of all rows on one day; under half the usual day.
+- Track: subject
+- Sources: Reis and Housley, Fundamentals of Data Engineering, 2022, ch. 5, 7 and 8; Mack 1993, https://doi.org/10.2143/AST.23.2.2005092; Kalbfleisch and Lawless 1989, https://doi.org/10.1080/01621459.1989.10478780; Lawless 1994, https://doi.org/10.2307/3315826.n1; Akidau et al. 2015, https://doi.org/10.14778/2824032.2824076; https://data.sf.gov/resource/wg3w-h783, https://data.cityofnewyork.us/resource/bnx9-e6tj, both read 2026-12-22
+- Magnitude: minor
+- Applied: C-20261222-6
+
 ### R-20261222-3 · 2026-12-22 · Prediction intervals that hold in every segment and in a moving market
 <!-- harvestwright: ssrn-7460013 https://doi.org/10.2139/ssrn.7460013 tier - 2026-12-22 -->
 - Summary: Vochozka and Vrbka 2026 (preprint, not peer reviewed; read from the open replication deposit, SSRN itself refuses scripts) tested 16 calibration schemes on 8.8 million English and Welsh sales, 2013-26, nominal 90%, gradient boosting. One width from the year before covered 86.5%, and only 27% of the band x region x type groups fell within 2 points of target. The latest 50,000 published sales with a two-month lag gave 88.9% and 72%; per-group widths with feedback on realized coverage gave 89.7% and 91%, with the second-best interval score (1.043 against 1.066 for the fixed width; spatial weighting had 1.023 but covered 86.5%). Assuming sales are known at once overstates coverage by 0.6 points.
@@ -128,3 +138,13 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Sources: Geltner, Miller, Clayton and Eichholtz, Commercial Real Estate Analysis and Investments, 2nd ed., 2007; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv (Assessor parcel sales); https://www.fhfa.gov/hpi/download/monthly/hpi_master.csv (both read 2026-12-22)
 - Magnitude: minor
 - Applied: C-20261222-2
+
+### R-20261222-2 · 2026-12-22 · Taking the area out of a price model's errors
+- Summary: Look at a price model's errors by neighbourhood and against the nearest homes' errors before trusting them (ch. 11, p. 288-293). One distance column rarely removes the pattern (p. 294-297). Three remedies: a column per neighbourhood (p. 298-303), the neighbours' average attributes in the fit, which least squares can handle (p. 308-314), and a model of the error itself, needed because the usual intervals are wrong when errors are related in space (p. 315-318). The gap between a home's error and its neighbours' errors grows with the number of neighbours and levels off near 20 (p. 321-323).
+- Checked on real sales (Cook County IL, single homes, ordinary and other deeds): neighbours' attributes alone, neighbours' errors alone and both, in six windows of two townships. Rank correlation of the pricing error with the gain at the next sale: 0.32 today, 0.33 errors only, 0.38 attributes only, 0.43 both, 0.43 with the assessor's codes. Sixteen neighbours did as well as 24 and better than 8. Of 40 random draws of one year's sales the step won 38 with 500 homes, 37 with 300, 34 with 150, 28 with 100 and 21 with 60. The last is a coin toss, hence the floor of 6 K rows.
+- Tried and left out: the mean instead of the median of the neighbours' errors, distance weights, taking off only a share of the area error, averages of the category columns. None gained more than the spread between windows.
+- Replaces the earlier advice to fit a second stage on the residuals by hand (Fahrländer 2005, a smooth surface over coordinates; El Maalouf and Ajami 2026, ridge first and spatial learning on the residuals). Both remain options where the sales are too few for neighbours.
+- Track: subject
+- Sources: Rey, Arribas-Bel and Wolf, Geographic Data Science with Python, 2023, ch. 7, 11 and 12; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv (sales), https://datacatalog.cookcountyil.gov/resource/x54s-btds (building facts), https://datacatalog.cookcountyil.gov/resource/pabr-t5kh (coordinates and codes), all read 2026-12-22
+- Magnitude: minor
+- Applied: C-20261222-3

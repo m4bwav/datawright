@@ -1,6 +1,8 @@
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
+# harvestwright: book joe-reis-matt-housley-fundamentals-of (Fundamentals of Data Engineering, Reis and Housley; dw.py late) - 2026-12-22
 # harvestwright: paper atl-fha-race-nn https://doi.org/10.1108/03074350010766503 (Non-linearity in race and FHA mortgage lending, dw.py bins) - 2026-12-20
 import contextlib
+import datetime
 import io
 import random
 import json
@@ -872,6 +874,130 @@ class CqrRepeatTests(unittest.TestCase):
         flat = [dict(r, price=math.exp(11 + 0.0004 * r["sqft"] - 0.005 * r["age"] + rng.gauss(0, 0.05))) for r in rows]
         self.assertGreater(dw.hedonic(flat, "price", ["sqft", "age"], (), "lat", "lon", 6, 99, 1)["moran"]["p"], 0.05)
 
+    # harvestwright: book sergio-rey-dani-arribas-bel-levi (Geographic Data Science with Python) - 2026-12-22
+    def test_knn_equals_brute_force(self):
+        rng = random.Random(11)
+        town = [(rng.gauss(0, 1), rng.gauss(0, 1)) for _ in range(150)] + [(rng.gauss(30, .1), rng.gauss(-8, .1)) for _ in range(80)]
+        sets = [town + town[:20], [(i * 1.0, 0.0) for i in range(40)], [(2.0, 3.0)] * 12, [(0.0, 0.0), (500.0, 0.0), (500.0, 1.0)]]
+        for pts in sets:
+            own = [i // 3 for i in range(len(pts))]
+            keep = [i % 4 != 0 for i in range(len(pts))]
+            for k in (1, 5, 16):
+                for o, m in ((None, None), (own, None), (own, keep)):
+                    want = [[j for _, j in sorted(((x - a) ** 2 + (y - b) ** 2, j) for j, (a, b) in enumerate(pts) if j != i
+                                                  and (o is None or o[j] != o[i]) and (m is None or m[j]))[:k]] for i, (x, y) in enumerate(pts)]
+                    self.assertEqual(dw.knn(pts, k, o, m), want)
+        self.assertEqual(dw.knn([(0, 0), (1, 1)], 3, None, [False, False]), [[], []])
+
+    def _town(self, seed, hidden, n=400):
+        """Homes on a map whose price holds a location premium no column shows, with ten real bargains in dear streets."""
+        rng = random.Random(seed)
+        rows = []
+        for i in range(n):
+            la, lo = 41.8 + rng.random() * 0.06, -87.9 + rng.random() * 0.08
+            dear = math.tanh((lo + 87.86) * 120)
+            size = rng.uniform(1000, 3000)
+            lp = 11 + 0.0004 * size + hidden * dear + rng.gauss(0, 0.08)
+            rows.append({"id": f"h{i}", "lat": la, "lon": lo, "size": size, "wall": "brick" if i % 3 else "wood", "lp": lp, "dear": dear})
+        cheap = [r for r in rows if r["dear"] > 0.9][:10]
+        for r in cheap:
+            r["lp"] -= 0.35
+        for r in rows:
+            r["price"] = round(math.exp(r.pop("lp")))
+        return rows, {r["id"] for r in cheap}
+
+    def test_area_step_finds_the_bargains_a_plain_fit_misses(self):
+        rows, cheap = self._town(3, 0.4)
+        found = {}
+        for area in (0, 16):
+            h = dw.hedonic(rows, "price", ["size"], ["wall"], "lat", "lon", 8, 99, 0, area, "id")
+            found[area] = len(cheap & {r["id"] for r, _ in sorted(h["rows"], key=lambda p: p[1])[:10]})
+        self.assertLessEqual(found[0], 2)
+        self.assertGreaterEqual(found[16], 8)  # a home on the cheap side of a sharp border still looks like one
+        seen = h["area"]["unseen"]
+        self.assertLess(seen["area"]["median_error_pct"], 0.5 * seen["plain"]["median_error_pct"])
+        self.assertGreater(h["moran"]["p_ranks"], 0.05)
+        self.assertEqual(h["terms"][-1], "area size")
+
+    def test_area_step_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, out = Path(d, "s.csv"), Path(d, "o.csv")
+            def run(rows, *more):
+                dw.write_rows(str(f), rows)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                    code = dw.main(["hedonic", str(f), "--target", "price", "--x", "size", "--key", "id", *more])
+                return code, buf.getvalue()
+            at = ["--lat", "lat", "--lon", "lon"]
+            rows, _ = self._town(3, 0.4)
+            code, text = run(rows, *at)
+            self.assertEqual(code, 1)
+            self.assertIn("run again with --area", text)
+            self.assertIn("standard errors above are too small", text)  # up to 6 times too small on real sales
+            code, text = run(rows, *at, "--area", "--out", str(out))
+            self.assertEqual(code, 0, text)
+            self.assertIn("rows the model has not seen are off by", text)
+            self.assertIn("passes almost by itself", text)  # subtracting the neighbours' error leaves no pattern to find
+            r = dw.load(str(out))[0]
+            self.assertAlmostEqual(math.log(float(r["price"]) / float(r["fitted"])), float(r["pricing_error"]), places=3)
+            self.assertIn("area_error", r)
+            flat, _ = self._town(4, 0.0)
+            code, text = run(flat, *at, "--area", "4")
+            self.assertEqual(code, 1)
+            self.assertIn("the area step does not help here", text)
+            self.assertGreaterEqual(dw.hedonic(flat, "price", ["size"], [], "lat", "lon", 8, 99, 0, 4, "id")["moran"]["p_ranks"], 0.05)
+            for more, why in ((["--area"], "needs --lat and --lon"), ([*at, "--area", "1"], "2 or more"), ([*at, "--area", "80"], "at least 480 usable rows")):
+                code, text = run(rows, *more)
+                self.assertEqual(code, 2)
+                self.assertIn(why, text)
+            code, text = run([dict(r, id="same") for r in rows], *at, "--area")
+            self.assertEqual(code, 2)
+            self.assertIn("must name one home", text)
+            for more, why in ((["--k", "0"], "--k must be 1 or more"), (["--perms", "0"], "--perms must be 20 or more"), (["--perms", "-5"], "--perms must be"),
+                              (["--key", "nope"], "no column nope"), (["--x", "size,typo", "--cat", "wal"], "no column typo, wal")):
+                code, text = run(rows, *at, *more)
+                self.assertEqual(code, 2, text)
+                self.assertIn(why, text)
+            for wrong in ({"lat": "1e300"}, {"lat": 500}, {"lon": 1e6}):  # one impossible place costs one row, not the run
+                code, text = run([dict(rows[0], **wrong), *rows[1:]], *at, "--area")
+                self.assertEqual(code, 0, text)
+                self.assertIn("(1 skipped: blank or impossible values)", text)
+
+    def test_unseen_check_does_not_credit_the_area_step_with_recentring(self):
+        rng = random.Random(12)  # no location at all; skewed errors, so their median is not their mean
+        for seed in range(4):
+            rows, _ = self._town(20 + seed, 0.0, 600)
+            for r in rows:
+                r["price"] = round(math.exp(11 + 0.0004 * r["size"] + 0.5 * rng.expovariate(1)))
+            u = dw.hedonic(rows, "price", ["size"], [], "lat", "lon", 8, 49, 0, 16, "id")["area"]["unseen"]
+            self.assertGreater(u["area"]["median_error_pct"], u["plain"]["median_error_pct"])
+
+    def test_area_step_leaves_out_columns_about_the_place(self):
+        rows, _ = self._town(5, 0.4)
+        rows[7]["wall"] = "straw"  # one row holds this level, so the folds that test it cannot learn it
+        for r in rows:
+            r["far"] = abs(r["lon"] + 87.9) * 80
+        h = dw.hedonic(rows, "price", ["size", "far"], ["wall"], "lat", "lon", 8, 49, 0, 16, "id")
+        self.assertIn("area size", h["terms"])
+        self.assertNotIn("area far", h["terms"])
+        self.assertEqual(set(h["area"]["unseen"]), {"plain", "area"})
+
+    def test_coordinates_as_columns_do_not_overflow(self):
+        rows, _ = self._town(6, 0.4)
+        for r in rows:
+            r["price"] = round(math.exp(math.log(r["price"]) + 25 * (r["lon"] + 87.9)))
+        h = dw.hedonic(rows, "price", ["size", "lat", "lon"])
+        self.assertGreater(h["coef"]["intercept"]["b"], 700)
+        self.assertIsNone(h["coef"]["intercept"]["pct_per_unit"])
+
+    def test_location_is_seen_through_wild_prices(self):
+        rng = random.Random(8)
+        pts = [(rng.random() * 10, rng.random() * 10) for _ in range(600)]
+        near = dw.knn(pts, 8)
+        err = [0.08 * math.sin(x) + rng.gauss(0, 0.12) + (rng.choice([-3, 3]) if rng.random() < 0.05 else 0) for x, _ in pts]
+        self.assertGreater(dw.morans_i(err, near, 199, 0)["p"], 0.05)
+        self.assertLess(dw.morans_i(dw.ranks(err), near, 199, 0)["p"], 0.05)
+
     def test_debias_weights_surrogate(self):
         w = dw.debias_weights([100.0, 1000.0, 10000.0], 1.0)
         self.assertAlmostEqual(w[1], 1.0)
@@ -1074,3 +1200,184 @@ class HazardTests(unittest.TestCase):
         out = json.loads(buf.getvalue())
         self.assertAlmostEqual(out["lambda"], 0.033333, places=6)
         self.assertAlmostEqual(out["p_event"]["5"], 0.153518, places=5)
+
+
+def flow(days=400, start="2025-01-01", last="2026-01-31", waits=((0, 50), (5, 30), (40, 20))):
+    """Rows per (event day, arrival day): every day the same, half of them days late; the file as of `last`."""
+    first, last = (datetime.date.fromisoformat(d).toordinal() for d in (start, last))
+    return {(e, e + w): n for e in range(first, first + days) for w, n in waits if e + w <= last}
+
+
+class LateTests(unittest.TestCase):
+    def day(self, iso):
+        return datetime.date.fromisoformat(iso).toordinal()
+
+    def run_cli(self, text, *args):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "x.csv"
+            f.write_text(text, encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = dw.main(["late", str(f), "--event", "e", "--arrived", "a", *args])
+            return code, out.getvalue(), err.getvalue()
+
+    def csv(self, pairs, e=str, a=str):
+        iso = datetime.date.fromordinal
+        return "e,a\n" + "".join(f"{e(iso(x))},{a(iso(y))}\n" * n for (x, y), n in pairs.items())
+
+    def test_known_answer_for_a_steady_flow(self):
+        r = dw.late(flow(), "week")
+        last = r["periods"][-1]
+        self.assertEqual((last["period"], last["age_days"], last["seen"]), ("2026-01-19", 6, 560))
+        self.assertAlmostEqual(last["share_in"], 0.8)
+        for k in ("expected", "low", "high"):
+            self.assertAlmostEqual(last[k], 700)
+        self.assertEqual(r["days_to_enough"], 39)  # six of the seven days need their rows of 40 days later
+        self.assertEqual(r["waits"], {0.5: 0, 0.9: 40, 0.95: 40})
+        self.assertEqual(r["so_far"], {"period": "2026-01-26", "days": 6, "of": 7, "seen": 330})
+        self.assertFalse(r["in"])
+
+    def test_a_rise_that_the_bare_count_shows_as_a_fall(self):
+        pairs = {(e, a): n * (1.1 if e >= self.day("2026-01-19") else 1) for (e, a), n in flow().items()}
+        old, new = dw.late(pairs, "week", show=8)["periods"][0::7]
+        self.assertGreater(old["seen"], new["seen"])
+        self.assertAlmostEqual(new["seen"] / old["same_age"], 1.1)
+        self.assertAlmostEqual(new["expected"] / old["expected"], 1.1)
+
+    def test_one_odd_week_does_not_bend_the_estimate(self):
+        pairs = flow()
+        for e in range(self.day("2025-11-03"), self.day("2025-11-10")):
+            pairs[e, e + 45] = 5000  # dates known only to the year, or a backfill
+        self.assertAlmostEqual(dw.late(pairs, "week")["periods"][-1]["expected"], 700)
+
+    def test_an_earlier_day_sees_only_what_had_arrived(self):
+        t = self.day("2025-12-10")
+        pairs = flow()
+        pairs[t - 9, t + 3] = 999
+        then = dw.late({p: n for p, n in pairs.items() if p[1] <= t}, "week", t)
+        now = dw.late(pairs, "week", t)
+        self.assertGreater(now.pop("after"), then.pop("after"))
+        self.assertEqual(then, now)
+
+    def test_the_range_holds_most_final_counts(self):
+        rng, pairs = random.Random(5), dw.Counter()
+        for e in range(self.day("2024-01-01"), self.day("2026-02-01")):
+            for _ in range(rng.randrange(20, 40)):
+                pairs[e, e + int(rng.expovariate(1 / 12))] += 1
+        held = tried = 0
+        for q in range(dw.period_of(self.day("2025-03-03"), "week"), dw.period_of(self.day("2025-09-01"), "week")):
+            r = dw.late(pairs, "week", dw.period_start(q + 1, "week") + 4, horizon=90)["periods"][-1]
+            final = sum(n for (e, a), n in pairs.items() if dw.period_of(e, "week") == q and a - e <= 90)
+            tried, held = tried + 1, held + (r["low"] <= final <= r["high"])
+            self.assertLess(r["seen"], 0.85 * final)
+        self.assertGreaterEqual(held, 0.8 * tried)
+
+    def test_dates_in_other_shapes(self):
+        pairs = flow(200, last="2025-07-10")
+        want = self.run_cli(self.csv(pairs), "--by", "week")
+        self.assertEqual(want[0], 1)
+
+        def noon(d):
+            return int(datetime.datetime(d.year, d.month, d.day, 12, tzinfo=datetime.timezone.utc).timestamp())
+        for e, a in ((lambda d: f"{d.day}/{d.month}/{d.year} 9:30", lambda d: f"{d.month}/{d.day}/{d.year}"),
+                     (lambda d: noon(d) * 1000, lambda d: f"{d:%Y%m%d}153000"), (noon, lambda d: f"{d}T23:59:59Z")):
+            self.assertEqual(self.run_cli(self.csv(pairs, e, a), "--by", "week"), want)
+
+    def test_a_load_a_part_day_and_dates_to_come(self):
+        t, load = self.day("2026-01-31"), self.day("2025-05-10")
+        pairs = dw.Counter()
+        for (e, a), n in flow().items():
+            pairs[e, max(a, load)] += n  # everything up to then came in one go
+        pairs[t, t + 1] = 3  # the pull ran in the first minutes of the next day
+        pairs[t + 9000, t] = pairs[t - 90, t + 30000] = 2  # typing errors
+        r = dw.late(pairs, "week")
+        self.assertEqual((r["since"], r["as_of"]), ("2025-05-11", "2026-01-31"))
+        self.assertEqual([w.split(":")[0] for w in r["warnings"]], ["part-day", "bulk-load"])
+        self.assertEqual((r["future"], r["after"]), (2, 5))
+        self.assertAlmostEqual(r["periods"][-1]["expected"], 700)
+
+    def test_early_arrivals_count_from_the_event_on(self):
+        booked = {(e, e - 30): 10 for e in range(self.day("2025-01-01"), self.day("2026-01-20"))}
+        r = dw.late(booked, "week", self.day("2026-01-10"))
+        self.assertEqual({p["share_in"] for p in r["periods"]}, {1.0})
+        self.assertEqual({p["seen"] for p in r["periods"]}, {70})
+        self.assertTrue(r["in"])
+        self.assertIn("early:", r["warnings"][0])
+
+    def test_exit_codes_amounts_and_text(self):
+        code, out, _ = self.run_cli(self.csv(flow()), "--by", "week")
+        self.assertEqual(code, 1)
+        self.assertIn("a week is 95% in about 39 days after it ends", out)
+        self.assertIn("2026-01-19 is 0.0% above 2026-01-12 as the file stands, 0.0% above it at the same age", out)
+        self.assertEqual(self.run_cli(self.csv(flow()), "--by", "week", "--enough", "0.79")[0], 0)
+        iso = datetime.date.fromordinal
+        text = "e,a,usd\n" + "".join(f'{iso(e)},{iso(a)},"${n * 1000:,}.50"\n' for (e, a), n in flow().items())
+        code, out, _ = self.run_cli(text + "2026-01-01,2026-01-02,-5\n", "--by", "week", "--count", "usd", "--json")
+        r = json.loads(out)
+        self.assertAlmostEqual(r["periods"][-1]["seen"], 560007)
+        self.assertAlmostEqual(r["periods"][-1]["expected"], 700010.5)
+        self.assertEqual(r["left_out"], {"no usable usd": 1})
+
+    def test_a_stand_in_arrival_date_is_no_arrival(self):
+        good = self.csv(flow())
+        want = json.loads(self.run_cli(good, "--by", "week", "--json")[1])
+        for none in ("1900-01-01", "0001-01-01"):  # "not recorded yet" in many systems; it counted as in, or ended in an error
+            code, out, err = self.run_cli(good + f"2026-01-20,{none}\n" * 50, "--by", "week", "--json")
+            self.assertEqual((code, err), (1, ""))
+            self.assertEqual(json.loads(out), {**want, "left_out": {"no a date": 50}})
+
+    def test_the_ends_of_the_scale(self):
+        good = self.csv(flow())
+        self.assertEqual(self.run_cli(good, "--by", "week", "--since", "0001-01-01")[0], 1)
+        huge = "e,a,n\n" + "2026-01-01,2026-01-02,1e308\n" * 3
+        code, _, err = self.run_cli(huge, "--count", "n")
+        self.assertEqual((code, err[:6]), (2, "error:"))
+
+    def test_errors_name_the_problem(self):
+        good = self.csv(flow())
+        for text, args, says in (
+                ("e,a\n", (), "no rows"), ("e,b\n1,2\n", (), "no column 'a'"), ("e,a\n,2026-01-01\n", (), "e: every value is empty"),
+                ("e,a\nx,y\n", (), "e: 1 of 1 values are not dates"), ("e,a\n5,2026-01-01\n", (), "not dates"),
+                ("e,a\n" + "2026-01-01,2026-01-09\n" * 5, (), "the arrival day is when a row first came in"),
+                (good, ("--horizon", "0"), "--horizon"), (good, ("--horizon", "9999"), "too few"), (good, ("--enough", "1"), "--enough"),
+                (good, ("--as-of", "soon"), "--as-of: 'soon' is not a date"), (good, ("--as-of", "2020-01-01"), "no row has"),
+                (good, ("--since", "2026-01-20"), "no earlier month"), (good, ("--by", "year"), "no earlier year")):
+            code, _, err = self.run_cli(text, *args)
+            self.assertEqual(code, 2, (says, err))
+            self.assertIn(says, err)
+
+    def test_weekly_pulls_count_from_the_first_run_that_holds_a_key(self):
+        first, last = self.day("2025-01-05"), self.day("2026-01-25")
+        rows = [(f"{e}-{i}", e, first + -(-max(0, e + w - first) // 7) * 7)  # the first Sunday pull after it was there
+                for e in range(self.day("2024-12-01"), last + 1) for i, w in enumerate((0, 0, 0, 3, 9, 20))]
+        with tempfile.TemporaryDirectory() as d:
+            iso = datetime.date.fromordinal
+            for pull in range(first, last + 1, 7):
+                (Path(d) / f"{iso(pull)}.csv").write_text(
+                    "id,e\n" + "".join(f"{k},{iso(e)}\n" for k, e, a in rows if a <= pull), encoding="utf-8")
+            db = str(Path(d) / "idx.sqlite")
+            dw.index_build(d, db, ["id"])
+            pairs, left = dw.arrivals(dw.first_runs(db), "e", "run")
+            self.assertEqual((pairs, left), (dw.Counter((e, a) for _, e, a in rows if a <= last), {}))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(dw.main(["late", db, "--event", "e", "--by", "week", "--json"]), 1)
+            r = json.loads(out.getvalue())
+            self.assertAlmostEqual(r["periods"][-1]["expected"], 42)
+            with self.assertRaisesRegex(ValueError, "no column 'nope'"):
+                dw.arrivals(dw.first_runs(db), "nope", "run")
+        self.assertIn("so --arrived COL is needed", self.no_arrival())
+
+    def no_arrival(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "x.csv"
+            f.write_text("e,a\n2026-01-01,2026-01-02\n" * 99, encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(dw.main(["late", str(f), "--event", "e"]), 2)
+            return err.getvalue()
+
+    def test_thin_data_is_said(self):
+        few = {(e, e + e % 3): 1 for e in range(self.day("2025-01-01"), self.day("2026-01-01"))}
+        self.assertIn("thin:a week holds about 7 rows", " ".join(dw.late(few, "week")["warnings"]))
+        self.assertIn("thin:only 2 earlier", " ".join(dw.late(flow(), "month", horizon=320)["warnings"]))
