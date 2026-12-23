@@ -7,6 +7,7 @@
 # harvestwright: paper lo-repeat-sales https://www.jstor.org/stable/2283050 (Bailey, Muth and Nourse 1963; Case and Shiller 1987, repeat-sales index) - 2026-12-12
 # harvestwright: paper iaao-ratio-2013 https://www.iaao.org/media/standards/Standard_on_Ratio_Studies.pdf (IAAO Standard on Ratio Studies, 2026 edition) - 2026-12-12
 # harvestwright: paper 2107.07511 https://arxiv.org/abs/2107.07511 (Angelopoulos and Bates, A Gentle Introduction to Conformal Prediction) - 2026-12-12
+# harvestwright: ssrn-7460013 https://doi.org/10.2139/ssrn.7460013 (Vochozka and Vrbka 2026, per-group and rolling conformal calibration with a publication lag) - 2026-12-22
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 # harvestwright: book elements-of-statistical-learning, islp-website, statistical-rethinking, python-for-data-analysis (Hastie et al.; James et al.; McElreath; McKinney) - 2026-12-04
 # harvestwright: book measure-cybersecurity-risk-2nd (Hubbard and Seiersen) - 2026-12-12
@@ -2738,6 +2739,67 @@ def conformal_q(scores, alpha):
     return sorted(scores)[k - 1]
 
 
+def rolling_q(cal, new, alpha, window=0, min_group=100, lag=60, gamma=0.0):
+    """Half-width for each new row from the scores its own group had published by then (doi 10.2139/ssrn.7460013).
+
+    cal and new hold (date or None, group, score or None). Undated rows use all of cal. Dated ones are
+    recalibrated each month on rows (new ones included) at least `lag` days older than the month, the latest
+    `window` per group plus any others dated the same day as the oldest of them. A group under min_group rows borrows the overall scores. gamma > 0 is adaptive conformal
+    inference: a group whose published months missed too often gets a stricter level, and the reverse.
+    Returns (one width per new row, the groups that borrowed)."""
+    pool = {}
+    for d, g, s in list(cal) + [r for r in new if r[0] is not None]:
+        if s is not None:
+            for key in {("g", g), ("all",)}:
+                pool.setdefault(key, []).append((d or date.min, s))
+    for v in pool.values():
+        v.sort()
+    months = {}
+    for i, r in enumerate(new):
+        months.setdefault(r[0].replace(day=1) if r[0] else None, []).append(i)
+    out, borrowed, level, sent, prev = [None] * len(new), set(), {}, {}, date.min
+    for m in sorted(months, key=lambda x: x or date.min):
+        cut = date.fromordinal(max(1, m.toordinal() - lag)) if m else None
+        def scores(key):
+            v = pool.get(key, [])
+            v = v[:bisect.bisect_left(v, (cut,))] if cut else v
+            start = max(0, len(v) - window) if window else 0
+            if start:  # rows sharing the oldest date all count: any cut among them would depend on score or file order
+                start = bisect.bisect_left(v, (v[start][0],))
+            return [s for _, s in v[start:]]
+        if gamma and cut:
+            for g, seen in sent.items():
+                miss = [x for d, x in seen if prev <= d < cut]
+                if len(miss) >= 20:
+                    lv = level.get(g, alpha) + gamma * (alpha - sum(miss) / len(miss))
+                    level[g] = min(max(lv, 0.001), 0.5)
+            prev = cut
+        width = {}
+        for i in months[m]:
+            d, g, s = new[i]
+            if g not in width:
+                x = scores(("g", g))
+                if len(x) < min_group:
+                    x = scores(("all",))
+                    borrowed.add(g)
+                q = conformal_q(x, alpha)
+                if gamma and x and not math.isinf(q):
+                    # a stricter level than the rows can carry stops at the largest score, never at infinity
+                    q = sorted(x)[min(max(math.ceil((len(x) + 1) * (1 - level.get(g, alpha))), 1), len(x)) - 1]
+                width[g] = q
+            out[i] = width[g]
+            if s is not None and d and not math.isinf(width[g]):
+                sent.setdefault(g, []).append((d, s > width[g]))
+    return out, borrowed
+
+
+def _day(v):
+    try:
+        return date.fromisoformat(str(v or "").strip()[:10])
+    except ValueError:
+        return None
+
+
 def cmd_conformal(a) -> int:
     if not 0 < a.alpha < 1:
         raise ValueError("--alpha must be between 0 and 1")
@@ -2745,6 +2807,17 @@ def cmd_conformal(a) -> int:
         raise ValueError("--lo and --hi go together (conformalized quantile regression)")
     if not (a.pred or a.lo):
         raise ValueError("give --pred, or --lo and --hi")
+    local = a.per_group or a.date
+    if local and (a.lat or a.lon):
+        raise ValueError("--per-group and --date do not combine with --lat/--lon")
+    if local and not a.new:
+        raise ValueError("--per-group and --date need --new")
+    if a.per_group and not a.by:
+        raise ValueError("--per-group needs --by")
+    if a.feedback and not a.date:
+        raise ValueError("--feedback needs --date")
+    if a.window < 1 or a.min_group < 1 or not 0 <= a.lag <= 36500 or not 0 <= a.feedback <= 1:
+        raise ValueError("--window and --min-group must be 1 or more, --lag 0 to 36500 days, --feedback 0 to 1")
     tf = (lambda v: math.log(v)) if a.relative else (lambda v: v)
     def pred_of(r):
         if a.lo:
@@ -2762,7 +2835,13 @@ def cmd_conformal(a) -> int:
     if a.lat:
         ls = [num(r.get(a.lat)) for r in cal if num(r.get(a.lat)) is not None]
         lat0 = sum(ls) / len(ls) if ls else 0.0
-    sc, sxy = [], []
+    def score(y, p):
+        # CQR score (arXiv:1905.03222): signed distance outside [lo, hi]; plain |y - p| when lo == hi.
+        return max(tf(p[0]) - tf(y), tf(y) - tf(p[1])) if a.lo else abs(tf(y) - tf(p[0]))
+    def dated(r, s):
+        d = _day(r.get(a.date)) if a.date else None
+        return None if a.date and d is None else (d, r.get(a.by, "") if a.per_group else "all", s)
+    sc, sxy, past = [], [], []
     for r in cal:
         y, p = num(r.get(a.target)), pred_of(r)
         if y is None or p is None or (a.lat and xy(r) is None):
@@ -2771,8 +2850,8 @@ def cmd_conformal(a) -> int:
             sxy.append(xy(r))
         if a.relative and (y <= 0 or p[0] <= 0):
             raise ValueError("--relative needs positive target and prediction")
-        # CQR score (arXiv:1905.03222): signed distance outside [lo, hi]; plain |y - p| when lo == hi.
-        sc.append(max(tf(p[0]) - tf(y), tf(y) - tf(p[1])) if a.lo else abs(tf(y) - tf(p[0])))
+        sc.append(score(y, p))
+        past.append(dated(r, sc[-1]))
     if len(sc) < 2:
         raise ValueError("calibration file has fewer than 2 usable rows")
     q = conformal_q(sc, a.alpha)
@@ -2799,9 +2878,30 @@ def cmd_conformal(a) -> int:
         hits, tot, groups = 0, 0, {}
         out = []
         thin_eff = 0
-        for r in rows:
-            p = pred_of(r)
-            qq = None
+        widths, months = {}, {}
+        if local:
+            if a.date and not any(past):
+                raise ValueError(f"no calibration row has a date (YYYY-MM-DD) in column {a.date}")
+            ask, at = [], []
+            for i, r in enumerate(rows):
+                p, y = pred_of(r), num(r.get(a.target))
+                if a.relative and p is not None and (p[0] <= 0 or (y is not None and y <= 0)):
+                    raise ValueError("--relative needs positive target and prediction")
+                row = None if p is None else dated(r, None if y is None else score(y, p))
+                if row:
+                    ask.append(row); at.append(i)
+            qs, borrowed = rolling_q([x for x in past if x], ask, a.alpha, a.window if a.date else 0,
+                                     min(a.min_group, a.window) if a.date else a.min_group, a.lag, a.feedback)
+            if rows and not at:
+                raise ValueError("no row of --new has both a prediction and a date")
+            widths = {i: q_ for i, q_ in zip(at, qs) if not math.isinf(q_)}
+            res["per_group"], res["borrowed_groups"] = a.per_group, sorted(map(str, borrowed)) if a.per_group else []
+            res["rows_without_interval"] = len(rows) - len(widths)
+            if len(widths) < len(at):
+                res["warning"] = f"{len(at) - len(widths)} rows have too few earlier rows for alpha {a.alpha}: no interval"
+        for i, r in enumerate(rows):
+            p = pred_of(r) if not local or i in widths else None
+            qq = widths.get(i)
             if a.lat and p is not None:
                 pt = xy(r)
                 if pt is None:
@@ -2818,6 +2918,13 @@ def cmd_conformal(a) -> int:
                 hits += h; tot += 1
                 g = groups.setdefault(r.get(a.by, "") if a.by else "all", [0, 0])
                 g[0] += h; g[1] += 1
+                if a.date:
+                    g = months.setdefault(str(r[a.date]).strip()[:7], [0, 0])
+                    g[0] += h; g[1] += 1
+        months = {k: h / t for k, (h, t) in months.items() if t >= 20}
+        if months:
+            k = min(months, key=months.get)
+            res["worst_month"] = {"month": k, "coverage": months[k], "of": len(months)}
         if a.lat:
             res["spatial_bandwidth_km"] = a.bandwidth
             res["rows_thin_neighbourhood"] = thin_eff
@@ -2846,6 +2953,18 @@ def cmd_conformal(a) -> int:
                   " (half-width above is the global one)")
             if "warning_thin" in res:
                 print(f"  ! {res['warning_thin']}")
+        if local and a.new:
+            how = (["each group on its own rows"] if a.per_group else []) + ([
+                f"each month on the latest {a.window} rows at least {a.lag} days old"] if a.date else [])
+            print(f"  recalibrated: {', '.join(how)}; the half-width above is the plain one, not used")
+            if res["borrowed_groups"]:
+                print(f"  under {a.min_group} rows at some point, borrowed the overall width: "
+                      + ", ".join(res["borrowed_groups"][:10]))
+            if res["rows_without_interval"]:
+                print(f"  ! {res['rows_without_interval']} rows got no interval (no prediction, no date or too few earlier rows)")
+        if "worst_month" in res:
+            w = res["worst_month"]
+            print(f"  worst month {w['month']}: {w['coverage']:.1%} (of {w['of']} months with 20+ rows)")
         if "coverage" in res:
             print(f"  test coverage {res['coverage']:.1%} on {res['n_test']} rows")
             for k, g in res["by_group"].items():
@@ -4048,6 +4167,15 @@ def main(argv=None) -> int:
     cf.add_argument("--alpha", type=float, default=0.1)
     cf.add_argument("--relative", action="store_true", help="multiplicative band from log residuals (prices)")
     cf.add_argument("--by", help="report coverage per group")
+    cf.add_argument("--per-group", action="store_true", help="give each --by group its own width, not only a check")
+    cf.add_argument("--min-group", type=int, default=100, help="a group with fewer rows uses the overall width")
+    cf.add_argument("--date", help="date column (YYYY-MM-DD): recalibrate every month on the latest known rows, "
+                    "those of --new included once their target is known")
+    cf.add_argument("--lag", type=int, default=60, help="with --date: days before a target becomes known")
+    cf.add_argument("--window", type=int, default=1000, help="with --date: latest rows used (per group); rows dated "
+                    "the same as the oldest of them all count, so month-dated files use whole months")
+    cf.add_argument("--feedback", type=float, default=0.0, help="with --date: tighten or loosen a group's level by "
+                    "this times its latest coverage error (adaptive conformal inference; 0.1 is a fair start)")
     cf.add_argument("--lat", help="with --lon: weight calibration rows by distance (spatial conformal)")
     cf.add_argument("--lon")
     cf.add_argument("--bandwidth", type=float, default=2.0, help="kernel bandwidth in km for --lat/--lon")
