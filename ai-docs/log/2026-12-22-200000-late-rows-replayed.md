@@ -23,6 +23,8 @@ How `late` was measured, for the next change to it. All data is public and needs
 | New York deeds, 95, 30 | 12.2% | 1.7% (4.2%) | 88% | 27, 3 |
 | New York deeds, 95, 60 | 5.8% | 0.7% (2.4%) | 91% | 8, 2 |
 
+Where it fails: when the source slows down. In New York 60 days after a month ended, 5.1% of the deeds of 2019 were still to come and 9.3% of those of 2020 (medians). The range missed 20 times at 30 and 60 days (11 and 9 of 95). In 18 of them the month is one of 2020 and ended above the range; at 30 days that is every month from March to November. `late` learns from the last six months at each age, so it follows a change only after some months. Its own check ("tried on earlier months") uses months that are final, about a year old, and shows nothing of it. An idea not built: say so when the last few months all came in above what was expected.
+
 Tried and left out:
 
 - Daily delay rates pooled over all events: level in San Francisco, 9 to 13% off on OpenAlex.

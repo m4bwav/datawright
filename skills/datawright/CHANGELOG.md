@@ -19,7 +19,7 @@ Measured with replays that see only what had come in by that day. Held out, 628,
 | 30 | 12.2% | 1.7% | 88% | 27 and 3 |
 | 60 | 5.8% | 0.7% | 91% | 8 and 2 |
 
-The misses are medians. By hand one divides by the share of rows that old among all rows so far. That comes close at the median (10.9, 6.7, 2.2 and 0.8%) and is worse in the bad months. One month in ten missed by 35.8, 20.6, 6.0 and 3.7% or more, against 27.7, 14.3, 4.2 and 2.4% here.
+The misses are medians. By hand one divides by the share of rows that old among all rows so far. That comes close at the median (10.9, 6.7, 2.2 and 0.8%) and is worse in the bad months. One month in ten missed by 35.8, 20.6, 6.0 and 3.7% or more, against 27.7, 14.3, 4.2 and 2.4% here. The range missed 20 times at 30 and 60 days; 18 of those were months of 2020, when recording slowed down.
 
 ### C-20261222-5 · 2026-12-22 · 0.24.2: the description fits every agent
 because: Copilot CLI drops a skill whose description is over 1,024 characters (the limit of the Agent Skills format) and Codex cuts it there, so the skill was missing in one agent and lost its last triggers in the other (https://docs.nvidia.com/skills/skillevaluator/harness-check)
