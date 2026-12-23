@@ -170,9 +170,12 @@
       numbers in another unit (cents, per thousand, a slipped decimal)? For each
       source, the middle one of its ratios to the other sources over every group
       (--by) they share. A source at --far times or more is named and set aside,
-      then the rest are judged again without it. Two sources that only disagree
-      with each other are named together. A single wrong row is not found.
-      Exit 0 = none, 1 = a source named, 2 = usage or input error.
+      then the rest are judged again without it. It needs an honest majority: where
+      as many sources write the wrong unit as the right one, it may name an honest
+      one, and says "no majority"; where more do, it names honest ones and cannot
+      know. A single wrong row is not found.
+      Exit 0 = none, 1 = a source named, 2 = usage or input error, or no source
+      shares enough groups to be judged.
 
   dw.py normalize FILE --cols a,b [--map map.csv] --out OUT [--map-out map.csv] [--json]
       Fold spellings that differ only by case or whitespace onto the most
@@ -2375,14 +2378,16 @@ def peers(rows: list[dict], by: list[str], source: str, value: str, far: float =
     if min_groups < 1:
         raise ValueError("--min-groups must be 1 or more")
     raw: dict = {}
-    skipped = 0
+    skipped, seen = 0, set()
     for r in rows:
         k, s, v = tuple(r.get(c) for c in by), r.get(source), num(r.get(value))
+        if not is_null(s):
+            seen.add(str(s))
         if is_null(s) or any(is_null(x) for x in k) or v is None or not 0 < v < math.inf:
             skipped += 1
             continue
         raw.setdefault(tuple(map(str, k)), {}).setdefault(str(s), []).append(math.log(v))
-    table = {k: {s: statistics.median(vs) for s, vs in g.items()} for k, g in raw.items()}
+    table = full = {k: {s: statistics.median(vs) for s, vs in g.items()} for k, g in raw.items()}
     shared = sum(len(g) > 1 for g in table.values())
     if not shared:
         raise ValueError(f"no value of {','.join(by)} has a number from two sources: nothing to compare")
@@ -2393,21 +2398,31 @@ def peers(rows: list[dict], by: list[str], source: str, value: str, far: float =
             for s, x in g.items() if len(g) > 1 else ():
                 gaps.setdefault(s, []).append((x - statistics.median(y for t, y in g.items() if t != s), k))
         judged = {s: statistics.median(d for d, _ in ds) for s, ds in gaps.items() if len(ds) >= min_groups}
+        if not judged and not named:
+            raise ValueError(f"no source shares {min_groups} groups with another (--min-groups): nothing was judged")
         # the source with the most disagreement in total goes first: its partners look off only because of it
         bad = sorted((-sum(abs(d) for d, _ in gaps[s] if abs(d) >= lim), s) for s, m in judged.items() if abs(m) >= lim)
         if not bad:
             break
         most, s = bad[0]
         met = [table[k] for d, k in gaps[s] if abs(d) >= lim]
-        pair = [s] + [t for n, t in bad[1:] if n - most < 1e-9 and all(t in g for g in met)][:1]
+        pair = [s] + [t for n, t in bad[1:] if n - most < 1e-9 and all(t in g and len(g) == 2 for g in met)][:1]
         for s in pair:
             ds = sorted(gaps[s])
+            votes: Counter = Counter()  # over the whole table: who stands with s, who with the middle of the others
+            for d, k in ds:
+                rest = {t: y for t, y in full[k].items() if t != s}
+                mid = statistics.median(rest.values())
+                if abs(d) >= lim:
+                    votes.update({t: (abs(y - full[k][s]) < lim) - (abs(y - mid) < lim) for t, y in rest.items()})
+            against = sorted(t for t, n in votes.items() if n < 0)
+            most_say = len(against) > 1 + sum(n > 0 for n in votes.values())
             named.append({"source": s, "factor": math.exp(judged[s]), "low": math.exp(ds[0][0]), "high": math.exp(ds[-1][0]),
-                          "groups": len(ds), "example": list(ds[len(ds) // 2][1]), "or": [t for t in pair if t != s]})
+                          "groups": len(ds), "example": list(ds[len(ds) // 2][1]), "majority": most_say, "or": [] if most_say else against})
         table = {k: {s: x for s, x in g.items() if s not in pair} for k, g in table.items()}
-    sources = {s for g in raw.values() for s in g}
-    return {"rows": len(rows), "skipped": skipped, "groups": len(raw), "shared": shared, "sources": len(sources),
-            "thin": sorted(sources - set(judged) - {n["source"] for n in named}), "named": named}
+    return {"rows": len(rows), "skipped": skipped, "groups": len(raw), "shared": shared, "sources": len(seen),
+            "thin": sorted(seen - set(judged) - {n["source"] for n in named}),
+            "unread": sorted(seen - {s for g in raw.values() for s in g}), "named": named}
 
 
 def cmd_peers(a) -> int:
@@ -2424,8 +2439,11 @@ def cmd_peers(a) -> int:
         return 1 if r["named"] else 0
     print(f"{r['rows']} rows ({r['skipped']} without a positive {a.value}, a source or a key), {r['groups']} groups, "
           f"{r['shared']} with two or more of the {r['sources']} sources; {len(r['thin'])} sources share too few to judge")
+    if r["unread"]:
+        print(f"  no usable {a.value} at all from {len(r['unread'])}: {', '.join(r['unread'][:5])}{' ...' if len(r['unread']) > 5 else ''}")
     for n in r["named"]:
-        other = f"; or {n['or'][0]} is off, no third source says which" if n["or"] else ""
+        other = "" if n["majority"] else "; the others do not agree either, no majority" if not n["or"] else (
+            f"; or {', '.join(n['or'][:3])}{' ...' if len(n['or']) > 3 else ''} off instead, no majority says which")
         print(f"  {n['source']}: x{n['factor']:.4g} the others over {n['groups']} groups (x{n['low']:.4g} to x{n['high']:.4g}), "
               f"e.g. {','.join(n['example'])}{other}")
     if not r["named"]:
@@ -5135,7 +5153,9 @@ def main(argv=None) -> int:
     w.add_argument("--scan", action="store_true", help="list single-column dependencies that hold")
     w.add_argument("--show", type=int, default=5, help="keys with more than one value to print (default 5)")
     w.add_argument("--json", action="store_true", help="print the result as JSON")
-    pe = sub.add_parser("peers", help="which source writes its numbers in another unit than the other sources")
+    pe = sub.add_parser("peers", help="which source writes its numbers in another unit than the other sources",
+                        description="Name the source whose numbers stand a steady factor from the others. Needs an honest majority: "
+                        "with as many wrong sources as right ones, or more, it names right ones too.")
     pe.add_argument("file", help="CSV file, or JSON holding a list of objects")
     pe.add_argument("--by", required=True, help="column(s) that say what is measured, comma separated (model,size)")
     pe.add_argument("--source", required=True, help="column that says who gave the number (shop, station, feed)")

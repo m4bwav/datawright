@@ -13,10 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills" / "datawri
 import dw  # noqa: E402
 
 
-def shop_rows(factors, items=6, seed=1):
+def shop_rows(factors, items=6, seed=1, noise=0.1):
     """Every shop sells every item within 10% of its price, times the shop's factor."""
     rng = random.Random(seed)
-    return [{"item": f"i{i}", "shop": s, "price": round((i + 1) * 3 * rng.uniform(0.9, 1.1) * f, 6)}
+    return [{"item": f"i{i}", "shop": s, "price": round((i + 1) * 3 * rng.uniform(1 - noise, 1 + noise) * f, 6)}
             for i in range(items) for s, f in factors.items()]
 
 
@@ -39,7 +39,19 @@ class PeersTests(unittest.TestCase):
         got = named(shop_rows({"a": 1, "b": 1, "c": 10, "d": 1}))
         self.assertEqual(["c"], list(got))
         self.assertAlmostEqual(10, got["c"]["factor"], delta=1.5)
-        self.assertEqual((6, []), (got["c"]["groups"], got["c"]["or"]))
+        self.assertEqual((6, True, []), (got["c"]["groups"], got["c"]["majority"], got["c"]["or"]))
+
+    def test_the_factor_is_against_the_middle_of_the_others(self):
+        """A dear shop does not pull it, exactly --far counts, repeats of a row weigh in by their middle one."""
+        rows = shop_rows({"a": 1, "b": 1, "dear": 4.5, "c": 10}, noise=0)
+        self.assertAlmostEqual(10, named(rows)["c"]["factor"])
+        self.assertEqual(["c"], list(named(shop_rows({"a": 1, "b": 1, "c": 5}, noise=0))))
+        again = [dict(r, price=r["price"] * x) for r in rows if r["shop"] == "c" for x in (1, 0.1)]
+        self.assertAlmostEqual(10, named(rows + again)["c"]["factor"])
+
+    def test_the_example_is_a_group_with_the_middle_factor(self):
+        rows = [{"item": i, "shop": s, "price": p} for i, x in (("i0", 20), ("i1", 10), ("i2", 6)) for s, p in (("a", 1), ("b", 1), ("c", x))]
+        self.assertEqual(["i1"], named(rows)["c"]["example"])
 
     def test_a_dear_shop_is_not_a_unit_unless_asked(self):
         rows = shop_rows({"a": 1, "b": 1, "dear": 3.5, "d": 1})
@@ -56,12 +68,24 @@ class PeersTests(unittest.TestCase):
         got = named(rows)
         self.assertEqual({"a", "b"}, set(got))
         self.assertEqual((["b"], ["a"]), (got["a"]["or"], got["b"]["or"]))
-        self.assertIn("no third source says which", run(rows)[1])
+        self.assertIn("or b off instead, no majority says which", run(rows)[1])
 
     def test_two_separate_pairs_are_not_mixed_up(self):
-        one, two = shop_rows({"a": 1, "d": 10}), shop_rows({"b": 10, "c": 1})
+        one, two = shop_rows({"a": 1, "d": 10}, noise=0), shop_rows({"b": 10, "c": 1}, noise=0)
         got = named(one + [dict(r, item="z" + r["item"]) for r in two])
         self.assertEqual({"a": ["d"], "d": ["a"], "b": ["c"], "c": ["b"]}, {s: n["or"] for s, n in got.items()})
+
+    def test_a_tie_among_faulty_sources_is_no_doubt_where_the_others_agree(self):
+        for faulty in ({"x": 10, "y": 10}, {"x": 100, "y": 0.01}):
+            got = named(shop_rows({"a": 1, "b": 1, "c": 1, **faulty}, items=4, noise=0))
+            self.assertEqual({"x": (True, []), "y": (True, [])}, {s: (n["majority"], n["or"]) for s, n in got.items()})
+
+    def test_without_a_majority_the_finding_says_so(self):
+        for noise in (0, 0.1):
+            got = named(shop_rows({"a": 1, "b": 1, "x": 100, "y": 100}, noise=noise))
+            self.assertEqual(2, len(got))
+            self.assertEqual([False, False], [n["majority"] for n in got.values()])
+        self.assertIn("the others do not agree either", run(shop_rows({"a": 1, "x": 100, "y": 0.001}))[1])
 
     def test_one_wrong_row_and_a_source_with_few_groups_are_not_judged(self):
         rows = shop_rows({"a": 1, "b": 1, "c": 1})
@@ -83,6 +107,10 @@ class PeersTests(unittest.TestCase):
         odd = [{"item": "i0", "shop": "a", "price": v} for v in (0, -3, None, "", "nan", "inf", "n/a", True)]
         r = dw.peers(rows + odd + [{"item": None, "shop": "a", "price": 1}, {"item": "i0", "shop": "", "price": 1}], ["item"], "shop", "price")
         self.assertEqual((10, ["c"]), (r["skipped"], [n["source"] for n in r["named"]]))
+        euro = rows + [dict(r, shop="euro", price="€30.00") for r in rows[:6]]
+        r = dw.peers(euro, ["item"], "shop", "price")
+        self.assertEqual((["euro"], ["euro"], 4), (r["thin"], r["unread"], r["sources"]))
+        self.assertIn("no usable price at all from 1: euro", run(euro)[1])
 
     def test_exit_codes_and_json(self):
         good, bad = shop_rows({"a": 1, "b": 1, "c": 1}), shop_rows({"a": 1, "b": 1, "c": 10})
@@ -102,6 +130,9 @@ class PeersTests(unittest.TestCase):
                 self.assertEqual(2, code)
                 self.assertIn(word, err)
         self.assertEqual(2, run([r for r in good if r["shop"] == "a"])[0])
+        code, out, err = run(shop_rows({"a": 1, "b": 1, "c": 1000}, items=2))
+        self.assertEqual((2, ""), (code, out))
+        self.assertIn("nothing was judged", err)
         self.assertEqual(2, run([])[0])
 
 

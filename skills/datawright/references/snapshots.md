@@ -28,7 +28,11 @@ Many sources price or measure the same things, and one of them writes cents, a p
 
 Run it before you print the cheapest, the dearest or the biggest gap: wrong numbers gather at the ends of such lists. In a public price index 5 of 796 prices stood ten times too high, all from one shop, and they gave the two biggest savings in its headline table. `profile` said "outliers:77" there.
 
-It judges sources, not rows. A single price far from its peers was a real price in most cases tried, so a lone wrong row is not named. A named source can also be a very cheap or a very dear one: a factor close to 10, 60, 100 or 1000 speaks for a unit. Units less than 5 times apart (pounds and kilos, kilocalories and kilojoules) need `--far 2`, which names more real differences too. Two sources that only disagree with each other are named together. Values of 0 or less are left out and counted.
+It judges sources, not rows. A single price far from its peers was a real price in most cases tried, so a lone wrong row is not named. A named source can also be a very cheap or a very dear one: a factor close to 10, 60, 100 or 1000 speaks for a unit. Units less than 5 times apart (pounds and kilos, kilocalories and kilojoules) need `--far 2`, which names more real differences too. Values of 0 or less and text such as `€30.00` are left out and counted, and a source with no usable number at all is listed.
+
+**It needs an honest majority.** With as many wrong sources as right ones it names a right one in about half of all tables. The finding then mostly ends in "no majority says which" and lists the other side; two sources that only disagree with each other are such a case, and both are named. When most sources are wrong it names the right ones, and nothing in the file shows that.
+
+More that it cannot see: sources with different price levels, such as regions, get an honest one named in 5 to 12% of tables, and in far more when the levels lie very far apart. With only 3 shared groups it found a tenfold error in 37 to 68% of tables, with 6 in 85 to 100%. `Shop`, `shop` and `shop ` count as three sources, so run [normalize](files.md#normalize) first. The time grows with the square of the sources per group. When no source shares enough groups it stops with exit 2, as nothing was judged.
 
 ## join
 
