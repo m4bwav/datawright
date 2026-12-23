@@ -60,6 +60,26 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261222-9 · 2026-12-22 · Rows that come in late: how much of a period is in
+- Summary: Late rows are normal in every feed. Reports that take the arrival time for the event time come out wrong, and a cutoff has to be chosen (Reis and Housley 2022, ch. 7). Streaming engines call it a watermark, a guess at how complete the input is (Akidau et al. 2015). Two other fields have worked on it for longer. Insurers carry claims from one age to the next with the growth of earlier years, the chain ladder (Mack 1993). Epidemiologists add the AIDS cases not reported yet, with delay rates taken backwards in time (Kalbfleisch and Lawless 1989; Lawless 1994).
+- Tried as replays that see only what had come in by then, on San Francisco police reports (1,093,117, incident against report day, 2018 to 2026) and OpenAlex articles (publication against creation day, 11 months). Ten days after a month ended, daily delay rates pooled over all events missed by 0.6% at the median in San Francisco and medians of the monthly growth by 0.5%. On OpenAlex the pooled rates missed by 9 to 13% and the medians by 2 to 3%: January holds the papers dated only to the year, and those come in all year long.
+- Six months of history beat 12 and 24, because delays drift. Steps that double beat steps of one period when the period is a day: a median over hundreds of small steps loses the slow tail (6% too low on average).
+- The arrivals of one load (83 million works on 2025-10-09) say nothing about delay, and a last day cut short makes the newest day look empty. Both are taken out by rule: a fifth of all rows on one day; under half the usual day.
+- Track: subject
+- Sources: Reis and Housley, Fundamentals of Data Engineering, 2022, ch. 5, 7 and 8; Mack 1993, https://doi.org/10.2143/AST.23.2.2005092; Kalbfleisch and Lawless 1989, https://doi.org/10.1080/01621459.1989.10478780; Lawless 1994, https://doi.org/10.2307/3315826.n1; Akidau et al. 2015, https://doi.org/10.14778/2824032.2824076; https://data.sf.gov/resource/wg3w-h783, https://data.cityofnewyork.us/resource/bnx9-e6tj, both read 2026-12-22
+- Magnitude: minor
+- Applied: C-20261222-6
+
+### R-20261222-3 · 2026-12-22 · Prediction intervals that hold in every segment and in a moving market
+<!-- harvestwright: ssrn-7460013 https://doi.org/10.2139/ssrn.7460013 tier - 2026-12-22 -->
+- Summary: Vochozka and Vrbka 2026 (preprint, not peer reviewed; read from the open replication deposit, SSRN itself refuses scripts) tested 16 calibration schemes on 8.8 million English and Welsh sales, 2013-26, nominal 90%, gradient boosting. One width from the year before covered 86.5%, and only 27% of the band x region x type groups fell within 2 points of target. The latest 50,000 published sales with a two-month lag gave 88.9% and 72%; per-group widths with feedback on realized coverage gave 89.7% and 91%, with the second-best interval score (1.043 against 1.066 for the fixed width; spatial weighting had 1.023 but covered 86.5%). Assuming sales are known at once overstates coverage by 0.6 points.
+- Rerun here on public sales with an old assessment as the prediction, target 90%, every run with `--relative` (a plain plus-or-minus band gives other figures). Connecticut 2020-24 (used to choose the defaults): fixed width 53.3%, per group 52.2%, per group and monthly 86.5%, with feedback 89.4%. Cook County IL 2021-24 (held out): 85.7%, 80.9%, 88.2%, 89.2%; largest gap of a price fifth 26.3, 11.7, 2.2, 1.4 points.
+- Limits: no finite-sample guarantee once rows drift, coverage is checked, not promised; the first months after a shock stay under target (worst month 73% in Cook County).
+- Track: methods
+- Sources: https://doi.org/10.2139/ssrn.7460013, https://doi.org/10.5281/zenodo.24050102 (CC-BY-4.0), https://data.ct.gov/d/5mzw-sjtu, https://datacatalog.cookcountyil.gov/d/wvhk-k5uv, https://datacatalog.cookcountyil.gov/d/uzyt-m557
+- Magnitude: medium
+- Applied: `conformal --per-group --date --feedback`
+
 ### R-20261216-1 · 2026-12-16 · Practice: expected answers as code, factoid scoring
 - harvestwright: 2609.16487 https://arxiv.org/abs/2609.16487 tier - 2026-12-16
 - Summary: Ground truth as code (arXiv:2609.16487, read 2026-12-16; harvest paper 2609.16487). Expected answers stored as functions run against live data, then an LLM judge compares atomic facts (precision, recall). Judge agreement with experts (MCC, 53 cases): 0.427 with code as reference, 0.331 with a written reference, -0.379 with none. One skill, same model as judge, no interval. Factoid scoring needs an LLM extractor, so datawright keeps it as a note; evergreen built `claims --run` from it.
