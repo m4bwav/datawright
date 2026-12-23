@@ -2794,9 +2794,20 @@ def cod_ci(ratios, spread=None, conf=0.90):
     return [c * math.exp(-z * se_dev) / v[n - lo], c * math.exp(z * se_dev) / v[lo - 1]]
 
 
-def ratio_study(pairs, trim=1.5, log_trim=False, conf=0.90):
-    """IAAO ratio study on (assessed, sale) pairs. Returns a dict of statistics, with their intervals at `conf`."""
-    rows = [(av, sp) for av, sp in pairs if av is not None and sp is not None and av > 0 and sp > 0]
+def redraw_errors(rows, trim, log_trim, redraws, most=1000):
+    """Standard errors of the PRB and the PRD by redrawing the sales with replacement and trimming each draw anew. The plain
+    regression error is too small here: it takes one spread for cheap and dear homes, and the trim as given."""
+    rows, rng = sorted(rows), random.Random(0)
+    m = min(len(rows), most)  # of more sales, draws of `most` and the error shrunk to match
+    draws = [ratio_study(rng.choices(rows, k=m), trim, log_trim, redraws=0) for _ in range(redraws)]
+    vals = [[d[key] for d in draws if key in d] for key in ("prb", "prd")]
+    return [statistics.stdev(v) * math.sqrt(m / len(rows)) if len(v) > 1 else None for v in vals]
+
+
+def ratio_study(pairs, trim=1.5, log_trim=False, conf=0.90, redraws=100):
+    """IAAO ratio study on (assessed, sale) pairs. Returns a dict of statistics, with their intervals at `conf`; without
+    `redraws` only the median, mean, weighted mean, COD, PRD and PRB."""
+    rows = whole = [(av, sp) for av, sp in pairs if av is not None and sp is not None and av > 0 and sp > 0]
     out = {"n_in": len(rows), "trimmed": 0}
     spread = None
     if trim and rows:
@@ -2819,15 +2830,6 @@ def ratio_study(pairs, trim=1.5, log_trim=False, conf=0.90):
     med = statistics.median(r)
     mean = sum(r) / n
     wmean = sum(av for av, _ in rows) / sum(sp for _, sp in rows)
-    out["conf"] = conf
-    out["median_ci95"] = median_ci(r)
-    out["median_ci"] = median_ci(r, conf)
-    out["cod_ci"] = cod_ci(r, spread, conf)
-    if n >= 6:  # the standard has no interval for the PRD: this is the first-order one for a ratio of means
-        am, sm = sum(av for av, _ in rows) / n, sum(sp for _, sp in rows) / n
-        h = (t_crit(conf, n - 1) * mean / wmean / math.sqrt(n)
-             * statistics.stdev([v / mean + sp / sm - av / am for v, (av, sp) in zip(r, rows)]))
-        out["prd_ci"] = [mean / wmean - h, mean / wmean + h]
     out.update(median=med, mean=mean, weighted_mean=wmean,
                cod=100 * sum(abs(x - med) for x in r) / n / med, prd=mean / wmean)
     # PRB: regress (r - med)/med on log2 of a value proxy that weights sale and AV/median equally.
@@ -2839,12 +2841,23 @@ def ratio_study(pairs, trim=1.5, log_trim=False, conf=0.90):
     if sxx > 0:
         b = sum((a - mx) * (c - my) for a, c in zip(x, y)) / sxx
         out["prb"] = b
+    if not redraws:
+        return out
+    out["conf"] = conf
+    out["median_ci95"] = median_ci(r)
+    out["median_ci"] = median_ci(r, conf)
+    out["cod_ci"] = cod_ci(r, spread, conf)
+    if n >= 6:
+        crit = t_crit(conf, n - 2)
+        for key, err in zip(("prb", "prd"), redraw_errors(whole, trim, log_trim, redraws)):
+            if key in out and err is not None:
+                out[key + "_ci"] = [out[key] - crit * err, out[key] + crit * err]
+    if sxx > 0:
         if n > 2:
             se = math.sqrt(sum((c - my - b * (a - mx)) ** 2 for a, c in zip(x, y)) / (n - 2) / sxx)
             out["prb_ci95"] = [b - 1.96 * se, b + 1.96 * se]
             if n >= 6:
-                h = t_crit(conf, n - 2) * se
-                out["prb_ci"] = [b - h, b + h]
+                out["prb_ci_plain"] = [b - crit * se, b + crit * se]  # as in the standard's example
     # VEI: median ratio of top vs bottom quantile group of the proxy.
     if n >= 20:
         k = 2 if n <= 50 else 4 if n <= 500 else 10
@@ -2913,7 +2926,7 @@ def ratio_verdict(s, cod_hi=15.0, cod_lo=5.0):
     range is missed only when the whole interval lies outside it."""
     n, missed, unsure = s.get("n", 0), [], []
     if n < 2:
-        return ["too few sales for a ratio study"], []
+        return [], ["too few sales for a ratio study"]
     conf = s.get("conf", s.get("vei_conf", 0.90))
 
     def judge(name, key, lo, hi, fmt, below, above):
@@ -2924,8 +2937,8 @@ def ratio_verdict(s, cod_hi=15.0, cod_lo=5.0):
         span = f"{100 * conf:g}% interval {fmt.format(ci[0])} to {fmt.format(ci[1])}" if ci else "no interval"
         if ci and ci[0] <= hi and ci[1] >= lo:
             unsure.append(f"{text}, but its {span} reaches the range: not proven on {n} sales")
-        elif not ci and n < 6:
-            unsure.append(f"{text}, but {n} sales are too few for an interval")
+        elif not ci and (n < 6 or key != "cod"):  # a COD without one from 6 sales up: all ratios are the same
+            unsure.append(f"{text}, but {n} sales are too few for a {100 * conf:g}% interval")
         else:
             missed.append(f"{text} ({below if s[key] < lo else above}; {span})")
 
@@ -2958,7 +2971,7 @@ def cmd_ratio(a) -> int:
     tiers = None
     if a.by and a.tiers:
         allp = [(av, sp) for g in groups.values() for av, sp in g if av and sp and av > 0 and sp > 0]
-        whole = ratio_study(allp, a.trim, a.log_trim)
+        whole = ratio_study(allp, a.trim, a.log_trim, redraws=0)
         r = sorted(av / sp for av, sp in allp)
         lo, hi = (_qlin(r, 0.25), _qlin(r, 0.75)) if a.trim else (0, 0)
         fence = (lo - a.trim * (hi - lo), hi + a.trim * (hi - lo)) if a.trim else (-math.inf, math.inf)
@@ -2979,9 +2992,11 @@ def cmd_ratio(a) -> int:
         s["flags"], s["unsettled"] = ratio_verdict(s, a.cod_max, a.cod_min)
         bad = bad or bool(s["flags"])
         res[gname] = s
+    few = sum(s["n"] < 2 for s in res.values())
+    code = 2 if few == len(res) else 1 if bad else 0
     if a.json:
         print(json.dumps(res, indent=2))
-        return 1 if bad else 0
+        return code
     for gname, s in res.items():
         print(f"[{gname}] {s['n']} sales ({s['trimmed']} trimmed of {s['n_in']})")
         dropped = len(groups[gname]) - s["n_in"]
@@ -3002,10 +3017,10 @@ def cmd_ratio(a) -> int:
                 print("  ratio change per doubling of price at ratio quantiles: "
                       + "  ".join(f"q{int(t * 100)} {v:+.3f}" for t, v in qs.items())
                       + ("  (slopes differ: the spread of ratios changes with price, which PRB and VEI at the middle miss)" if max(qs.values()) - min(qs.values()) > 0.05 else ""))
-            if s.get("median_ci"):
-                line = f"  {100 * s['conf']:g}% intervals: median {s['median_ci'][0]:.3f} to {s['median_ci'][1]:.3f}"
-                line += f", COD {s['cod_ci'][0]:.1f} to {s['cod_ci'][1]:.1f}" if s["cod_ci"] else ""
-                print(line + (f", PRB {s['prb_ci'][0]:+.3f} to {s['prb_ci'][1]:+.3f}" if "prb_ci" in s else ""))
+            spans = [f"{name} {s[key][0]:{fmt}} to {s[key][1]:{fmt}}" for name, key, fmt in (
+                ("median", "median_ci", ".3f"), ("COD", "cod_ci", ".1f"), ("PRD", "prd_ci", ".3f"), ("PRB", "prb_ci", "+.3f")) if s.get(key)]
+            if spans:
+                print(f"  {100 * s['conf']:g}% intervals: {', '.join(spans)}")
             if s.get("tier_rel") is not None:
                 c = s.get("tier_rel_ci95")
                 sig = c and (c[1] < 0 or c[0] > 0)
@@ -3015,14 +3030,17 @@ def cmd_ratio(a) -> int:
             print(f"  ! {f}")
         for f in s["unsettled"]:
             print(f"  ? {f}")
-        if not s["flags"]:
+        if not s["flags"] and s["n"] >= 2:
             print("  no IAAO range is provably missed; more sales would settle the lines above" if s["unsettled"]
                   else "  meets IAAO level, uniformity and vertical equity ranges")
     if len(res) > 1:
         miss = sum(bool(s["flags"]) for s in res.values())
-        rest = sum(bool(s["unsettled"]) and not s["flags"] for s in res.values())
-        print(f"{len(res)} groups: {miss} miss a range, {rest} not settled, {len(res) - miss - rest} meet all")
-    return 1 if bad else 0
+        rest = sum(bool(s["unsettled"]) and not s["flags"] for s in res.values()) - few
+        print(f"{len(res)} groups: {miss} miss a range, {rest} not settled, {len(res) - miss - rest - few} meet all"
+              + (f", {few} have too few sales" if few else ""))
+    if code == 2:
+        print("nothing to judge: a ratio study needs 2 usable sales")
+    return code
 
 
 def conformal_q(scores, alpha):
@@ -5000,7 +5018,8 @@ def main(argv=None) -> int:
     z.add_argument("--map-out", help="save the map used, for the next pull")
     z.add_argument("--show", type=int, default=10, help="folded spellings to print per column (default 10)")
     z.add_argument("--json", action="store_true", help="print the result as JSON")
-    q = sub.add_parser("ratio", help="IAAO ratio study: level, COD, PRD, PRB, VEI of assessed value vs sale price")
+    q = sub.add_parser("ratio", help="IAAO ratio study: level, COD, PRD, PRB, VEI of assessed value vs sale price; "
+                       "exit 1 when a range is missed, 2 when no group has 2 usable sales")
     q.add_argument("file", help="CSV file, or JSON holding a list of objects")
     q.add_argument("--value", required=True, help="assessed or estimated value column")
     q.add_argument("--price", required=True, help="sale price column (time-adjusted if you have it)")

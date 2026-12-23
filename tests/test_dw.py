@@ -806,7 +806,7 @@ class RatioConformalTests(unittest.TestCase):
         self.assertAlmostEqual(s["vei_ci"][0], 29.52, places=2)
         self.assertAlmostEqual(s["vei_ci"][1], 67.54, places=2)
         # harvestwright: jptaa-cod-interval https://doi.org/10.63642/1357-1419.1115 - 2026-12-23
-        for got, want, places in ((s["median_ci"], (0.7867, 0.9840), 4), (s["cod_ci"], (21.878, 28.618), 3), (s["prb_ci"], (0.0864, 0.2878), 3)):
+        for got, want, places in ((s["median_ci"], (0.7867, 0.9840), 4), (s["cod_ci"], (21.878, 28.618), 3), (s["prb_ci_plain"], (0.0864, 0.2878), 3)):
             self.assertAlmostEqual(got[0], want[0], places=places)
             self.assertAlmostEqual(got[1], want[1], places=places)
         missed, unsure = dw.ratio_verdict(s)
@@ -841,6 +841,53 @@ class RatioConformalTests(unittest.TestCase):
             self.assertEqual(dw.main(["ratio", str(g), "--value", "av", "--price", "sp"]), 0)
             self.assertEqual(dw.main(["ratio", str(g), "--value", "av", "--price", "sp", "--conf", "1"]), 2)
 
+    def ratio_run(self, text, *more):
+        with tempfile.TemporaryDirectory() as d:
+            f, out = Path(d, "s.csv"), io.StringIO()
+            f.write_text("g,av,sp\n" + text, encoding="utf-8")
+            with contextlib.redirect_stdout(out):
+                code = dw.main(["ratio", str(f), "--value", "av", "--price", "sp", *more])
+        return code, out.getvalue()
+
+    def test_a_group_with_one_sale_misses_nothing(self):
+        fair = "".join(f"fair,{(0.86 + i * 11 % 30 / 100) * 1.03 ** i},{1.03 ** i}\n" for i in range(120))
+        code, text = self.ratio_run(fair + "one,90,100\nnone,90,0\n", "--by", "g")
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("!", text)
+        self.assertEqual(text.count("  ? too few sales for a ratio study"), 2)
+        self.assertIn("3 groups: 0 miss a range, 0 not settled, 1 meet all, 2 have too few sales", text)
+        for rows in ("one,90,100\n", "none,90,0\n"):  # nothing in the file can be judged: neither a pass nor a miss
+            code, text = self.ratio_run(rows)
+            self.assertEqual(code, 2)
+            self.assertIn("nothing to judge", text)
+            self.assertEqual(self.ratio_run(rows, "--json")[0], 2)
+
+    def test_no_interval_at_a_high_confidence_is_not_a_miss(self):
+        for n, conf in ((6, 0.99), (8, 0.999)):
+            s = dw.ratio_study([(p * (1.5 + i / 100), p) for i, p in enumerate(range(100, 100 + 7 * n, 7))], conf=conf)
+            self.assertIsNone(s["median_ci"])
+            missed, unsure = dw.ratio_verdict(s)
+            self.assertNotIn("level", " ".join(missed))
+            self.assertIn(f"but {n} sales are too few for a {100 * conf:g}% interval", " ".join(unsure))
+        self.assertIn("COD 0.0", " ".join(dw.ratio_flags(dw.ratio_study([(p, p) for p in range(100, 107)]))))  # all alike: a miss
+
+    def test_prb_and_prd_intervals_hold_when_the_spread_changes_with_price(self):
+        rnd = random.Random(4)
+
+        def sample(n):  # fair to cheap and dear, but the farther from the middle price the wilder the ratio
+            x = [rnd.gauss(0, 0.6) for _ in range(n)]
+            return [(2e5 * math.exp(v + (0.03 + 0.5 * v * v) * rnd.gauss(0, 1)), 2e5 * math.exp(v)) for v in x]
+        true = dw.ratio_study(sample(40_000), redraws=0)
+        held = dict.fromkeys(("prb_ci_plain", "prb_ci", "prd_ci"), 0)
+        for _ in range(60):
+            s = dw.ratio_study(sample(40))
+            for k in held:
+                held[k] += s[k][0] <= true[k[:3]] <= s[k][1]
+        self.assertLess(held["prb_ci_plain"], 46)
+        self.assertGreaterEqual(min(held["prb_ci"], held["prd_ci"]), 50, held)
+        few = sample(50)
+        self.assertEqual(dw.ratio_study(few)["prb_ci"], dw.ratio_study(few[::-1])["prb_ci"])  # the order of the rows is no matter
+
     def test_cod_interval_counts_trimmed_sales_but_not_a_dollar_deed(self):
         rnd = random.Random(8)
         clean = [(100 * math.exp(rnd.gauss(0, 0.2)), 100) for _ in range(196)]
@@ -860,7 +907,7 @@ class RatioConformalTests(unittest.TestCase):
         self.assertEqual(s["cod"], 0)
         self.assertIn("COD 0.0 outside 5 to 15 (suspect sales chasing", " ".join(dw.ratio_flags(s)))
         self.assertEqual(dw.ratio_study([(1, 1)], trim=0)["n"], 1)
-        self.assertEqual(dw.ratio_flags({"n": 1}), ["too few sales for a ratio study"])
+        self.assertEqual(dw.ratio_verdict({"n": 1}), ([], ["too few sales for a ratio study"]))
 
     def test_conformal_quantile_and_small_n(self):
         self.assertEqual(dw.conformal_q([1, 2, 3, 4, 5, 6, 7, 8, 9], 0.1), 9)
