@@ -60,6 +60,20 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261223-9 · 2026-12-23 · Different spellings of one name: which pairs to show a person
+<!-- harvestwright: ishandutta2007-vishnu https://github.com/ishandutta2007/Vishnu tier - 2026-12-23 -->
+- Summary: Vishnu, an entity graph app, compares every two names of a type with Python's `SequenceMatcher`, groups those at 0.80 or closer, and lets the user merge two records; the merge keeps one value where the two disagree and does not say so. Tried on public files with known answers, against letter runs of four weighted by how rare they are in the column (tf-idf cosine, 0.60). Pairs that follow from closer ones are left out on both sides, as nobody has to read them.
+- Joins found of those needed once spellings that differ only by case or spaces count as one, with the pairs to read in brackets, `SequenceMatcher` 0.80 first: preschool site names 371 (945) and 744 (1,211) of 986; product titles 128 (936) and 588 (1,095) of 1,071; restaurant names 6 (37) and 24 (78) of 30; the same with addresses 30 (71) and 60 (65) of 64. About equal: company names on patents 831 (840) and 829 (847) of 887; made-up persons with typos and addresses 379 (379) and 384 (385) of 440. The last two files were looked at only after every setting was fixed: paper titles 73 (82) and 82 (122) of 87, film and person names 26 (122) and 23 (165) of 34, so there plain string similarity did better.
+- By that count `normalize` alone starts from none. Counting every raw spelling it does much of the work: of 437 joins in the paper titles it makes 350, and `near` with its pairs confirmed brings that to 432; for film and person names 5 and then 28 of 39.
+- A file made afterwards by someone who had not built it, 200 invented organisations: 187 of 225 joins, 99 of the 286 listed pairs wrong; at 0.70, 138 joins and 47 wrong.
+- Short lists need a lower bar, because no letter run is rare among a few names. With the spellings of 10 things drawn at random from five of the files, 0.60 finds 81% of the joins and 0.30 finds 97%, 3% of its pairs wrong; with 100 things 0.30 finds 98% and 13% are wrong.
+- Leaving out pairs that follow from others matters more than the measure: 14,204 pairs of company names shrink to 847 with the same 829 joins. In a file with false pairs it costs a few: 744 joins instead of 792 for the preschool sites, with 1,211 pairs to read instead of 3,169.
+- Tried and dropped: squared rarity weights (better on site names, but one company with 255 spellings makes its own name common, and 82 joins were lost); a lower score when the numbers in two names differ (no gain); the mean with `SequenceMatcher` (more joins where only typos differ, fewer for site names and products).
+- Track: subject
+- Sources: https://github.com/ishandutta2007/Vishnu (commit 63a6ae2, MIT); test files from https://github.com/dedupeio/dedupe, https://github.com/dedupeio/dedupe-examples, https://github.com/J535D165/recordlinkage and https://github.com/AI-team-UoA/pyJedAI, all read 2026-12-23
+- Magnitude: minor
+- Applied: C-20261223-12
+
 ### R-20261223-1 · 2026-12-23 · A long SKILL.md is cut or costly in some agents
 - Summary: Google's docs for Antigravity say that a preloaded SKILL.md body is cut at 24,000 bytes and that one file read returns at most 800 lines or 46,080 bytes. Every agent loads the file whole when the skill is used. At 45,413 bytes this one lost its second half in the first case and cost about 11,000 tokens in the others, for notes on 35 commands of which a task needs one or two. Read from the docs, not run.
 - Track: practice

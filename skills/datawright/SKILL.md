@@ -45,6 +45,7 @@ Read [evergreen.json](evergreen.json). If `contradiction` is set or today is on 
 | tell a real drop in the newest month from rows still on their way | `late FILE --event COL --arrived COL` |
 | keep one row per key | `dedupe FILE --key a,b` |
 | fold spellings that differ by case or spaces | `normalize FILE --cols a,b` |
+| list names that may be one thing spelled differently | `near FILE --cols name` |
 | find facts that contradict each other (one customer, two cities) | `fd FILE --given a --determines c` |
 
 ## Compare, join and store pulls ([references/snapshots.md](references/snapshots.md))
