@@ -37,6 +37,26 @@ Both were reproduced on 2.0.1 by capping the limit, then the process. The second
 - Zenodo gives a deposit one number for all its versions and another for each version. In 27,164 October 2026 records of OpenAlex with a direct file link, `doi` held the first and the link the second: one higher in 89%, higher by more, so a later version, in 11%. Match a Zenodo paper with another list by title too, never by number alone.
 - A name is not a person. Pairs of papers from one month with the same first-author name (names on up to 12 papers), sampled in two months and checked against OpenAlex's own author ids, were one person in 60 of 64 pairs that share an institution, 55 of 62 where neither record names one, 18 of 64 where only one does, 1 of 64 with different institutions. Keep the first two kinds.
 
+## The newest months are not all in
+
+A paper reaches OpenAlex days to months after its publication date, so the newest months look small. Count a paper as in when it came within 180 days. Then in the dump of 2026-10-13 September 2026 was 84% in, August 90%, July 94% and June 96%. A month passed 95% about 80 days after it ended. (Articles, preprints, conference papers, reviews and book chapters. Preprints alone were 97% in after 13 days.) By bare count September was 9.7% above August, at the same age 24.1%.
+
+- Read a month again about three months after it ended, and only what came since: `created_date > '<the dump you used last>'`. A search by publication date that moves on month by month never sees the late ones.
+- `created_date` means something from 10 October 2025 on. The day before, OpenAlex put new records in for old works: 83 million works published since 2022 carry that date.
+
+Count per pair of days in DuckDB, then ask `late`:
+
+```sql
+copy (select publication_date as event, created_date::date as arrived, count(*) as n
+      from read_parquet('works/*/*.parquet')
+      where created_date >= '2025-10-10' and type in ('article', 'preprint') and not is_xpac
+      group by all) to 'days.csv';
+```
+
+```
+DW late days.csv --event event --arrived arrived --count n --horizon 180
+```
+
 ## One bad row aborts a whole COPY
 
 OpenAlex abstracts are stored as an inverted index in JSON text (word to positions). DuckDB can put them back in order. But a few rows hold a word twice (`Map keys must be unique`) or an index cut off at 32,759 bytes (`Malformed JSON`). One such row ends the query; `TRY(expr)` makes that row NULL instead:

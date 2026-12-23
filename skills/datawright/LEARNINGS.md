@@ -6,6 +6,14 @@ Write an entry the moment a real signal happens: a user correction, the same err
 
 ## Active
 
+### L-021 · 2026-12-22 · Choose a method on two unlike data sets, then hold a third back
+- Trigger: 2026-12-22, building `late`: delay rates pooled over all events did as well as medians on San Francisco police reports and were about to be built in. On OpenAlex they missed by 9 to 13% where the medians missed by 2 to 3%.
+- Hypothesis: one data set has one kind of trouble. San Francisco has steady delays; the odd group (papers dated only to the year) was not in it.
+- Rule: before settling on a method, run every candidate on a second set from another source with other faults. Then test the winner once on a third set nobody has looked at.
+- Evidence: R-20261222-9, ai-docs/log/2026-12-22-200000-late-rows-replayed.md
+- Scope: global
+- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-22
+
 ### L-018 · 2026-12-22 · DuckDB's "Allocation failure" is the machine, not your memory_limit
 - Trigger: 2026-12-22, cutting a mirror into monthly files: a pass of 101 batches died at batch 34 with `Out of Memory Error: Allocation failure`; five minutes later 42 GB were free.
 - Hypothesis: both cases raise the same `OutOfMemoryException`, so it reads as one's own limit. Only the text tells them apart: the limit's message (`could not allocate block of size`, `failed to allocate data of size`) ends in how much of the limit is used.
