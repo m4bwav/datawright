@@ -1272,6 +1272,37 @@ class LateTests(unittest.TestCase):
             self.assertEqual(code, 2, (says, err))
             self.assertIn(says, err)
 
+    def test_weekly_pulls_count_from_the_first_run_that_holds_a_key(self):
+        first, last = self.day("2025-01-05"), self.day("2026-01-25")
+        rows = [(f"{e}-{i}", e, first + -(-max(0, e + w - first) // 7) * 7)  # the first Sunday pull after it was there
+                for e in range(self.day("2024-12-01"), last + 1) for i, w in enumerate((0, 0, 0, 3, 9, 20))]
+        with tempfile.TemporaryDirectory() as d:
+            iso = datetime.date.fromordinal
+            for pull in range(first, last + 1, 7):
+                (Path(d) / f"{iso(pull)}.csv").write_text(
+                    "id,e\n" + "".join(f"{k},{iso(e)}\n" for k, e, a in rows if a <= pull), encoding="utf-8")
+            db = str(Path(d) / "idx.sqlite")
+            dw.index_build(d, db, ["id"])
+            pairs, left = dw.arrivals(dw.first_runs(db), "e", "run")
+            self.assertEqual((pairs, left), (dw.Counter((e, a) for _, e, a in rows if a <= last), {}))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(dw.main(["late", db, "--event", "e", "--by", "week", "--json"]), 1)
+            r = json.loads(out.getvalue())
+            self.assertAlmostEqual(r["periods"][-1]["expected"], 42)
+            with self.assertRaisesRegex(ValueError, "no column 'nope'"):
+                dw.arrivals(dw.first_runs(db), "nope", "run")
+        self.assertIn("so --arrived COL is needed", self.no_arrival())
+
+    def no_arrival(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "x.csv"
+            f.write_text("e,a\n2026-01-01,2026-01-02\n" * 99, encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(dw.main(["late", str(f), "--event", "e"]), 2)
+            return err.getvalue()
+
     def test_thin_data_is_said(self):
         few = {(e, e + e % 3): 1 for e in range(self.day("2025-01-01"), self.day("2026-01-01"))}
         self.assertIn("thin:a week holds about 7 rows", " ".join(dw.late(few, "week")["warnings"]))

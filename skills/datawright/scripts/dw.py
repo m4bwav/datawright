@@ -85,14 +85,16 @@
   dw.py late FILE --event COL --arrived COL [--by day|week|month|quarter|year] [--count COL]
               [--as-of DATE] [--since DATE] [--horizon DAYS] [--enough 0.95] [--show 6] [--json]
       Is the newest month low, or only not all in yet? From the day each row
-      happened and the day it reached the data: the share of each recent period
-      that is in, the count to expect, every period at the age the newest one
-      has now, and how long to wait until --enough of a period is in. The growth
-      still to come is the middle one of the last few periods, step by step (a
-      chain ladder on medians); the same sum on earlier periods, as they stood
-      then, gives the range. Complete means in within --horizon days of the
+      happened and the day it came in: the share of each recent period that is
+      in, the count to expect, every period at the age the newest one has now,
+      and how long to wait until --enough of a period is in. The growth still to
+      come is the middle one of the last few periods, step by step (a chain
+      ladder on medians); the same sum on earlier periods, as they stood then,
+      gives the range. A row counts when it came in within --horizon days of its
       event (default a third of the history, at most 365). --count COL for a
-      file already counted per pair of days, or to add up an amount.
+      file already counted per pair of days, or to add up an amount. FILE may
+      also come from `index build`: then leave out --arrived, and the first run
+      that holds a key is its arrival.
       Exit 0 = every finished period shown is in, 1 = one is not, 2 = usage or
       input error, or too little history.
 
@@ -1465,7 +1467,7 @@ def cmd_late(a) -> int:
         day[name] = d and d.toordinal()
     if a.horizon is not None and a.horizon < 1 or a.show < 1 or not 0 < a.enough < 1:
         raise ValueError("--horizon and --show must be 1 or more, --enough between 0 and 1")
-    pairs, left = arrivals(iter_rows(a.file), a.event, a.arrived, a.count)
+    pairs, left = arrivals(iter_rows(a.file) if a.arrived else first_runs(a.file), a.event, a.arrived or "run", a.count)
     r = late(pairs, a.by, day["as_of"], day["since"], a.horizon, a.enough, a.show)
     r["left_out"] = dict(left)
     if a.json:
@@ -3581,6 +3583,18 @@ def _index_con(db: str) -> sqlite3.Connection:
     return sqlite3.connect(db)
 
 
+def first_runs(db: str):
+    """Every key of an `index build` file as it was in the first run that holds it, with the name of that run."""
+    con = _index_con(db)
+    try:
+        for data, run in con.execute("SELECT data, MIN(run) FROM rows GROUP BY key"):
+            yield {**json.loads(data), "run": run}
+    except sqlite3.DatabaseError:
+        raise ValueError(f"{db} is no file of `index build`, so --arrived COL is needed") from None
+    finally:
+        con.close()
+
+
 def index_new(db: str, since: str) -> dict:
     """Keys in runs after SINCE (by run name) never seen in SINCE or any earlier run."""
     con = _index_con(db)
@@ -3916,7 +3930,8 @@ def main(argv=None) -> int:
     la = sub.add_parser("late", help="how much of each recent day, week or month is in while rows still arrive")
     la.add_argument("file")
     la.add_argument("--event", required=True, help="column with the day it happened")
-    la.add_argument("--arrived", required=True, help="column with the day the row came in (created, recorded, first seen)")
+    la.add_argument("--arrived", help="column with the day the row came in (created, recorded, first seen); leave it out "
+                    "when FILE comes from `index build`: the first run that holds a key counts")
     la.add_argument("--by", choices=list(UNIT), default="month")
     la.add_argument("--count", help="column with the number of rows per line, or an amount to add up")
     la.add_argument("--as-of", help="look at the file as it stood on this day (default: the last arrival)")
