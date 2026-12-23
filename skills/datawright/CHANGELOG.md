@@ -6,6 +6,21 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261222-6 · 2026-12-22 · 0.25.0: late says how much of the newest periods is in
+because: R-20261222-3, L-021
+files: scripts/dw.py (late, arrivals, first_runs, to_day, day_warnings), SKILL.md (Step 1, one more trigger in the description), references/bulk-snapshots.md (The newest months are not all in), README.md, LEARNINGS.md, tests/test_dw.py (LateTests)
+Nothing here could see that the newest month was low only because its rows were still on their way. `dw.py late` says how much of each recent day, week, month, quarter or year is in, and how many rows to expect, with a range. It shows what every period held at the age the newest one has now, and how long to wait until a period is 95% in. It needs the day a row happened and the day it came in; for dated pulls the file of `index build` will do. One big load, a last day cut short and dates still to come are left out and named. Exit 1 while a finished period is not in yet.
+Measured with replays that see only what had come in by that day. Held out, 628,395 New York City deeds, signed against recorded, 95 months:
+
+| Days after the month ended | Bare count short by | Expected count off by | Range held | Change from the month before in the wrong direction: bare, same age |
+|---|---|---|---|---|
+| 0 | 54.5% | 9.5% | 82% | 51 and 20 of 95 |
+| 10 | 30.6% | 6.5% | 92% | 50 and 18 |
+| 30 | 12.2% | 1.7% | 88% | 27 and 3 |
+| 60 | 5.8% | 0.7% | 91% | 8 and 2 |
+
+The misses are medians. By hand one divides by the share of rows that old among all rows so far. That comes close at the median (10.9, 6.7, 2.2 and 0.8%) and is worse in the bad months. One month in ten missed by 35.8, 20.6, 6.0 and 3.7% or more, against 27.7, 14.3, 4.2 and 2.4% here.
+
 ### C-20261222-5 · 2026-12-22 · 0.24.2: the description fits every agent
 because: Copilot CLI drops a skill whose description is over 1,024 characters (the limit of the Agent Skills format) and Codex cuts it there, so the skill was missing in one agent and lost its last triggers in the other (https://docs.nvidia.com/skills/skillevaluator/harness-check)
 files: SKILL.md (description), tests/test_skill_header.py
