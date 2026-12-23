@@ -31,7 +31,7 @@ Read [evergreen.json](evergreen.json). If `contradiction` is set or today is on 
 - **Use only what was known at the time.** A field filled in later, a revised figure or a row interpolated between two real ones gives the answer away.
 - **Give a range with every number.** "Not shown" is not "no effect". When you scan many groups, correct for chance (`DW groups`).
 - **The newest period is not all in yet.** Run `DW late` before you call it low.
-- **A surprising number is more often a bug than a finding.** Look for duplicate rows, missing rows and a changed definition first.
+- **A surprising number is more often a bug than a finding.** Look for duplicate rows, missing rows, a slipped unit and a changed definition first.
 - **When people are judged,** report the error rates per group, test the inputs for a proxy, and never let a language model decide without an audit on matched pairs.
 
 ## Look at a file ([references/files.md](references/files.md))
@@ -53,6 +53,7 @@ Read [evergreen.json](evergreen.json). If `contradiction` is set or today is on 
 |---|---|
 | see what changed since the last pull | `diff OLD NEW --key COL` |
 | know what a join does to the row count | `join LEFT RIGHT --key COL` |
+| find the source whose numbers are in another unit | `peers FILE --by a,b --source COL --value COL` |
 | insert or update rows in sqlite | `upsert FILE DB --table T --key COL` |
 | ask questions across many dated runs | `index build DB --root RUNS --key COL`, then `index new`, `history`, `seen` |
 | find the rows about a topic | `find FILE --text title,body "a sentence the row might hold"` |

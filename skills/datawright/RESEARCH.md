@@ -60,6 +60,15 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261223-12 · 2026-12-23 · A slipped unit belongs to a source, not to a row
+- Summary: a public price index of video models lists 796 prices from 37 shops. All 5 prices of one shop stood ten times too high (0.5 dollars a second for 0.05 on the maker's page). The index ranks savings against the dearest shop where one big shop has no price, so two of the five led its headline table of 15. LiteLLM's price map shows the same at a larger scale: 13 of 14 models of one host were about 100,000 times too high from September 2025 until after a user reported it in March 2026.
+- Tried first: each value against the median of its own group. It found the 5 prices, but on LiteLLM's map of July 2025 none of its 14 hits was corrected later; 10 stood unchanged 17 months on. Shops do ask 3 to 12 times each other's price for single things. Judging each source over all the groups it shares names that host in all three states of the map with the fault, and nobody in two earlier states without it.
+- Seen only after the rules were fixed: models.dev, 282 providers with a price, 240 of them with enough shared groups and not named as they are. With all prices of one provider multiplied, one provider at a time, it named that provider in 225 of 240 cases at 10, 236 at 0.1 and 239 at 0.001, 1/60, 60 and 1000. No honest provider was named alone; one was named beside its only partner. The misses at 10 are cheap providers that land near the others. Unchanged, the file gives two names: one provider at a steady 0.14 of the others, which is the dollar price over the yuan rate, and one at 0.03. Neither was settled.
+- Track: subject
+- Sources: https://github.com/synvia-corp/Awesome-AI-Video-Models at 1204dff (data CC BY 4.0); https://github.com/BerriAI/litellm/issues/23503; https://models.dev/api.json, read 2026-12-23
+- Magnitude: minor
+- Applied: C-20261223-16
+
 ### R-20261223-1 · 2026-12-23 · A long SKILL.md is cut or costly in some agents
 - Summary: Google's docs for Antigravity say that a preloaded SKILL.md body is cut at 24,000 bytes and that one file read returns at most 800 lines or 46,080 bytes. Every agent loads the file whole when the skill is used. At 45,413 bytes this one lost its second half in the first case and cost about 11,000 tokens in the others, for notes on 35 commands of which a task needs one or two. Read from the docs, not run.
 - Track: practice
