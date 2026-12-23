@@ -19,6 +19,9 @@ State 2026-12-04: v0.3.1 public at m4bwav/datawright (MIT, wiki incl. Upsert pag
 ## Eval harness
 `python tests/evals_run.py [--only id,id] [--runs 3]` (fixtures in tests/fixtures): per case, a fresh dir with fixtures (old.csv/new.csv; assessor.csv for outcome-1), `claude -p PROMPT --output-format stream-json --verbose --allowedTools "Bash Read Write Skill Glob Grep"`, pass = Skill call naming datawright (or none for decoys) plus the case's evidence. Use the full claude.CMD path on Windows.
 
+## Wiki
+Two pages are written by a script: `python ai-docs/notes/2026-12-23-wiki-pages.py . <wiki folder>` runs every command of Worked-Examples and pastes its output, and builds Commands-by-Task from the tables of SKILL.md. Run it after a release and read the difference: the sentences beside the outputs name figures from them.
+
 ## Next
 - Value/judge cases (holdout) once there are 3 outcome cases; baseline run without the skill.
 - Possible: dated snapshot store helper (`dw.py snapshot`).
