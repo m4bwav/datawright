@@ -1267,7 +1267,7 @@ def period_start(p: int, by: str) -> int:
 
 def to_day(text: str, day_first: bool = False) -> date | None:
     """The day of a date, a timestamp or an epoch number; a number too small for an epoch is no date."""
-    m = DAY.match(text)
+    m = DAY.match(text[:8] if len(text) == 14 and text.isdigit() else text)  # 20261222153000
     if m:
         return day_of(m, day_first)
     try:
@@ -1293,6 +1293,8 @@ def arrivals(rows, event: str, arrived: str, count: str | None = None) -> tuple[
         w = int(w) if w == int(w) else w
         texts = ["" if is_null(v) else str(v).strip() for v in (r.get(event), r.get(arrived))]
         raw[tuple(m[0] if (m := DAY.match(t)) else t for t in texts)] += w  # without the time of day
+    if not raw:
+        raise ValueError("no rows" + (f" with a usable {count}" if left else ""))
     for i, c in enumerate((event, arrived)):
         n = Counter()
         for pair, w in raw.items():
@@ -1302,8 +1304,10 @@ def arrivals(rows, event: str, arrived: str, count: str | None = None) -> tuple[
         read.append({t: to_day(t, day_first) for t in n})
         bad = [t for t, d in read[i].items() if d is None]
         lost, of = sum(n[t] for t in bad), sum(n.values())
-        if not of or lost > 0.1 * of:
-            raise ValueError(f"{c}: {lost:,.0f} of {of:,.0f} values are not dates" + (f", e.g. {bad[0]!r}" if bad else ""))
+        if not n:
+            raise ValueError(f"{c}: every value is empty")
+        if lost > 0.1 * of:
+            raise ValueError(f"{c}: {lost:,.0f} of {of:,.0f} values are not dates, e.g. {bad[0]!r}")
     for (e, a), w in raw.items():
         x, y = read[0].get(e), read[1].get(a)
         if x and y:
@@ -1336,7 +1340,7 @@ def late(pairs: dict, by: str = "month", as_of: int | None = None, since: int | 
                          "taken as a day still running and left out (--as-of DATE to choose)")
             as_of -= 1
     for (e, a), w in pairs.items():
-        n["after" if a > as_of else "early" if a < e else "due"] += w
+        n["after" if a > as_of else "early" if a < e else "same day" if a == e else "late"] += w
     total = sum(came.values())
     start = since or min(came)
     load, most = came.most_common(1)[0]
@@ -1344,13 +1348,14 @@ def late(pairs: dict, by: str = "month", as_of: int | None = None, since: int | 
         start = load + 1
         notes.append(f"bulk-load:{most:,.0f} of {total:,.0f} rows came on {date.fromordinal(load)}; only what happened "
                      "after that day is used (--since DATE to choose)")
-    if n["early"] > 0.5 * total:
-        notes.append(f"early:{n['early'] / total:.0%} of the rows arrived before they happened; are the columns swapped?")
+    if n["early"] > n["late"]:
+        notes.append(f"early:{n['early']:,.0f} rows arrived before the day they happened, {n['late']:,.0f} after it; "
+                     "are the columns swapped?")
     span = as_of - start
     horizon = horizon or max(1, min(365, span // 3))
     if span <= horizon:
         raise ValueError(f"{max(0, span)} days of arrivals since {date.fromordinal(start)} are too few for a horizon of "
-                         f"{horizon}" + "".join("; " + x for x in notes))
+                         f"{horizon}; the arrival day is when a row first came in" + "".join("; " + x for x in notes))
     for (e, a), w in pairs.items():
         if a > as_of or e < start:
             continue
@@ -1410,7 +1415,7 @@ def late(pairs: dict, by: str = "month", as_of: int | None = None, since: int | 
         raise ValueError(f"no earlier {by} has {horizon} days behind it; try a finer --by or a shorter --horizon")
     if now[1] < 3 and age < horizon:
         notes.append(f"thin:only {now[1]} earlier {by}(s) to learn the delay from")
-    usual = statistics.median(at(q, horizon) for q in range(max(first, newest - RECENT[by]), newest))
+    usual = statistics.median(at(q, horizon) for q in range(max(first, newest - RECENT[by]), newest + 1))
     if usual < 30:
         notes.append(f"thin:a {by} holds about {usual:g} rows, so few that counts move by chance; try a coarser --by")
     periods = []
@@ -1446,7 +1451,7 @@ def late(pairs: dict, by: str = "month", as_of: int | None = None, since: int | 
             "waits": waits, "periods": periods, "so_far": current, "enough": enough, "days_to_enough": lo,
             "tests": len(tests), "miss": statistics.median(abs(m) for m, _ in tests) if tests else None,
             "worst": max(abs(m) for m, _ in tests) if tests else None,
-            "short": -statistics.median(b for _, b in tests) if tests else None,
+            "short": statistics.median(abs(b) for _, b in tests) if tests else None,
             "warnings": notes, "in": all(p["share_in"] is None or p["share_in"] >= enough for p in periods)}
 
 

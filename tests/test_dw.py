@@ -1,6 +1,8 @@
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
+# harvestwright: book joe-reis-matt-housley-fundamentals-of (Fundamentals of Data Engineering, Reis and Housley; dw.py late) - 2026-12-22
 # harvestwright: paper atl-fha-race-nn https://doi.org/10.1108/03074350010766503 (Non-linearity in race and FHA mortgage lending, dw.py bins) - 2026-12-20
 import contextlib
+import datetime
 import io
 import random
 import json
@@ -1139,3 +1141,138 @@ class HazardTests(unittest.TestCase):
         out = json.loads(buf.getvalue())
         self.assertAlmostEqual(out["lambda"], 0.033333, places=6)
         self.assertAlmostEqual(out["p_event"]["5"], 0.153518, places=5)
+
+
+def flow(days=400, start="2025-01-01", last="2026-01-31", waits=((0, 50), (5, 30), (40, 20))):
+    """Rows per (event day, arrival day): every day the same, half of them days late; the file as of `last`."""
+    first, last = (datetime.date.fromisoformat(d).toordinal() for d in (start, last))
+    return {(e, e + w): n for e in range(first, first + days) for w, n in waits if e + w <= last}
+
+
+class LateTests(unittest.TestCase):
+    def day(self, iso):
+        return datetime.date.fromisoformat(iso).toordinal()
+
+    def run_cli(self, text, *args):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "x.csv"
+            f.write_text(text, encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = dw.main(["late", str(f), "--event", "e", "--arrived", "a", *args])
+            return code, out.getvalue(), err.getvalue()
+
+    def csv(self, pairs, e=str, a=str):
+        iso = datetime.date.fromordinal
+        return "e,a\n" + "".join(f"{e(iso(x))},{a(iso(y))}\n" * n for (x, y), n in pairs.items())
+
+    def test_known_answer_for_a_steady_flow(self):
+        r = dw.late(flow(), "week")
+        last = r["periods"][-1]
+        self.assertEqual((last["period"], last["age_days"], last["seen"]), ("2026-01-19", 6, 560))
+        self.assertAlmostEqual(last["share_in"], 0.8)
+        for k in ("expected", "low", "high"):
+            self.assertAlmostEqual(last[k], 700)
+        self.assertEqual(r["days_to_enough"], 39)  # six of the seven days need their rows of 40 days later
+        self.assertEqual(r["waits"], {0.5: 0, 0.9: 40, 0.95: 40})
+        self.assertEqual(r["so_far"], {"period": "2026-01-26", "days": 6, "of": 7, "seen": 330})
+        self.assertFalse(r["in"])
+
+    def test_a_rise_that_the_bare_count_shows_as_a_fall(self):
+        pairs = {(e, a): n * (1.1 if e >= self.day("2026-01-19") else 1) for (e, a), n in flow().items()}
+        old, new = dw.late(pairs, "week", show=8)["periods"][0::7]
+        self.assertGreater(old["seen"], new["seen"])
+        self.assertAlmostEqual(new["seen"] / old["same_age"], 1.1)
+        self.assertAlmostEqual(new["expected"] / old["expected"], 1.1)
+
+    def test_one_odd_week_does_not_bend_the_estimate(self):
+        pairs = flow()
+        for e in range(self.day("2025-11-03"), self.day("2025-11-10")):
+            pairs[e, e + 45] = 5000  # dates known only to the year, or a backfill
+        self.assertAlmostEqual(dw.late(pairs, "week")["periods"][-1]["expected"], 700)
+
+    def test_an_earlier_day_sees_only_what_had_arrived(self):
+        t = self.day("2025-12-10")
+        pairs = flow()
+        pairs[t - 9, t + 3] = 999
+        then = dw.late({p: n for p, n in pairs.items() if p[1] <= t}, "week", t)
+        now = dw.late(pairs, "week", t)
+        self.assertGreater(now.pop("after"), then.pop("after"))
+        self.assertEqual(then, now)
+
+    def test_the_range_holds_most_final_counts(self):
+        rng, pairs = random.Random(5), dw.Counter()
+        for e in range(self.day("2024-01-01"), self.day("2026-02-01")):
+            for _ in range(rng.randrange(20, 40)):
+                pairs[e, e + int(rng.expovariate(1 / 12))] += 1
+        held = tried = 0
+        for q in range(dw.period_of(self.day("2025-03-03"), "week"), dw.period_of(self.day("2025-09-01"), "week")):
+            r = dw.late(pairs, "week", dw.period_start(q + 1, "week") + 4, horizon=90)["periods"][-1]
+            final = sum(n for (e, a), n in pairs.items() if dw.period_of(e, "week") == q and a - e <= 90)
+            tried, held = tried + 1, held + (r["low"] <= final <= r["high"])
+            self.assertLess(r["seen"], 0.85 * final)
+        self.assertGreaterEqual(held, 0.8 * tried)
+
+    def test_dates_in_other_shapes(self):
+        pairs = flow(200, last="2025-07-10")
+        want = self.run_cli(self.csv(pairs), "--by", "week")
+        self.assertEqual(want[0], 1)
+
+        def noon(d):
+            return int(datetime.datetime(d.year, d.month, d.day, 12, tzinfo=datetime.timezone.utc).timestamp())
+        for e, a in ((lambda d: f"{d.day}/{d.month}/{d.year} 9:30", lambda d: f"{d.month}/{d.day}/{d.year}"),
+                     (lambda d: noon(d) * 1000, lambda d: f"{d:%Y%m%d}153000"), (noon, lambda d: f"{d}T23:59:59Z")):
+            self.assertEqual(self.run_cli(self.csv(pairs, e, a), "--by", "week"), want)
+
+    def test_a_load_a_part_day_and_dates_to_come(self):
+        t, load = self.day("2026-01-31"), self.day("2025-05-10")
+        pairs = dw.Counter()
+        for (e, a), n in flow().items():
+            pairs[e, max(a, load)] += n  # everything up to then came in one go
+        pairs[t, t + 1] = 3  # the pull ran in the first minutes of the next day
+        pairs[t + 9000, t] = pairs[t - 90, t + 30000] = 2  # typing errors
+        r = dw.late(pairs, "week")
+        self.assertEqual((r["since"], r["as_of"]), ("2025-05-11", "2026-01-31"))
+        self.assertEqual([w.split(":")[0] for w in r["warnings"]], ["part-day", "bulk-load"])
+        self.assertEqual((r["future"], r["after"]), (2, 5))
+        self.assertAlmostEqual(r["periods"][-1]["expected"], 700)
+
+    def test_early_arrivals_count_from_the_event_on(self):
+        booked = {(e, e - 30): 10 for e in range(self.day("2025-01-01"), self.day("2026-01-20"))}
+        r = dw.late(booked, "week", self.day("2026-01-10"))
+        self.assertEqual({p["share_in"] for p in r["periods"]}, {1.0})
+        self.assertEqual({p["seen"] for p in r["periods"]}, {70})
+        self.assertTrue(r["in"])
+        self.assertIn("early:", r["warnings"][0])
+
+    def test_exit_codes_amounts_and_text(self):
+        code, out, _ = self.run_cli(self.csv(flow()), "--by", "week")
+        self.assertEqual(code, 1)
+        self.assertIn("a week is 95% in about 39 days after it ends", out)
+        self.assertIn("2026-01-19 is 0.0% above 2026-01-12 as the file stands, 0.0% above it at the same age", out)
+        self.assertEqual(self.run_cli(self.csv(flow()), "--by", "week", "--enough", "0.79")[0], 0)
+        iso = datetime.date.fromordinal
+        text = "e,a,usd\n" + "".join(f'{iso(e)},{iso(a)},"${n * 1000:,}.50"\n' for (e, a), n in flow().items())
+        code, out, _ = self.run_cli(text + "2026-01-01,2026-01-02,-5\n", "--by", "week", "--count", "usd", "--json")
+        r = json.loads(out)
+        self.assertAlmostEqual(r["periods"][-1]["seen"], 560007)
+        self.assertAlmostEqual(r["periods"][-1]["expected"], 700010.5)
+        self.assertEqual(r["left_out"], {"no usable usd": 1})
+
+    def test_errors_name_the_problem(self):
+        good = self.csv(flow())
+        for text, args, says in (
+                ("e,a\n", (), "no rows"), ("e,b\n1,2\n", (), "no column 'a'"), ("e,a\n,2026-01-01\n", (), "e: every value is empty"),
+                ("e,a\nx,y\n", (), "e: 1 of 1 values are not dates"), ("e,a\n5,2026-01-01\n", (), "not dates"),
+                ("e,a\n" + "2026-01-01,2026-01-09\n" * 5, (), "the arrival day is when a row first came in"),
+                (good, ("--horizon", "0"), "--horizon"), (good, ("--horizon", "9999"), "too few"), (good, ("--enough", "1"), "--enough"),
+                (good, ("--as-of", "soon"), "--as-of: 'soon' is not a date"), (good, ("--as-of", "2020-01-01"), "no row has"),
+                (good, ("--since", "2026-01-20"), "no earlier month"), (good, ("--by", "year"), "no earlier year")):
+            code, _, err = self.run_cli(text, *args)
+            self.assertEqual(code, 2, (says, err))
+            self.assertIn(says, err)
+
+    def test_thin_data_is_said(self):
+        few = {(e, e + e % 3): 1 for e in range(self.day("2025-01-01"), self.day("2026-01-01"))}
+        self.assertIn("thin:a week holds about 7 rows", " ".join(dw.late(few, "week")["warnings"]))
+        self.assertIn("thin:only 2 earlier", " ".join(dw.late(flow(), "month", horizon=320)["warnings"]))
