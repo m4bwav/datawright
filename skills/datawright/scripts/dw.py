@@ -12,6 +12,7 @@
 # harvestwright: ssrn-7460013 https://doi.org/10.2139/ssrn.7460013 (Vochozka and Vrbka 2026, per-group and rolling conformal calibration with a publication lag) - 2026-12-22
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 # harvestwright: synvia-corp-awesome-ai-video-models https://github.com/synvia-corp/Awesome-AI-Video-Models (dw.py peers) tier - 2026-12-23
+# harvestwright: ishandutta2007-vishnu https://github.com/ishandutta2007/Vishnu (finding near-same names; dw.py near) tier - 2026-12-23
 # harvestwright: book elements-of-statistical-learning, islp-website, statistical-rethinking, python-for-data-analysis (Hastie et al.; James et al.; McElreath; McKinney) - 2026-12-04
 # harvestwright: paper jrefe-assessed-value-index https://doi.org/10.1007/BF00174805 (Clapp and Giaccotto 1992, assessed value method; read through de Haan, van der Wal and de Vries 2009, doi 10.3233/JEM-2009-0317, sale price appraisal ratio; dw.py spar) tier - 2026-12-22
 # harvestwright: book measure-cybersecurity-risk-2nd (Hubbard and Seiersen) - 2026-12-12
@@ -178,6 +179,14 @@
       common spelling (ties: trimmed, then sort order; never row order).
       --map-out saves column,from,to,code (codes by sorted label); --map
       reapplies it, so a rerun changes 0 rows. Exit 0 = no change, 1 = changed.
+      A pairs file from near also works as --map: only its yes rows count.
+
+  dw.py near FILE --cols name[,address] [--min 0.6] [--out pairs.csv] [--show 20] [--json]
+      Different spellings that may name one thing ("Meridian Holdings Ltd" and
+      "MERIDIAN HOLDINGS, Limited"), closest first, for a person to confirm; it
+      changes nothing. Rare letter runs count most, so a shared "Inc" says
+      little; under about 30 names nothing is rare yet, so give --min 0.3.
+      Several columns are compared together. Exit 0 = none, 1 = pairs found, 2 = input error.
 
   dw.py find FILE --text title,body [--id COL] [--db FILE.sqlite] [--embed MODEL]
               [--pool 200] [--top 10] [--seen IDS.txt] [--queries FILE] [--json] "QUERY" ...
@@ -239,6 +248,7 @@ import sqlite3
 import statistics
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 ENCODING = "utf-8-sig"
@@ -2427,6 +2437,134 @@ def fold(v: str) -> str:
     return " ".join(str(v).split()).casefold()
 
 
+# harvestwright: ishandutta2007-vishnu https://github.com/ishandutta2007/Vishnu tier - 2026-12-23
+def letters(v) -> str:
+    """What near compares: folded text without accents, apostrophes or other punctuation."""
+    s = "".join(c for c in unicodedata.normalize("NFKD", fold(v)) if not unicodedata.combining(c))
+    return " ".join(re.findall(r"[^\W_]+", re.sub("['\u2018\u2019]", "", s)))
+
+
+def near(rows: list[dict], cols: list[str], least: float = 0.6) -> dict:
+    """Pairs of different spellings that may name one thing, closest first; nothing is changed.
+    Two spellings are as close as the runs of four letters they share, each weighed by how rare it
+    is in this column (tf-idf cosine), so a shared 'llc' or 'school' says little and a shared surname
+    a lot. A run too common to lift a pair over `least` alone is only read for pairs found by another.
+    A pair whose two spellings are already linked through closer pairs is counted, not listed: saying
+    yes to those settles it."""
+    units: dict = {}
+    for i, r in enumerate(rows, start=2):  # CSV line numbers: header is line 1
+        cells = tuple("" if is_null(r.get(c)) else str(r[c]) for c in cols)
+        if any(letters(c) for c in cells):
+            count, lines = units.setdefault(tuple(fold(c) for c in cells), (Counter(), []))
+            count[cells] += 1
+            lines.append(i)
+    names = sorted(((min(n, key=lambda s: (-n[s], s)), ls) for n, ls in units.values()), key=lambda u: (-len(u[1]), u[0]))
+    bags = []
+    for cells, _ in names:
+        words = [f" {w} " for w in letters(" ".join(cells)).split()]
+        bags.append(Counter(w[i:i + 4] for w in words for i in range(max(1, len(w) - 3))))
+    held = Counter(g for b in bags for g in b)
+    vecs = []
+    for b in bags:
+        v = {g: (1 + math.log(n)) * math.log(1 + len(bags) / held[g]) for g, n in b.items()}
+        size = math.sqrt(sum(x * x for x in v.values()))
+        vecs.append({g: x / size for g, x in v.items()})
+    top: dict = {}
+    for v in vecs:
+        for g, x in v.items():
+            top[g] = max(x, top.get(g, 0.0))
+    seen, rest, pairs, floor = {}, [], [], least - 1e-9
+    for i, v in enumerate(vecs):
+        score: dict = {}
+        for g, x in v.items():
+            for j, y in seen.get(g, ()):
+                score[j] = score.get(j, 0.0) + x * y
+        for j, s in score.items():
+            s += sum(y * v.get(g, 0.0) for g, y in rest[j].items())
+            if s >= floor:
+                pairs.append((min(s, 1.0), i, j))  # names come most rows first, so j is the commoner spelling
+        reach, skipped = 0.0, {}
+        for g in sorted(v, key=lambda g: (-held[g], g)):
+            reach += v[g] * top[g]
+            if reach >= floor:
+                seen.setdefault(g, []).append((i, v[g]))
+            else:
+                skipped[g] = v[g]
+        rest.append(skipped)
+    group, listed = list(range(len(names))), []
+
+    def root(n):
+        while group[n] != n:
+            group[n] = group[group[n]]
+            n = group[n]
+        return n
+    for s, i, j in sorted(pairs, key=lambda p: (-round(p[0], 3), p[1], p[2])):
+        if root(i) != root(j):
+            group[root(i)] = root(j)
+            listed.append((s, i, j))
+    out = [{"column": ",".join(cols), "from": " | ".join(names[i][0]), "to": " | ".join(names[j][0]), "score": round(s, 3),
+            "rows_from": len(names[i][1]), "rows_to": len(names[j][1]), "line_from": names[i][1][0],
+            "line_to": names[j][1][0], "ok": ""} for s, i, j in listed]
+    return {"rows": len(rows), "spellings": len(names), "min": least, "pairs": out, "implied": len(pairs) - len(listed)}
+
+
+def cmd_near(a) -> int:
+    cols = [c.strip() for c in a.cols.split(",") if c.strip()]
+    if not cols or not 0 < a.min <= 1 or a.show < 0:
+        raise ValueError("give --cols, --min above 0 and at most 1, and --show 0 or more")
+    rows = load(a.file)
+    if rows and any(c not in rows[0] for c in cols):
+        raise ValueError(f"--cols {a.cols!r} not in {a.file} columns {list(rows[0])}")
+    r = near(rows, cols, a.min)
+    if a.out:
+        write_rows(a.out, r["pairs"] or [dict.fromkeys(("column", "from", "to", "ok"), "")])
+    if a.json:
+        print(json.dumps(r, indent=2, ensure_ascii=False))
+        return 1 if r["pairs"] else 0
+    print(f"{','.join(cols)}: {r['rows']} rows, {r['spellings']} spellings, {len(r['pairs'])} pairs at {a.min:g} or closer"
+          + (f" ({r['implied']} more follow from these)" if r["implied"] else ""))
+    for p in r["pairs"][: a.show]:
+        print(f"  {p['score']:.2f}  {p['from']!r} ({p['rows_from']} rows, line {p['line_from']})  ~  "
+              f"{p['to']!r} ({p['rows_to']} rows, line {p['line_to']})")
+    if len(r["pairs"]) > a.show:
+        print(f"  ... {len(r['pairs']) - a.show} more (--show N, or --out FILE for all)")
+    if r["pairs"]:
+        print("candidates only: even the closest pairs hold different things with like names, so check each one")
+    if a.out and len(cols) == 1:
+        print(f"pairs written to {a.out}: write yes under ok where both are the same thing, then "
+              f"normalize {a.file} --cols {cols[0]} --map {a.out} --out OUT")
+    elif a.out:
+        print(f"pairs written to {a.out}, to work through; normalize takes the pairs of one column only")
+    return 1 if r["pairs"] else 0
+
+
+def confirmed(mapping: list[dict]) -> list[dict]:
+    """The pairs of a `near` file that have yes under ok, as a map. Pairs that share a spelling end on
+    the same one: the only `to` that is not itself a `from`, else the one with the most rows."""
+    links: dict = {}
+    for m in mapping:
+        if str(m.get("ok") or "").strip().lower() in ("yes", "y", "true", "1", "x"):
+            for me, other in (("from", "to"), ("to", "from")):
+                x = links.setdefault((m["column"], m[me]), {"next": set(), "rows": 0.0, "moves": False})
+                x["next"].add((m["column"], m[other]))
+                x["rows"] = max(x["rows"], num(m.get(f"rows_{me}")) or 0.0)
+                x["moves"] |= me == "from"
+    out, done = [], set()
+    for start in links:
+        group, todo = set(), [start]
+        while todo:
+            n = todo.pop()
+            if n not in group and n not in done:
+                group.add(n)
+                todo += links[n]["next"]
+        done |= group
+        if group:
+            ends = [n for n in group if not links[n]["moves"]] or group
+            to = min(ends, key=lambda n: (-links[n]["rows"], n))
+            out += [{"column": c, "from": v, "to": to[1]} for c, v in sorted(group - {to})]
+    return out
+
+
 def normalize(rows: list[dict], cols: list[str], mapping: list[dict] | None = None) -> dict:
     """Fold spellings that differ only by case or whitespace onto one spelling per column.
     A saved mapping wins; otherwise the most common spelling, ties broken by preferring a
@@ -2440,6 +2578,9 @@ def normalize(rows: list[dict], cols: list[str], mapping: list[dict] | None = No
         counts = Counter(r[c] for r in rows if not is_null(r.get(c)))
         fixed = saved.get(c, {})
         target_by_fold = {fold(t): t for t in fixed.values()}
+        moved: dict = {}  # a new casing of a spelling the map moves goes where the map sends that spelling
+        for v, t in fixed.items():
+            moved.setdefault(fold(v), set()).add(t)
         by_fold: dict = {}
         for v, n in counts.items():
             by_fold.setdefault(fold(v), []).append((v, n))
@@ -2447,6 +2588,8 @@ def normalize(rows: list[dict], cols: list[str], mapping: list[dict] | None = No
         for f, vs in by_fold.items():
             if f in target_by_fold:
                 to = target_by_fold[f]
+            elif len(moved.get(f, ())) == 1:
+                to = next(iter(moved[f]))
             else:
                 to = min(vs, key=lambda x: (-x[1], " ".join(x[0].split()) != x[0], x[0]))[0]
             for v, _ in vs:
@@ -2476,6 +2619,12 @@ def cmd_normalize(a) -> int:
         mapping = load(a.map)
         if mapping and any(k not in mapping[0] for k in ("column", "from", "to")):
             raise ValueError(f"{a.map}: needs columns column,from,to")
+        if mapping and "ok" in mapping[0]:  # a pairs file from near
+            pairs, mapping = sum(1 for m in mapping if m["from"]), confirmed(mapping)  # near without a find writes one empty row
+            other = {m["column"] for m in mapping} - set(cols)
+            if other:
+                raise ValueError(f"{a.map}: yes rows for {sorted(other)}, which is not one of --cols {cols}")
+            print(f"{a.map}: {pairs} pairs, {len(mapping)} spellings to change by its yes rows", file=sys.stderr)
     r = normalize(rows, cols, mapping)
     write_rows(a.out, r.pop("out"))
     if a.map_out:
@@ -4997,11 +5146,18 @@ def main(argv=None) -> int:
     z = sub.add_parser("normalize", help="fold case and whitespace spellings with a saved, reapplied map")
     z.add_argument("file", help="CSV file, or JSON holding a list of objects")
     z.add_argument("--cols", required=True, help="text columns to fold, comma separated")
-    z.add_argument("--map", help="a map saved earlier (columns column,from,to) to apply again")
+    z.add_argument("--map", help="a map saved earlier (columns column,from,to) to apply again, or a pairs file from near")
     z.add_argument("--out", required=True, help="file for the folded rows")
     z.add_argument("--map-out", help="save the map used, for the next pull")
     z.add_argument("--show", type=int, default=10, help="folded spellings to print per column (default 10)")
     z.add_argument("--json", action="store_true", help="print the result as JSON")
+    nr = sub.add_parser("near", help="different spellings that may name one thing, for a person to confirm")
+    nr.add_argument("file", help="CSV file, or JSON holding a list of objects")
+    nr.add_argument("--cols", required=True, help="name column; more columns (address, city) are compared together with it")
+    nr.add_argument("--min", type=float, default=0.6, help="how close a pair must be, up to 1 (default 0.6; 0.7 lists fewer wrong pairs and misses more)")
+    nr.add_argument("--out", help="write the pairs as CSV with an empty ok column, for normalize --map")
+    nr.add_argument("--show", type=int, default=20, help="pairs to print (default 20)")
+    nr.add_argument("--json", action="store_true", help="print the result as JSON")
     q = sub.add_parser("ratio", help="IAAO ratio study: level, COD, PRD, PRB, VEI of assessed value vs sale price")
     q.add_argument("file", help="CSV file, or JSON holding a list of objects")
     q.add_argument("--value", required=True, help="assessed or estimated value column")
@@ -5163,7 +5319,7 @@ def main(argv=None) -> int:
                 "series": cmd_series, "late": cmd_late, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
-                "dedupe": cmd_dedupe, "spar": cmd_spar, "normalize": cmd_normalize, "fd": cmd_fd, "peers": cmd_peers,
+                "dedupe": cmd_dedupe, "spar": cmd_spar, "normalize": cmd_normalize, "near": cmd_near, "fd": cmd_fd, "peers": cmd_peers,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
                 "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "shift": cmd_shift, "index": cmd_index, "find": cmd_find, "about": cmd_about}[a.cmd](a)
     except (OSError, ValueError, OverflowError, csv.Error, sqlite3.Error) as e:
