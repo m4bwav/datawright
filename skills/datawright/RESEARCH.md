@@ -60,6 +60,13 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261223-1 · 2026-12-23 · A long SKILL.md is cut or costly in some agents
+- Summary: Google's docs for Antigravity say that a preloaded SKILL.md body is cut at 24,000 bytes and that one file read returns at most 800 lines or 46,080 bytes. Every agent loads the file whole when the skill is used. At 45,413 bytes this one lost its second half in the first case and cost about 11,000 tokens in the others, for notes on 35 commands of which a task needs one or two. Read from the docs, not run.
+- Track: practice
+- Sources: https://antigravity.google/docs/skills/ (read 2026-12-22)
+- Magnitude: minor
+- Applied: C-20261223-1
+
 ### R-20261222-9 · 2026-12-22 · Rows that come in late: how much of a period is in
 - Summary: Late rows are normal in every feed. Reports that take the arrival time for the event time come out wrong, and a cutoff has to be chosen (Reis and Housley 2022, ch. 7). Streaming engines call it a watermark, a guess at how complete the input is (Akidau et al. 2015). Two other fields have worked on it for longer. Insurers carry claims from one age to the next with the growth of earlier years, the chain ladder (Mack 1993). Epidemiologists add the AIDS cases not reported yet, with delay rates taken backwards in time (Kalbfleisch and Lawless 1989; Lawless 1994).
 - Tried as replays that see only what had come in by then, on San Francisco police reports (1,093,117, incident against report day, 2018 to 2026) and OpenAlex articles (publication against creation day, 11 months). Ten days after a month ended, daily delay rates pooled over all events missed by 0.6% at the median in San Francisco and medians of the monthly growth by 0.5%. On OpenAlex the pooled rates missed by 9 to 13% and the medians by 2 to 3%: January holds the papers dated only to the year, and those come in all year long.

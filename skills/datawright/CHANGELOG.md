@@ -6,6 +6,16 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261223-2 · 2026-12-23 · 0.27.0: every option has a help text, and values may start with a minus
+because: 150 options of 35 commands printed no text in `--help`, so an agent had to read the source or guess; `lift --benefit -1,10,0,0` stopped with "expected one argument" on Python 3.10 to 3.13, which the README promises
+files: scripts/dw.py (main, _Parser), tests/test_skill_guide.py
+No command or default changed.
+
+### C-20261223-1 · 2026-12-23 · 0.27.0: SKILL.md is a short guide, the notes of each command sit in reference pages
+because: the file had grown to 45,413 bytes, two thirds of it one step with some forty bullets, and is loaded whole at every use; an agent that cuts a loaded skill at 24,000 bytes (R-20261223-1) lost half the commands
+files: SKILL.md, references/files.md, snapshots.md, models.md, prices.md, time-and-risk.md, paper-notes.md (new), scripts/dw.py (about), tests/test_skill_guide.py (new)
+SKILL.md is 8,986 bytes: the rules for every task and a table from task to command. The notes moved unchanged, each paragraph checked to be in exactly one page. `dw.py about NAME` prints one section, `dw.py about` lists them. A test keeps the guide under 12,000 bytes and wants a help text, a row and a section for every command.
+
 ### C-20261222-12 · 2026-12-22 · 0.26.0: shift says whether a count changed at a date
 because: R-20261222-4
 files: scripts/dw.py (shift), SKILL.md (Step 4b), RESEARCH.md, README.md, tests/test_dw.py (ShiftTests)

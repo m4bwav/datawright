@@ -68,7 +68,10 @@ python skills/datawright/scripts/dw.py sim ranges.csv --expr "rent*12*(1-vac)/ca
 python skills/datawright/scripts/dw.py calibrate past-estimates.csv
 python skills/datawright/scripts/dw.py rate --hits 0 --misses 20
 python skills/datawright/scripts/dw.py --encoding cp1252 profile export.csv
+python skills/datawright/scripts/dw.py about bins
 ```
+
+`about NAME` prints a command's notes: how to read its output, what it cannot see and what it was measured on. `about` alone lists them all. The same notes are the pages in [skills/datawright/references](skills/datawright/references), one per kind of task.
 
 `diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it; `check` exits 1 when any schema rule fails (column rules include `pattern`, `required`, and dataset rules `min_rows` and `fresh`); `schema-diff` exits 1 when a schema change is major; `late` exits 1 while a finished period is not all in. Numbers compare by value, so `101` and `101.0` are the same.
 
