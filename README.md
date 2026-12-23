@@ -13,6 +13,7 @@ Agents doing data work tend to make the same mistakes: they rewrite a whole tabl
 - **Change data capture.** Compare dated snapshots, process only new or changed rows, and prove it with a no-change rerun and a planted change.
 - **Upserts** by key with idempotent reruns instead of table rewrites.
 - **Profiling with thin-data flags.** A statistic needs a minimum sample before it counts; thin columns are reported as thin, never as a pass or a fail.
+- **Late rows.** `late` tells a real drop in the newest month from rows that are still on their way. It gives the share that is in, the count to expect, and every month at the same age.
 - **Model sanity.** A regression needs real outcomes (sales, rents, conversions), not another model's estimates.
 - **Estimates from ranges.** `sim` runs a Monte Carlo over 90% ranges and shows the flaw of averages; `calibrate` scores past ranges and probabilities; `rate` gives an interval for a rate seen a few times.
 - **Light tools first.** DuckDB, polars, delta-rs, sqlite and CSV before Spark.
@@ -52,8 +53,10 @@ python skills/datawright/scripts/dw.py normalize data.csv --cols location --out 
 python skills/datawright/scripts/dw.py groups sales.csv --group zone --value ratio [--min-rows 30] [--fdr 0.10]
 python skills/datawright/scripts/dw.py level sales.csv --value ppsf --levels city,area,block [--key home] [--relative]
 python skills/datawright/scripts/dw.py join parcels.csv zones.csv --key zone --expect many-to-one
+python skills/datawright/scripts/dw.py shift sales.csv --date sold --event 2022-08-01 [--announced 2021-12-13] [--window 6]
 python skills/datawright/scripts/dw.py compare ab.csv --group arm --value spend --key user [--ratio 50:50]
 python skills/datawright/scripts/dw.py series readings.csv --time ts [--key sensor]
+python skills/datawright/scripts/dw.py late deeds.csv --event signed --arrived recorded [--by month] [--enough 0.95]
 python skills/datawright/scripts/dw.py corr features.csv [--min 0.9] [--perm 999]
 python skills/datawright/scripts/dw.py bins loans.csv --x black_share --y approved --by loan_type
 python skills/datawright/scripts/dw.py find reviews.csv --text title,body "the zipper broke after a few weeks of use"
@@ -67,7 +70,7 @@ python skills/datawright/scripts/dw.py rate --hits 0 --misses 20
 python skills/datawright/scripts/dw.py --encoding cp1252 profile export.csv
 ```
 
-`diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it; `check` exits 1 when any schema rule fails (column rules include `pattern`, `required`, and dataset rules `min_rows` and `fresh`); `schema-diff` exits 1 when a schema change is major. Numbers compare by value, so `101` and `101.0` are the same.
+`diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it; `check` exits 1 when any schema rule fails (column rules include `pattern`, `required`, and dataset rules `min_rows` and `fresh`); `schema-diff` exits 1 when a schema change is major; `late` exits 1 while a finished period is not all in. Numbers compare by value, so `101` and `101.0` are the same.
 
 ## Keeping current
 

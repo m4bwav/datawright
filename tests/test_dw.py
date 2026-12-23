@@ -1,6 +1,8 @@
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
+# harvestwright: book joe-reis-matt-housley-fundamentals-of (Fundamentals of Data Engineering, Reis and Housley; dw.py late) - 2026-12-22
 # harvestwright: paper atl-fha-race-nn https://doi.org/10.1108/03074350010766503 (Non-linearity in race and FHA mortgage lending, dw.py bins) - 2026-12-20
 import contextlib
+import datetime
 import io
 import random
 import json
@@ -861,6 +863,177 @@ class RatioConformalTests(unittest.TestCase):
             self.assertEqual(dw.main(["ratio", str(f), "--value", "av", "--price", "sp"]), 2)
 
 
+# harvestwright: 2502.03012 https://arxiv.org/abs/2502.03012 - 2026-12-22
+class ShiftTests(unittest.TestCase):
+    def months(self, n, cut=1.0, at=None, rush=1.0, seed=3, grow=0.0):
+        rng = random.Random(seed)
+        return [round((200 + 80 * math.cos(i * math.pi / 6)) * math.exp(rng.gauss(0, 0.05) + grow * i / 12)
+                      * (cut if at is not None and i >= at else rush if at is not None and at - 4 <= i < at else 1))
+                for i in range(n)]
+
+    def run_cli(self, text, *args):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "c.csv")
+            f.write_text(text, encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = dw.main(["shift", str(f), "--date", "d", *args])
+            return rc, out.getvalue(), err.getvalue()
+
+    def table(self, y, first=2015):
+        return "d,n\n" + "".join(f"{first + i // 12}-{i % 12 + 1:02d}-01,{v}\n" for i, v in enumerate(y))
+
+    def test_planted_cut_is_found_and_none_is_not(self):
+        r = dw.shift(self.months(78, 0.7, 72), 72, 6, 12)
+        self.assertEqual(r["verdict"], "change")
+        self.assertAlmostEqual(r["effect"], 0.7, delta=0.05)
+        self.assertEqual(dw.shift(self.months(78), 72, 6, 12)["verdict"], "no change shown")
+
+    def test_steady_growth_is_the_usual_and_its_end_is_a_change(self):
+        y = self.months(78, grow=0.2)
+        self.assertEqual(dw.shift(y, 72, 6, 12)["verdict"], "no change shown")
+        flat = y[:72] + [round(v / math.exp(0.2)) for v in y[72:]]
+        self.assertEqual(dw.shift(flat, 72, 6, 12)["verdict"], "change")
+
+    def test_rush_before_the_deadline_is_not_the_yardstick(self):
+        # the window's season a year before lies in the rush, which doubled the counts from the news on
+        y = self.months(96)
+        y = [v * 2 if 78 <= i < 90 else v for i, v in enumerate(y)]
+        self.assertLess(dw.shift(y, 90, 6, 12)["effect"], 0.6)
+        self.assertAlmostEqual(dw.shift(y, 90, 6, 12, news=78)["effect"], 1.0, delta=0.06)
+
+    def test_too_little_history_is_said(self):
+        r = dw.shift(self.months(42, 0.5, 36), 36, 6, 12)
+        self.assertEqual(r["verdict"], "too little history")
+
+    def test_cli_month_of_the_event_and_partial_ends_are_left_out(self):
+        y = self.months(84, 0.6, 76)
+        rc, out, _ = self.run_cli(self.table(y), "--event", "2021-04-15", "--count", "n", "--json")
+        r = json.loads(out)
+        self.assertEqual((rc, r["window"], r["after"]), (1, 7, sum(y[76:83])))  # the newest month may still be filling
+        rows = "d\n" + "".join(f"{2015 + i // 12}-{i % 12 + 1:02d}-{k % 28 + 1:02d}\n" for i, v in enumerate(y) for k in range(v))
+        r = json.loads(self.run_cli(rows, "--event", "2021-04-15", "--json")[1])
+        self.assertEqual((r["window"], r["after"]), (7, sum(y[76:83])))
+        r = json.loads(self.run_cli(rows, "--event", "2021-04-15", "--until", "2021-12-31", "--json")[1])
+        self.assertEqual((r["window"], r["after"]), (8, sum(y[76:84])))
+
+    def test_cli_unfinished_newest_period_is_left_out_of_totals_too(self):
+        from datetime import date, timedelta
+        rng = random.Random(5)
+        daily = "d,n\n" + "".join(f"{date(2012, 1, 1) + timedelta(i)},{rng.randint(18, 22)}\n" for i in range(4294))  # to 2023-10-03
+        for every, n in (("month", 2), ("week", 9)):
+            rc, out, _ = self.run_cli(daily, "--event", "2023-08-01", "--count", "n", "--every", every, "--json")
+            r = json.loads(out)
+            self.assertEqual((rc, r["window"]), (0, n))
+            self.assertAlmostEqual(r["ratio"], 1.0, delta=0.02)
+        # --until past the last row does not make October whole
+        rc, out, _ = self.run_cli(daily, "--event", "2023-08-01", "--count", "n", "--until", "2023-10-31", "--json")
+        self.assertEqual(json.loads(out)["check_file"], ["2023-10-01"])
+
+    def test_cli_from_before_the_first_row_adds_no_empty_months(self):
+        text, args = self.table(self.months(114, 0.7, 108)), ["--event", "2024-01-01", "--count", "n", "--window", "5", "--json"]
+        want = json.loads(self.run_cli(text, *args)[1])
+        self.assertEqual(want["verdict"], "change")
+        for start in ("2014-06-01", "2001-01-01"):
+            self.assertEqual(json.loads(self.run_cli(text, *args, "--from", start)[1]), want)
+
+    ARGS = ["--event", "2023-07-01", "--count", "n", "--window", "6"]
+
+    def test_cli_certain_faults_stop_and_as_is_gets_past(self):
+        lines = self.table(self.months(114)).splitlines()
+        self.assertEqual(self.run_cli("\n".join(lines), *self.ARGS)[0], 0)
+        for month in ("2023-08", "2022-09"):  # in the window, in the yardstick
+            i = next(i for i, x in enumerate(lines) if x.startswith(month))
+            for name, got in (("absent", []), ("blank", [month + "-01,"]), ("negative", [month + "-01,-5"]),
+                              ("huge", [month + "-01,1e308"]), ("twice", [lines[i]] * 2)):
+                text = "\n".join(lines[:i] + got + lines[i + 1:])
+                rc, _, err = self.run_cli(text, *self.ARGS)
+                self.assertEqual(rc, 2, (month, name))
+                self.assertIn(month + "-01", err)
+                rc, out, _ = self.run_cli(text, *self.ARGS, "--as-is")
+                self.assertIn(rc, (0, 1), (month, name))
+                self.assertIn("! check the file", out)
+        for n in (13, 18):  # overlapping exports
+            self.assertEqual(self.run_cli("\n".join(lines + lines[-n:]), *self.ARGS)[0], 2)
+        i = next(i for i, x in enumerate(lines) if x.startswith("2018-05"))  # elsewhere: said, and left out
+        rc, out, _ = self.run_cli("\n".join(lines[:i] + lines[i + 1:]), *self.ARGS)
+        self.assertEqual(rc, 0)
+        self.assertIn("! 1 other months without a row", out)
+
+    def test_cli_uncertain_faults_warn_and_keep_the_verdict(self):
+        from datetime import date, timedelta
+        def odd(text, *args):
+            rc, out, err = self.run_cli(text, *(args or self.ARGS))
+            self.assertIn(rc, (0, 1), err)
+            self.assertEqual("! check the file" in out, bool(json.loads(self.run_cli(text, *(args or self.ARGS), "--json")[1])["check_file"]))
+            return json.loads(self.run_cli(text, *(args or self.ARGS), "--json")[1])["check_file"]
+        rows = [x.split(",") for x in self.table(self.months(114)).splitlines()[1:]]
+        text = lambda rr: "d,t,n\n" + "".join(f"{d},{t},{n}\n" for d, t, n in rr)
+        self.assertEqual(odd(text([(d, "a", n) for d, n in rows] + [("2023-08-31", "a", 180)])), ["2023-08-01"])  # another day
+        types = [(d, t, n) for d, n in rows for t in "abcd"]
+        self.assertEqual(odd(text([x for x in types if x[:2] != ("2023-08-01", "b")])), ["2023-08-01"])  # a type lacks its total
+        self.assertEqual(odd(text([x for x in types if x[1] < "d" or x[0] > "2023-10"])),
+                         ["2023-10-01", "2023-11-01", "2023-12-01"])  # a type is new
+        weeks = [(str(date(2014, 1, 6) + timedelta(7 * i)), "a", 200) for i in range(530)]
+        self.assertEqual(odd(text(weeks)), [])
+        self.assertEqual(odd(text([x for x in weeks if x[0] not in ("2023-10-16", "2022-08-01")])), ["2022-08-01", "2023-10-01"])
+        days = [date(2014, 1, 1) + timedelta(i) for i in range(3700)]
+        sales = lambda gone: "d\n" + "".join(f"{d}\n" * 3 for d in days if not gone(d))
+        args = ["--event", "2023-07-01", "--window", "6"]
+        closed = lambda d: d.weekday() > 4 or (d.month, d.day) > (12, 23)
+        self.assertEqual(odd(sales(closed), *args), [])
+        self.assertEqual(odd(sales(lambda d: closed(d) or date(2023, 9, 4) < d < date(2023, 9, 19)), *args), ["2023-09-01"])
+
+    def test_cli_a_fault_in_the_older_history_is_named(self):
+        from datetime import date, timedelta
+        rng = random.Random(9)
+        days = [date(2014, 1, 1) + timedelta(i) for i in range(3652)]
+        n = {d: rng.randint(18, 22) * (0.7 if d.year == 2023 else 1) for d in days}
+        text = lambda gone: "d,n\n" + "".join(f"{d},{n[d]:g}\n" for d in days if not gone(d))
+        args = ["--event", "2023-01-01", "--window", "6", "--count", "n"]
+        self.assertNotIn("! check", self.run_cli(text(lambda d: False), *args)[1])
+        for late, months in ((2018, (3, 4)), (2022, (9, 10))):  # long ago, and between the yardstick and the event
+            rc, out, _ = self.run_cli(text(lambda d: d.year == late and d.month in months and d.day > 3), *args)
+            self.assertIn(rc, (0, 1))
+            self.assertIn(f"! check the file, the verdict may come from it: month of {late}-{months[0]:02d}-01, {late}-{months[1]:02d}-01 has", out)
+
+    def test_cli_a_revised_total_beside_the_old_one_is_named(self):
+        from datetime import date, timedelta
+        weeks = [(date(2014, 1, 6) + timedelta(7 * i), 95 + i * 7 % 11) for i in range(521)]
+        args = ["--event", "2023-01-01", "--window", "6", "--count", "n", "--json"]
+        for again, want in (((), []), (("2023-02-13", "2023-04-17"), ["2023-02-01", "2023-04-01"]), (("2018-02-12",), ["2018-02-01"])):
+            text = "d,n\n" + "".join(f"{d},{n}\n" + f"{d},{n + 1}\n" * (str(d) in again) for d, n in weeks)
+            self.assertEqual(json.loads(self.run_cli(text, *args)[1])["check_file"], want)
+
+    def test_cli_a_fall_to_nothing_is_a_change(self):
+        rc, out, _ = self.run_cli(self.table(self.months(114, 0, 108)), "--event", "2024-01-01", "--count", "n", "--json")
+        self.assertEqual((rc, json.loads(out)["after"], json.loads(out)["verdict"]), (1, 0, "change"))
+
+    def test_cli_weeks_start_at_the_event(self):
+        from datetime import date, timedelta
+        rng, day = random.Random(5), date(2018, 1, 1)
+        rows = "".join(f"{day + timedelta(i)}\n" for i in range(2200)
+                       for _ in range(rng.randint(8, 12) if i < 2000 else rng.randint(5, 7)))
+        rc, out, _ = self.run_cli("d\n" + rows, "--event", str(day + timedelta(2000)), "--every", "week", "--json")
+        r = json.loads(out)
+        self.assertEqual((rc, r["window"]), (1, 28))
+        self.assertAlmostEqual(r["effect"], 0.6, delta=0.05)
+
+    def test_cli_bad_input(self):
+        ok = self.table(self.months(84))
+        for text, args, word in (
+                ("d,n\n", ["--event", "2021-01-01"], "no usable rows"),
+                (ok, ["--event", "2021-13-01"], "--event"),
+                (ok, ["--event", "2031-01-01"], "both sides"),
+                (ok, ["--event", "2021-01-01", "--announced", "2021-02-01"], "--announced"),
+                (ok, ["--event", "2021-01-01", "--window", "-1"], "--window"),
+                ("d,n\n" + "2021-01-01,x\n2021-02-01,-4\n2021-03-01,nan\n", ["--event", "2021-01-01", "--count", "n"], "no usable rows"),
+                (ok + "0021-01-01,5\n", ["--event", "2021-01-01", "--count", "n"], "wrong year")):
+            rc, _, err = self.run_cli(text, *args)
+            self.assertEqual(rc, 2, args)
+            self.assertIn(word, err)
+
+
 # harvestwright: paper 1905.03222 and lo-repeat-sales - 2026-12-12
 class CqrRepeatTests(unittest.TestCase):
     def test_vei_flag_needs_ci_clear_of_range(self):
@@ -885,6 +1058,65 @@ class CqrRepeatTests(unittest.TestCase):
             row = dw.load(out)[0]
             self.assertAlmostEqual(float(row["lo"]), 10 - 19)  # q = largest score (19) at n=10, alpha 0.1
             self.assertEqual(dw.main(["conformal", cal, "--target", "y", "--lo", "lo"]), 2)
+
+    def test_rolling_q_per_group_lag_window_and_borrowing(self):
+        d = dw.date
+        cal = [(None, "a", 1.0)] * 50 + [(None, "b", 5.0)] * 50 + [(None, "c", 9.0)] * 3
+        q, borrowed = dw.rolling_q(cal, [(None, "a", None), (None, "b", None), (None, "c", None)], 0.1, min_group=20)
+        self.assertEqual((q, borrowed), ([1.0, 5.0, 5.0], {"c"}))
+        # June rows see only what was known 60 days before 1 June: the April rows (score 7) are not published yet
+        cal = [(d(2024, 1, 5), "a", 1.0)] * 30 + [(d(2024, 4, 5), "a", 7.0)] * 30
+        new = [(d(2024, 6, 9), "a", None), (d(2024, 7, 9), "a", None)]
+        self.assertEqual(dw.rolling_q(cal, new, 0.1, window=30, min_group=10, lag=60)[0], [1.0, 7.0])
+        self.assertEqual(dw.rolling_q(cal, new, 0.1, window=30, min_group=10, lag=0)[0], [7.0, 7.0])
+        # targets of the new rows count once published, never their own month's
+        new = [(d(2024, 6, 9), "a", 3.0)] * 40 + [(d(2024, 9, 9), "a", 3.0)]
+        q = dw.rolling_q(cal, new, 0.1, window=30, min_group=10, lag=60)[0]
+        self.assertEqual((q[0], q[-1]), (1.0, 3.0))
+
+    def test_rolling_q_window_never_picks_among_rows_of_one_date(self):
+        d = dw.date
+        scores = [i / 100 for i in range(100)]  # one month-dated batch: its 90% width is 0.9, the top 30 alone give 0.97
+        new = [(d(2024, 6, 1), "a", None)]
+        for order in (scores, scores[::-1]):  # a file sorted by price must not matter either
+            cal = [(d(2023, 1, 1), "a", 50.0)] * 40 + [(d(2024, 3, 1), "a", s) for s in order]
+            self.assertEqual(dw.rolling_q(cal, new, 0.1, window=30, min_group=10, lag=60)[0], [0.9])
+
+    def test_rolling_q_feedback_moves_the_level_both_ways(self):
+        d, rng = dw.date, random.Random(3)
+        cal = [(d(2023, 12, 1), "a", rng.random()) for _ in range(200)]
+        def last(scale, gamma):
+            new = [(d(2024, m, 1 + i % 28), "a", scale * rng.random()) for m in range(1, 7) for i in range(100)]
+            return dw.rolling_q(cal, new, 0.1, window=5000, lag=0, gamma=gamma)[0][-1]
+        self.assertGreater(last(1.6, 0.3), last(1.6, 0.0))
+        self.assertLess(last(0.5, 0.3), last(0.5, 0.0))
+        self.assertFalse(math.isinf(last(50, 1.0)))
+
+    def test_conformal_cli_per_group_and_date(self):
+        with tempfile.TemporaryDirectory() as t:
+            cal, new, out = Path(t, "c.csv"), Path(t, "n.csv"), Path(t, "o.csv")
+            row = lambda m, i, g, w: f"2024-{m:02d}-{1 + i % 28:02d},{100 + w * (i % 10)},100,{g}\n"
+            head = "d,y,p,g\n"
+            cal.write_text(head + "".join(row(1, i, "a", 1) + row(1, i, "b", 9) for i in range(150)), encoding="utf-8")
+            new.write_text(head + "".join(row(6, i, "a", 1) + row(6, i, "b", 9) for i in range(30))
+                           + ",100,100,a\n2024-06-01,,100,b\n", encoding="utf-8")
+            base = ["conformal", str(cal), "--new", str(new), "--target", "y", "--pred", "p", "--by", "g", "--out", str(out)]
+            dw.main(base)
+            plain = dw.load(str(out))
+            self.assertEqual(plain[0]["hi"], plain[1]["hi"])  # one width for both groups
+            self.assertEqual(dw.main(base + ["--per-group", "--date", "d", "--feedback", "0.1"]), 0)
+            rows = dw.load(str(out))
+            self.assertEqual((float(rows[0]["hi"]), float(rows[1]["hi"])), (109.0, 181.0))
+            self.assertEqual((rows[-2]["hi"], float(rows[-1]["hi"])), ("", 181.0))  # no date; no target yet
+            # nothing was known 60 days before the first calibration month: no interval, and never counted as covered
+            self.assertEqual(dw.main(["conformal", str(cal), "--new", str(cal), "--target", "y", "--pred", "p",
+                                      "--date", "d", "--out", str(out)]), 1)
+            self.assertEqual({r["hi"] for r in dw.load(str(out))}, {""})
+            for bad in (["--date", "nope"], ["--feedback", "0.1"], ["--date", "d", "--lag", "-1"], ["--date", "d", "--lag", "99999999"],
+                        ["--date", "d", "--window", "0"], ["--date", "d", "--feedback", "nan"],
+                        ["--per-group", "--lat", "p", "--lon", "p"]):
+                self.assertEqual(dw.main(base + bad), 2, bad)
+            self.assertEqual(dw.main(["conformal", str(cal), "--target", "y", "--pred", "p", "--per-group", "--by", "g"]), 2)
 
     def test_hedonic_recovers_coefficients_and_moran_flags_location(self):
         rng = random.Random(7)
@@ -1159,6 +1391,110 @@ class CqrRepeatTests(unittest.TestCase):
                 marks += "! about" in out
             self.assertIn(marks, flagged)
 
+    @staticmethod
+    def two_sides(rng, east_rate=0.10, west_rate=0.0, east_homes=900, west_homes=100, noise=0.05):
+        """Two sides of a city, four areas each, over eight years. East gains east_rate a year and trades more."""
+        rows = []
+        for side, rate, homes, lon in (("e", east_rate, east_homes, 0.0), ("w", west_rate, west_homes, 1.0)):
+            for h in range(homes):
+                k = h % 4
+                a, b = sorted(rng.sample(range(8), 2))
+                rows += [(f"{side}{h}", f"{2015 + t}-06-01", round(1e5 * math.exp(rate * t + rng.gauss(0, noise)), 2), f"{side}{k}",
+                          40 + k / 100, -80 + lon) for t in (a, b)]
+        return rows
+
+    def by_area(self, rows, *more, weights=None):
+        """`repeat --by area` on these rows, yearly, as (exit code, JSON or text)."""
+        with tempfile.TemporaryDirectory() as d:
+            if weights is not None:
+                w = Path(d) / "w.csv"
+                w.write_text("area,weight\n" + "".join(f"{k},{v}\n" for k, v in weights), encoding="utf-8")
+                more += ("--weights", str(w))
+            code, out = self.ask("id,date,price,area,lat,lon", rows, "repeat", "--id", "id", "--date", "date", "--price", "price",
+                                 "--by-period", "year", "--by", "area", *more)
+        return code, json.loads(out) if "--json" in more else out
+
+    def test_repeat_by_area_total_follows_size_not_sales(self):
+        """Half the homes stand in the west, a tenth of the sales happen there: the total must sit halfway."""
+        rows = self.two_sides(random.Random(3))
+        size = [(f"{s}{k}", 100) for s in "ew" for k in range(4)]
+        code, r = self.by_area(rows, "--lat", "lat", "--lon", "lon", "--min-half", "10", "--json", weights=size)
+        self.assertEqual(code, 0)
+        self.assertAlmostEqual(math.log(r["total"]["2022"] / 100), 0.35, delta=0.04)  # half of 0.70 and half of 0
+        self.assertGreater(math.log(r["pooled"]["2022"] / 100), 0.55)
+        self.assertGreater(r["areas"]["w0"]["steps_shared"], 0)  # thin, joined to its own side and not to the east
+        self.assertAlmostEqual(r["areas"]["w0"]["index"]["2022"], 100, delta=8)
+        self.assertAlmostEqual(math.log(r["areas"]["e0"]["index"]["2022"] / 100), 0.70, delta=0.05)
+
+    def test_repeat_by_area_of_one_area_is_the_pooled_index(self):
+        rows = [(*r[:3], "all", *r[4:]) for r in self.two_sides(random.Random(4))]
+        _, r = self.by_area(rows, "--json", weights=[("all", 7)])
+        plain = dw.repeat_index([r[:3] for r in rows], "year")
+        for t, v in plain["index"].items():
+            self.assertAlmostEqual(r["total"][t], v, places=6)
+        for t, v in plain["change_se"].items():
+            self.assertAlmostEqual(r["total_se"][t], v, places=9)
+
+    def test_repeat_by_area_error_covers_the_truth(self):
+        inside = n = 0
+        for seed in range(12):
+            _, r = self.by_area(self.two_sides(random.Random(seed), west_homes=400), "--lat", "lat", "--lon", "lon", "--json",
+                                weights=[(f"{s}{k}", 1) for s in "ew" for k in range(4)])
+            v = [math.log(x) for x in r["total"].values()]
+            for x, y, se in zip(v, v[1:], r["total_se"].values()):
+                inside += abs(y - x - 0.05) < 2 * se
+                n += 1
+        self.assertTrue(0.88 < inside / n <= 1, inside / n)
+
+    def test_repeat_by_area_error_counts_shared_pairs(self):
+        """Without coordinates thin areas take the market's change, which holds the other areas' pairs as well."""
+        inside = n = 0
+        for seed in range(60):
+            rng = random.Random(seed)
+            homes = [(f"{a}-{h}", f"a{a}") for a in range(12) for h in range(400 if a > 9 else 60)]
+            sales = [(h, f"{2015 + t}-06-01", math.exp(0.05 * t + rng.gauss(0, 0.1))) for h, _ in homes for t in rng.sample(range(6), 2)]
+            r = dw.area_index(sales, dict(homes), {}, "year", 40, {f"a{a}": 400 if a > 9 else 60 for a in range(12)})
+            v = [math.log(x) for x in r["total"].values()]
+            inside += sum(abs(y - x - 0.05) < 1.96 * se for x, y, se in zip(v, v[1:], r["total_se"].values()))
+            n += 5
+        self.assertTrue(0.92 < inside / n < 0.98, inside / n)
+
+    def test_repeat_reads_dates_with_and_without_dashes(self):
+        iso = [("a", "2010-06-15", 100), ("a", "2012-11-15", 121), ("b", "2010-06-20", 100), ("b", "2011-02-20", 110),
+               ("c", "2011-02-01", 100), ("c", "2012-11-02", 110)]
+        for by in ("year", "quarter", "month"):
+            want = dw.repeat_index(iso, by, True)
+            for form in (lambda d: d.replace("-", ""), lambda d: d[:7].replace("-", ""), lambda d: d.replace("-", "/"),
+                         lambda d: d.replace("-0", "-"), lambda d: d.replace("-", "") + "120000"):
+                self.assertEqual(dw.repeat_index([(h, form(d), p) for h, d, p in iso], by, True), want)
+        for d in ("2010", "2010-13-01", "2010-00-00", "2010167"):
+            self.assertEqual(dw._period(d, "year"), "2010")
+        self.assertEqual(dw._period("2010", "quarter"), "2010-Q1")
+        for d, by in (("06/15/2010", "year"), ("40344", "year"), ("20101301", "quarter"), ("2010-13", "month")):
+            self.assertRaises(ValueError, dw._period, d, by)
+
+    def test_repeat_by_area_without_coordinates_uses_the_whole_market(self):
+        rows = [(*r[:4], "", "") for r in self.two_sides(random.Random(3))]
+        _, r = self.by_area(rows, "--json")
+        self.assertNotIn("total", r)
+        self.assertGreater(r["areas"]["w0"]["index"]["2022"], 150)
+        self.assertIn("give --lat and --lon", self.by_area(rows)[1])
+
+    def test_repeat_by_area_says_what_it_leaves_out(self):
+        rows = self.two_sides(random.Random(5)) + [("x", "2015-01-01", 5, "", "", ""), ("x", "2018-01-01", 6, "", "", "")]
+        code, out = self.by_area(rows, "--lat", "lat", "--lon", "lon", weights=[("e0", 1), ("nowhere", 1)])
+        self.assertEqual(code, 1)
+        self.assertIn("50.0% of the total size lies in areas with no sale", out)
+        self.assertIn("7 areas have no size", out)
+        self.assertIn("2 rows name no area", out)
+        with contextlib.redirect_stderr(io.StringIO()):
+            for bad in ([("e0", -1)], [("e0", "nan")], [("e0", 1), ("e0", 2)], [("other", 1)], [("e0", 0)]):
+                self.assertEqual(self.by_area(rows, weights=bad)[0], 2, bad)
+            for more in (["--lat", "lat"], ["--weighted"], ["--min-half", "0"]):
+                self.assertEqual(self.by_area(rows, *more)[0], 2, more)
+            self.assertEqual(self.by_area([], "--json")[0], 2)
+        self.assertEqual(self.by_area(rows[:2], "--json")[0], 1)  # one home: an index, marked thin
+
     def test_unsmooth_tells_noise_from_smoothing(self):
         rng = random.Random(4)
         level, seen = 0.0, [0.0]
@@ -1187,6 +1523,73 @@ class CqrRepeatTests(unittest.TestCase):
             dw.main(["--help"])
         self.assertNotIn("option_strings", out.getvalue())
         self.assertEqual(out.getvalue().count("90% ranges"), 2)
+
+    def spar_rows(self, sd=0.2, seed=4):
+        """Sales of 2019-21 in two areas: values 20% under the market in b, prices up 10% a year in a and 20% in b."""
+        rng = random.Random(seed)
+        rows = []
+        for year in (2019, 2020, 2021):
+            for i in range(300):
+                area, value = "ab"[i % 2], round(rng.lognormvariate(12 + 0.4 * (year - 2019), 0.5))  # dearer homes sell later
+                g = (0.1 if area == "a" else 0.2) * (year - 2019) + (0.2 if area == "b" else 0.0)
+                rows.append((f"{year}-{i}", f"{year}-{i % 12 + 1:02d}-15", round(value * math.exp(g + rng.gauss(0, sd))), value, area))
+        return rows
+
+    def test_spar_finds_the_trend_of_each_area_without_repeat_sales(self):
+        args = ("spar", "--price", "price", "--value", "av", "--date", "date", "--id", "id", "--by", "area", "--json")
+        code, out = self.ask("id,date,price,av,area", self.spar_rows(), *args)
+        r = json.loads(out)
+        self.assertEqual((code, r["periods"]), (0, ["2019", "2020", "2021"]))
+        self.assertAlmostEqual(math.log(r["index"]["2021"] / 100), 0.3, delta=0.06)  # the median price rose by about 1.1
+        self.assertAlmostEqual(math.log(r["areas"]["a"]["index"]["2021"] / 100), 0.2, delta=0.06)
+        self.assertAlmostEqual(math.log(r["areas"]["b"]["index"]["2021"] / 100), 0.4, delta=0.06)
+
+    def test_spar_refuses_two_rolls_and_flags_values_set_from_prices(self):
+        args = ("spar", "--price", "price", "--value", "av", "--date", "date", "--id", "id")
+        two = [(f"h{i}", f"{y}-01-01", 100000 + 9 * i, 100000 + 20000 * (y - 2020)) for i in range(30) for y in (2020, 2021)]
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.ask("id,date,price,av", two, *args)[0], 2)
+        self.assertIn("more than one assessed value", err.getvalue())
+        chased = [(f"{y}-{i}", f"{y}-01-01", 90000 + 777 * i + 5000 * (y - 2020), 90000 + 777 * i + 5000 * (y - 2020)) for i in range(30) for y in (2020, 2021)]
+        code, out = self.ask("id,date,price,av", chased, *args)
+        self.assertEqual(code, 1)
+        self.assertIn("set from the sale prices", out)
+        exact = [(i, d, round(p * (1.1 if d > "2021" else 1), 2), v) for i, d, p, v in chased]  # no noise, but the ratio moves
+        self.assertEqual(self.ask("id,date,price,av", exact, *args)[0], 0)
+        for n in (2, 5, 19):  # a plain copy shows in few sales a period too, and dates may come without dashes
+            few = [(f"{y}-{i}", f"{y}0501", 90000 + 7770 * i + 9000 * (y - 2019), 90000 + 7770 * i + 9000 * (y - 2019)) for i in range(n) for y in (2019, 2020, 2021)]
+            code, out = self.ask("id,date,price,av", few, *args)
+            self.assertEqual(code, 1)
+            self.assertIn("many sales in 2019, 2020, 2021 have one and the same ratio", out)
+        rng = random.Random(4)  # honest values and prices, both rounded to 10,000, are no copy
+        homes = [(f"{y}-{i}", y, rng.lognormvariate(12, 0.4)) for y in (2019, 2020, 2021) for i in range(19)]
+        honest = [(i, f"{y}-05-01", round(t * 1.1 ** (y - 2019) * rng.lognormvariate(0, 0.15), -4), round(t, -4)) for i, y, t in homes]
+        self.assertEqual(self.ask("id,date,price,av", honest, *args)[0], 0)
+        bad = [("a", "20191301", 1e5, 1e5), ("b", "20200101", 1e5, 1e5)]
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.ask("id,date,price,av", bad, *args)[0], 2)
+
+    def test_spar_odd_rows(self):
+        cols, rows = "id,date,price,av,area", self.spar_rows()
+        args = ("spar", "--price", "price", "--value", "av", "--date", "date", "--id", "id", "--by", "area", "--json")
+        clean = json.loads(self.ask(cols, rows, *args)[1])
+        odd = rows + rows[:5] + [("x", "2020-01-01", p, v, "a") for p, v in ((0, 5), ("nan", 5), ("inf", 5), (-3, 5), (5, 0), (5, ""))] + [("y", "", 5, 5, "a")]
+        r = json.loads(self.ask(cols, odd, *args)[1])
+        self.assertEqual((r["index"], r["areas"]), (clean["index"], clean["areas"]))
+        self.assertEqual(sum(r["left_out"].values()), 12)
+        with contextlib.redirect_stderr(io.StringIO()):
+            for bad in ([("x", "01/02/2021", 5, 5, "a")], [("x", "2021-13-01", 5, 5, "a")]):
+                self.assertEqual(self.ask(cols, rows + bad, *args)[0], 2)
+            self.assertEqual(self.ask(cols, [], *args)[0], 2)
+            self.assertEqual(self.ask(cols, rows[:300], *args)[0], 2)  # one period
+            self.assertEqual(self.ask(cols, rows, *args, "--shrink", "-1")[0], 2)
+
+    def test_spar_area_without_sales_in_a_period_follows_the_market(self):
+        rows = [r for r in self.spar_rows() if not (r[4] == "b" and r[1] < "2020")]
+        r = json.loads(self.ask("id,date,price,av,area", rows, "spar", "--price", "price", "--value", "av", "--date", "date", "--by", "area", "--json")[1])
+        self.assertEqual(r["areas"]["b"]["count"]["2019"], 0)
+        alone = json.loads(self.ask("id,date,price,av,area", rows, "spar", "--price", "price", "--value", "av", "--date", "date", "--by", "area", "--shrink", "1e9", "--json")[1])
+        self.assertAlmostEqual(alone["areas"]["b"]["index"]["2021"], alone["index"]["2021"], places=2)
 
 
 class IndexTests(unittest.TestCase):
@@ -1226,3 +1629,184 @@ class HazardTests(unittest.TestCase):
         out = json.loads(buf.getvalue())
         self.assertAlmostEqual(out["lambda"], 0.033333, places=6)
         self.assertAlmostEqual(out["p_event"]["5"], 0.153518, places=5)
+
+
+def flow(days=400, start="2025-01-01", last="2026-01-31", waits=((0, 50), (5, 30), (40, 20))):
+    """Rows per (event day, arrival day): every day the same, half of them days late; the file as of `last`."""
+    first, last = (datetime.date.fromisoformat(d).toordinal() for d in (start, last))
+    return {(e, e + w): n for e in range(first, first + days) for w, n in waits if e + w <= last}
+
+
+class LateTests(unittest.TestCase):
+    def day(self, iso):
+        return datetime.date.fromisoformat(iso).toordinal()
+
+    def run_cli(self, text, *args):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "x.csv"
+            f.write_text(text, encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = dw.main(["late", str(f), "--event", "e", "--arrived", "a", *args])
+            return code, out.getvalue(), err.getvalue()
+
+    def csv(self, pairs, e=str, a=str):
+        iso = datetime.date.fromordinal
+        return "e,a\n" + "".join(f"{e(iso(x))},{a(iso(y))}\n" * n for (x, y), n in pairs.items())
+
+    def test_known_answer_for_a_steady_flow(self):
+        r = dw.late(flow(), "week")
+        last = r["periods"][-1]
+        self.assertEqual((last["period"], last["age_days"], last["seen"]), ("2026-01-19", 6, 560))
+        self.assertAlmostEqual(last["share_in"], 0.8)
+        for k in ("expected", "low", "high"):
+            self.assertAlmostEqual(last[k], 700)
+        self.assertEqual(r["days_to_enough"], 39)  # six of the seven days need their rows of 40 days later
+        self.assertEqual(r["waits"], {0.5: 0, 0.9: 40, 0.95: 40})
+        self.assertEqual(r["so_far"], {"period": "2026-01-26", "days": 6, "of": 7, "seen": 330})
+        self.assertFalse(r["in"])
+
+    def test_a_rise_that_the_bare_count_shows_as_a_fall(self):
+        pairs = {(e, a): n * (1.1 if e >= self.day("2026-01-19") else 1) for (e, a), n in flow().items()}
+        old, new = dw.late(pairs, "week", show=8)["periods"][0::7]
+        self.assertGreater(old["seen"], new["seen"])
+        self.assertAlmostEqual(new["seen"] / old["same_age"], 1.1)
+        self.assertAlmostEqual(new["expected"] / old["expected"], 1.1)
+
+    def test_one_odd_week_does_not_bend_the_estimate(self):
+        pairs = flow()
+        for e in range(self.day("2025-11-03"), self.day("2025-11-10")):
+            pairs[e, e + 45] = 5000  # dates known only to the year, or a backfill
+        self.assertAlmostEqual(dw.late(pairs, "week")["periods"][-1]["expected"], 700)
+
+    def test_an_earlier_day_sees_only_what_had_arrived(self):
+        t = self.day("2025-12-10")
+        pairs = flow()
+        pairs[t - 9, t + 3] = 999
+        then = dw.late({p: n for p, n in pairs.items() if p[1] <= t}, "week", t)
+        now = dw.late(pairs, "week", t)
+        self.assertGreater(now.pop("after"), then.pop("after"))
+        self.assertEqual(then, now)
+
+    def test_the_range_holds_most_final_counts(self):
+        rng, pairs = random.Random(5), dw.Counter()
+        for e in range(self.day("2024-01-01"), self.day("2026-02-01")):
+            for _ in range(rng.randrange(20, 40)):
+                pairs[e, e + int(rng.expovariate(1 / 12))] += 1
+        held = tried = 0
+        for q in range(dw.period_of(self.day("2025-03-03"), "week"), dw.period_of(self.day("2025-09-01"), "week")):
+            r = dw.late(pairs, "week", dw.period_start(q + 1, "week") + 4, horizon=90)["periods"][-1]
+            final = sum(n for (e, a), n in pairs.items() if dw.period_of(e, "week") == q and a - e <= 90)
+            tried, held = tried + 1, held + (r["low"] <= final <= r["high"])
+            self.assertLess(r["seen"], 0.85 * final)
+        self.assertGreaterEqual(held, 0.8 * tried)
+
+    def test_dates_in_other_shapes(self):
+        pairs = flow(200, last="2025-07-10")
+        want = self.run_cli(self.csv(pairs), "--by", "week")
+        self.assertEqual(want[0], 1)
+
+        def noon(d):
+            return int(datetime.datetime(d.year, d.month, d.day, 12, tzinfo=datetime.timezone.utc).timestamp())
+        for e, a in ((lambda d: f"{d.day}/{d.month}/{d.year} 9:30", lambda d: f"{d.month}/{d.day}/{d.year}"),
+                     (lambda d: noon(d) * 1000, lambda d: f"{d:%Y%m%d}153000"), (noon, lambda d: f"{d}T23:59:59Z")):
+            self.assertEqual(self.run_cli(self.csv(pairs, e, a), "--by", "week"), want)
+
+    def test_a_load_a_part_day_and_dates_to_come(self):
+        t, load = self.day("2026-01-31"), self.day("2025-05-10")
+        pairs = dw.Counter()
+        for (e, a), n in flow().items():
+            pairs[e, max(a, load)] += n  # everything up to then came in one go
+        pairs[t, t + 1] = 3  # the pull ran in the first minutes of the next day
+        pairs[t + 9000, t] = pairs[t - 90, t + 30000] = 2  # typing errors
+        r = dw.late(pairs, "week")
+        self.assertEqual((r["since"], r["as_of"]), ("2025-05-11", "2026-01-31"))
+        self.assertEqual([w.split(":")[0] for w in r["warnings"]], ["part-day", "bulk-load"])
+        self.assertEqual((r["future"], r["after"]), (2, 5))
+        self.assertAlmostEqual(r["periods"][-1]["expected"], 700)
+
+    def test_early_arrivals_count_from_the_event_on(self):
+        booked = {(e, e - 30): 10 for e in range(self.day("2025-01-01"), self.day("2026-01-20"))}
+        r = dw.late(booked, "week", self.day("2026-01-10"))
+        self.assertEqual({p["share_in"] for p in r["periods"]}, {1.0})
+        self.assertEqual({p["seen"] for p in r["periods"]}, {70})
+        self.assertTrue(r["in"])
+        self.assertIn("early:", r["warnings"][0])
+
+    def test_exit_codes_amounts_and_text(self):
+        code, out, _ = self.run_cli(self.csv(flow()), "--by", "week")
+        self.assertEqual(code, 1)
+        self.assertIn("a week is 95% in about 39 days after it ends", out)
+        self.assertIn("2026-01-19 is 0.0% above 2026-01-12 as the file stands, 0.0% above it at the same age", out)
+        self.assertEqual(self.run_cli(self.csv(flow()), "--by", "week", "--enough", "0.79")[0], 0)
+        iso = datetime.date.fromordinal
+        text = "e,a,usd\n" + "".join(f'{iso(e)},{iso(a)},"${n * 1000:,}.50"\n' for (e, a), n in flow().items())
+        code, out, _ = self.run_cli(text + "2026-01-01,2026-01-02,-5\n", "--by", "week", "--count", "usd", "--json")
+        r = json.loads(out)
+        self.assertAlmostEqual(r["periods"][-1]["seen"], 560007)
+        self.assertAlmostEqual(r["periods"][-1]["expected"], 700010.5)
+        self.assertEqual(r["left_out"], {"no usable usd": 1})
+
+    def test_a_stand_in_arrival_date_is_no_arrival(self):
+        good = self.csv(flow())
+        want = json.loads(self.run_cli(good, "--by", "week", "--json")[1])
+        for none in ("1900-01-01", "0001-01-01"):  # "not recorded yet" in many systems; it counted as in, or ended in an error
+            code, out, err = self.run_cli(good + f"2026-01-20,{none}\n" * 50, "--by", "week", "--json")
+            self.assertEqual((code, err), (1, ""))
+            self.assertEqual(json.loads(out), {**want, "left_out": {"no a date": 50}})
+
+    def test_the_ends_of_the_scale(self):
+        good = self.csv(flow())
+        self.assertEqual(self.run_cli(good, "--by", "week", "--since", "0001-01-01")[0], 1)
+        huge = "e,a,n\n" + "2026-01-01,2026-01-02,1e308\n" * 3
+        code, _, err = self.run_cli(huge, "--count", "n")
+        self.assertEqual((code, err[:6]), (2, "error:"))
+
+    def test_errors_name_the_problem(self):
+        good = self.csv(flow())
+        for text, args, says in (
+                ("e,a\n", (), "no rows"), ("e,b\n1,2\n", (), "no column 'a'"), ("e,a\n,2026-01-01\n", (), "e: every value is empty"),
+                ("e,a\nx,y\n", (), "e: 1 of 1 values are not dates"), ("e,a\n5,2026-01-01\n", (), "not dates"),
+                ("e,a\n" + "2026-01-01,2026-01-09\n" * 5, (), "the arrival day is when a row first came in"),
+                (good, ("--horizon", "0"), "--horizon"), (good, ("--horizon", "9999"), "too few"), (good, ("--enough", "1"), "--enough"),
+                (good, ("--as-of", "soon"), "--as-of: 'soon' is not a date"), (good, ("--as-of", "2020-01-01"), "no row has"),
+                (good, ("--since", "2026-01-20"), "no earlier month"), (good, ("--by", "year"), "no earlier year")):
+            code, _, err = self.run_cli(text, *args)
+            self.assertEqual(code, 2, (says, err))
+            self.assertIn(says, err)
+
+    def test_weekly_pulls_count_from_the_first_run_that_holds_a_key(self):
+        first, last = self.day("2025-01-05"), self.day("2026-01-25")
+        rows = [(f"{e}-{i}", e, first + -(-max(0, e + w - first) // 7) * 7)  # the first Sunday pull after it was there
+                for e in range(self.day("2024-12-01"), last + 1) for i, w in enumerate((0, 0, 0, 3, 9, 20))]
+        with tempfile.TemporaryDirectory() as d:
+            iso = datetime.date.fromordinal
+            for pull in range(first, last + 1, 7):
+                (Path(d) / f"{iso(pull)}.csv").write_text(
+                    "id,e\n" + "".join(f"{k},{iso(e)}\n" for k, e, a in rows if a <= pull), encoding="utf-8")
+            db = str(Path(d) / "idx.sqlite")
+            dw.index_build(d, db, ["id"])
+            pairs, left = dw.arrivals(dw.first_runs(db), "e", "run")
+            self.assertEqual((pairs, left), (dw.Counter((e, a) for _, e, a in rows if a <= last), {}))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(dw.main(["late", db, "--event", "e", "--by", "week", "--json"]), 1)
+            r = json.loads(out.getvalue())
+            self.assertAlmostEqual(r["periods"][-1]["expected"], 42)
+            with self.assertRaisesRegex(ValueError, "no column 'nope'"):
+                dw.arrivals(dw.first_runs(db), "nope", "run")
+        self.assertIn("so --arrived COL is needed", self.no_arrival())
+
+    def no_arrival(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "x.csv"
+            f.write_text("e,a\n2026-01-01,2026-01-02\n" * 99, encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(dw.main(["late", str(f), "--event", "e"]), 2)
+            return err.getvalue()
+
+    def test_thin_data_is_said(self):
+        few = {(e, e + e % 3): 1 for e in range(self.day("2025-01-01"), self.day("2026-01-01"))}
+        self.assertIn("thin:a week holds about 7 rows", " ".join(dw.late(few, "week")["warnings"]))
+        self.assertIn("thin:only 2 earlier", " ".join(dw.late(flow(), "month", horizon=320)["warnings"]))

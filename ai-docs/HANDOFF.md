@@ -1,5 +1,7 @@
 # Handoff: datawright
 
+State 2026-12-22: 0.25.0 adds dw.py late (how much of the newest periods is in while rows still arrive; also for dated pulls through an index file) and a section on late papers in references/bulk-snapshots.md. 152 unit tests pass. How it was measured: ai-docs/log/2026-12-22-200000-late-rows-replayed.md. Not built: a check for type 2 history tables and a join as of a date; a warning in `diff` when a pull was cut short (a missing tail reads like mass deletion); `upsert` that marks or removes rows gone from a full snapshot; a flag in `index runs` for a run with far fewer rows; an eval case for late.
+
 State 2026-12-22: 0.22.0 adds dw.py find (rows by meaning), date warnings in profile, fixes to load for text fields and wrapped JSON, and references/bulk-snapshots.md. 127 unit tests pass (87 before). Not built: an eval case for find; reading Parquet (export JSON lines with DuckDB); finding rows that share no word with the query (a second pool by embeddings would need every row embedded first).
 
 State 2026-12-12: 0.11.0 adds dw.py dedupe and normalize (Schildgen book round, branch books-schildgen); 61 unit tests pass. Not built: dedupe --agg col=mean and keep-by-max-of-column.
