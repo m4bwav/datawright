@@ -173,6 +173,13 @@ class FindTests(TempCase):
     def test_word_ranking_finds_the_row_and_folds_word_forms(self):
         self.assertEqual(self.ids("estimating house values from comparable transactions")[0][0], "a1")
 
+    def test_c_sharp_and_c_plus_plus_are_told_apart(self):
+        rows = [("s", "Events in C#", "delegates"), ("p", "Templates", "C++17 and (C++)"), ("c", "Pointers in C", "plan C, PR#12")]
+        self.f = write_jsonl(self.d / "langs.jsonl", [dict(zip(("id", "title", "body"), r)) for r in rows])
+        self.base = ("find", self.f, "--text", "title,body", "--id", "id")
+        self.assertEqual(self.ids("C#", "c++ templates"), [["s"], ["p"]])
+        self.assertEqual(self.ids("F#", code=1), [[]])
+
     def test_queries_may_stand_before_and_after_the_options(self):
         for q in (["dough"], ["dough", "house sales"]):
             after = run(*self.base, "--json", *q)

@@ -4772,13 +4772,20 @@ STOPWORDS = frozenset(
     "is it its just me more most my no nor not now of off on once only or other our out over own same she should so some "
     "such than that the their them then there these they this those through to too under until up very was we were what "
     "when where which while who whom why will with would you your".split())
+# C#, F#, C++ (C++17 too): sqlite's word index drops the sign, so C# and C++ both became "c". They get a word of their own.
+# harvestwright: sickn33-agentic-awesome-skills https://github.com/sickn33/agentic-awesome-skills tier - 2026-12-23
+SIGN_NAME = re.compile(r"(?<![^\W_])([a-z])(\+\+|#)(?![^\W\d_]|[+#])", re.I)
+
+
+def sign_words(text: str) -> list[str]:
+    return [f"sign{m[1].lower()}{'plus' if m[2] == '++' else 'sharp'}" for m in SIGN_NAME.finditer(text)]
 
 
 def find_index(con: sqlite3.Connection, path: str, cols: list[str], idcol: str | None) -> int:
     """Word index of the text columns in sqlite's own full-text search, rebuilt when the file, the columns or the id
     change. Vectors live in a second table under a hash of their text, so a new pull embeds only new texts."""
     st = Path(path).stat()
-    src = json.dumps([Path(path).name, st.st_size, st.st_mtime_ns, cols, idcol, ENCODING])
+    src = json.dumps([Path(path).name, st.st_size, st.st_mtime_ns, cols, idcol, ENCODING, "signs"])
     con.execute("CREATE TABLE IF NOT EXISTS find_meta (src TEXT, n INTEGER)")
     con.execute("CREATE TABLE IF NOT EXISTS find_vec (h TEXT PRIMARY KEY, v BLOB)")
     con.execute("CREATE TEMP TABLE IF NOT EXISTS find_skip (id TEXT PRIMARY KEY)")
@@ -4794,15 +4801,16 @@ def find_index(con: sqlite3.Connection, path: str, cols: list[str], idcol: str |
         for n, r in enumerate(iter_rows(path), 1):
             seen.update(c for c in (*cols, idcol) if c in r)
             rid = r.get(idcol) if idcol else None
-            yield (str(n if is_null(rid) else rid), *("" if is_null(r.get(c)) else str(r[c]) for c in cols))
+            texts = ["" if is_null(r.get(c)) else str(r[c]) for c in cols]
+            yield (str(n if is_null(rid) else rid), *texts, " ".join(sign_words("\n".join(texts))))
 
     con.isolation_level = None  # one explicit transaction: a failed build leaves the old index in place
     con.execute("BEGIN IMMEDIATE")
     try:
         con.execute("DROP TABLE IF EXISTS find_rows")
-        con.execute(f"CREATE VIRTUAL TABLE find_rows USING fts5(id UNINDEXED, {', '.join(f'c{i}' for i in range(len(cols)))}, "
+        con.execute(f"CREATE VIRTUAL TABLE find_rows USING fts5(id UNINDEXED, {', '.join(f'c{i}' for i in range(len(cols)))}, signs, "
                     "tokenize='porter unicode61 remove_diacritics 2')")
-        con.executemany(f"INSERT INTO find_rows VALUES ({', '.join('?' * (len(cols) + 1))})", rows())
+        con.executemany(f"INSERT INTO find_rows VALUES ({', '.join('?' * (len(cols) + 2))})", rows())
         gone = [c for c in (*cols, idcol) if c and c not in seen]
         if not n or gone:
             raise ValueError(f"{path}: " + (f"no column {', '.join(gone)}" if n else "no rows"))
@@ -4833,7 +4841,8 @@ def index_view(con: sqlite3.Connection):
 def word_rank(con: sqlite3.Connection, query: str, ncols: int, pool: int) -> list[tuple[int, float]]:
     """The POOL rows that share the most telling words with the query (BM25, word forms folded, the first column
     counted twice): (rowid, score), the best at 1."""
-    terms = dict.fromkeys(w for w in re.findall(r"[^\W_]+", query.lower()) if w not in STOPWORDS)
+    words = re.findall(r"[^\W_]+", SIGN_NAME.sub(" ", query).lower())
+    terms = dict.fromkeys([*sign_words(query), *(w for w in words if w not in STOPWORDS)])
     if not terms:
         return []
     weights = ", ".join(["0.0", "2.0" if ncols > 1 else "1.0"] + ["1.0"] * (ncols - 1))
