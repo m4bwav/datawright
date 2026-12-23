@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
+# harvestwright: book joe-reis-matt-housley-fundamentals-of (Fundamentals of Data Engineering, Reis and Housley; late, with the chain ladder of Mack 1993 https://doi.org/10.2143/AST.23.2.2005092) - 2026-12-22
+# harvestwright: 2502.03012 https://arxiv.org/abs/2502.03012 (Hahn, Omerovic and Waltl 2026, counts against the same season a year before, dw.py shift) tier - 2026-12-22
 # harvestwright: paper atl-fha-race-nn https://doi.org/10.1108/03074350010766503 (Non-linearity in race and FHA mortgage lending, dw.py bins) - 2026-12-20
 # harvestwright: paper rosen-hedonic https://doi.org/10.1086/260169 (Rosen 1974; Kaplan-Meier survival and Wickham tidy wide-table check from papers round 3, item km-survival; Anselin and Bera 1998 Moran's I; Geltner 1993 unsmoothing; arXiv:2312.06531 spatial conformal; Quintos quantile equity; arXiv:2611.27009 Fair Property Tax debias weights, item fair-tax-debias) - 2026-12-12
 # harvestwright: paper lo-vei-ci https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf (IAAO 2026 Appendix E step 6, VEI confidence interval) - 2026-12-12
 # harvestwright: paper 1905.03222 https://arxiv.org/abs/1905.03222 (Romano, Patterson and Candes, Conformalized Quantile Regression) - 2026-12-12
+# harvestwright: paper fhfa-wp2101 https://www.fhfa.gov/research/papers/wp2101 (Contat and Larson 2024, repeat-sales aggregation index, repeat --by) tier - 2026-12-22
 # harvestwright: paper lo-repeat-sales https://www.jstor.org/stable/2283050 (Bailey, Muth and Nourse 1963; Case and Shiller 1987, repeat-sales index) - 2026-12-12
 # harvestwright: paper iaao-ratio-2013 https://www.iaao.org/media/standards/Standard_on_Ratio_Studies.pdf (IAAO Standard on Ratio Studies, 2026 edition) - 2026-12-12
 # harvestwright: paper 2107.07511 https://arxiv.org/abs/2107.07511 (Angelopoulos and Bates, A Gentle Introduction to Conformal Prediction) - 2026-12-12
+# harvestwright: ssrn-7460013 https://doi.org/10.2139/ssrn.7460013 (Vochozka and Vrbka 2026, per-group and rolling conformal calibration with a publication lag) - 2026-12-22
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 # harvestwright: book elements-of-statistical-learning, islp-website, statistical-rethinking, python-for-data-analysis (Hastie et al.; James et al.; McElreath; McKinney) - 2026-12-04
 # harvestwright: paper jrefe-assessed-value-index https://doi.org/10.1007/BF00174805 (Clapp and Giaccotto 1992, assessed value method; read through de Haan, van der Wal and de Vries 2009, doi 10.3233/JEM-2009-0317, sale price appraisal ratio; dw.py spar) tier - 2026-12-22
@@ -81,6 +85,24 @@
       median, mixed UTC offsets, integer epoch unit (s/ms/us/ns), and the
       longest run of one value in each numeric column (warn at 10% of rows).
       Exit 0 = ok, 1 = duplicates, unparsed or out-of-order rows, 2 = input error.
+
+  dw.py late FILE --event COL --arrived COL [--by day|week|month|quarter|year] [--count COL]
+              [--as-of DATE] [--since DATE] [--horizon DAYS] [--enough 0.95] [--show 6] [--json]
+      Is the newest month low, or only not all in yet? From the day each row
+      happened and the day it came in: the share of each recent period that is
+      in, the count to expect, every period at the age the newest one has now,
+      and how long to wait until --enough of a period is in. The growth still to
+      come is the middle one of the last few periods, step by step (a chain
+      ladder on medians); the same sum on earlier periods, as they stood then,
+      gives the range (it held 79 to 98% of the final counts by month on three
+      sets of public records, 60 to 87% by quarter on one). A row counts when it
+      came in within --horizon days of its event (default a third of the history,
+      at most 365). --count COL for a
+      file already counted per pair of days, or to add up an amount. FILE may
+      also come from `index build`: then leave out --arrived, and the first run
+      that holds a key is its arrival.
+      Exit 0 = every finished period shown is in, 1 = one is not, 2 = usage or
+      input error, or too little history.
 
   dw.py corr FILE [--cols a,b] [--min 0.9] [--perm 0] [--json]
       Pearson and Spearman for each numeric pair; lists pairs with |r| >= --min
@@ -158,6 +180,20 @@
       ids listed there and adds new ones.
       Exit 0 = rows found, 1 = none, 2 = usage, input or model error.
 
+  dw.py shift FILE --date COL --event DATE [--announced DATE] [--count COL]
+              [--every month|week] [--window N] [--from DATE] [--until DATE] [--as-is] [--json]
+      Did the number of rows (sales, visits, crashes) change at a date? Rows
+      per month or week after the event against the same season before it, and
+      that ratio against the same ratio at every earlier date: a change counts
+      only when at most 5% of the earlier dates moved as far from the usual.
+      --announced puts the comparison season before the news, so a rush ahead
+      of the deadline is not the yardstick. --count: rows are already totals.
+      The first and newest month are left out, as they may be cut short. A month
+      to compare that has no row, an unreadable total or the same row twice stops
+      the run unless --as-is is given; rows unlike those before only warn.
+      Exit 0 = no change shown, 1 = a change, or too little history to tell,
+      2 = usage or input error.
+
   Every command takes --encoding before the command name (default utf-8-sig),
   e.g. dw.py --encoding cp1252 profile export.csv. A decode error names the
   byte offset.
@@ -172,8 +208,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import csv
 from datetime import date, datetime, timezone
+import functools
 import hashlib
 import io
+import itertools
 import json
 import math
 import operator
@@ -352,6 +390,18 @@ STAND_INS = {date(1, 1, 1), date(1601, 1, 1), date(1753, 1, 1), date(1899, 12, 3
              date(1900, 1, 1), date(9999, 12, 31)}
 
 
+def day_of(m: re.Match, day_first: bool) -> date | None:
+    """The calendar day a DAY match names, None when there is no such day."""
+    if m[7]:
+        y, mo, d = (m[9], m[8], m[7]) if day_first else (m[9], m[7], m[8])
+    else:
+        y, mo, d = m.group(1, 2, 3) if m[1] else m.group(4, 5, 6)
+    try:
+        return date(int(y), int(mo), int(d))
+    except ValueError:
+        return None
+
+
 def day_counts(texts: list[str]) -> Counter:
     """Rows per calendar day, empty when under 90% of the values are dates. Reads ISO, YYYYMMDD and slashes
     (month first, unless some first part is over 12)."""
@@ -360,24 +410,19 @@ def day_counts(texts: list[str]) -> Counter:
         return out
     found = [m for m in map(DAY.match, texts) if m]
     day_first = any(m[7] and int(m[7]) > 12 for m in found)
-    for m in found:
-        if m[7]:
-            y, mo, d = (m[9], m[8], m[7]) if day_first else (m[9], m[7], m[8])
-        else:
-            y, mo, d = m.group(1, 2, 3) if m[1] else m.group(4, 5, 6)
-        try:
-            out[date(int(y), int(mo), int(d))] += 1
-        except ValueError:
-            continue
+    out.update(d for m in found if (d := day_of(m, day_first)))
     return out if sum(out.values()) >= 0.9 * len(texts) else Counter()
 
 
 def date_warnings(texts: list[str], min_rows: int) -> list[str]:
+    return day_warnings(day_counts(texts), min_rows)
+
+
+def day_warnings(days: Counter, min_rows: int) -> list[str]:
     """Stand-ins for "no date", and the 1st of a month or 1 January holding three times its share of the calendar or
     more: a date known only to the month or year is often stored that way. Quiet when every date is a first (periods),
     and when it does not stand out from the busiest other days: then the dates come in clumps. One such day is let
     pass, since a bulk load often leaves one."""
-    days = day_counts(texts)
     w = []
     for d in sorted(set(days) & STAND_INS):  # among dates of its own time it is history, unless it dwarfs them
         near = {e: c for e, c in days.items() if e != d and abs(e.year - d.year) <= 10}
@@ -1221,6 +1266,265 @@ def cmd_series(a) -> int:
             if x["warn"]:
                 print(f"  warn {c}: {x['longest_run']} identical values in a row (stuck sensor or filled gap?)")
     return 1 if r["problems"] else 0
+
+
+UNIT = {"day": 1, "week": 7, "month": 30, "quarter": 91, "year": 365}  # days in a period, about
+RECENT = {"day": 28, "week": 13, "month": 6, "quarter": 4, "year": 3}  # earlier periods that say what is still to come
+
+
+def period_of(o: int, by: str) -> int:
+    """Number of the day, week (from Monday), month, quarter or year that holds this day ordinal."""
+    if by in ("day", "week"):
+        return (o - 1) // UNIT[by]
+    d = date.fromordinal(o)
+    return (d.year * 12 + d.month - 1) // {"month": 1, "quarter": 3, "year": 12}[by]
+
+
+def period_start(p: int, by: str) -> int:
+    if by in ("day", "week"):
+        return p * UNIT[by] + 1
+    m = p * {"month": 1, "quarter": 3, "year": 12}[by]
+    return date(m // 12, m % 12 + 1, 1).toordinal()
+
+
+def to_day(text: str, day_first: bool = False) -> date | None:
+    """The day of a date, a timestamp or an epoch number; a number too small for an epoch is no date."""
+    m = DAY.match(text[:8] if len(text) == 14 and text.isdigit() else text)  # 20261222153000
+    if m:
+        return day_of(m, day_first)
+    try:
+        p = parse_time(text)
+        if p and not (p[2] and p[0] < 1e8):
+            return datetime.fromtimestamp(p[0], timezone.utc).date()
+    except (ValueError, OverflowError, OSError):
+        pass
+    return None
+
+
+def arrivals(rows, event: str, arrived: str, count: str | None = None) -> tuple[Counter, Counter]:
+    """Rows per (event day, arrival day) as ordinals, and the rows left out by reason; holds one row at a time."""
+    raw, left, pairs, read = Counter(), Counter(), Counter(), []
+    for i, r in enumerate(rows):
+        for c in (event, arrived, count) if not i else ():
+            if c and c not in r:
+                raise ValueError(f"no column {c!r}")
+        w = num(r.get(count)) if count else 1
+        if w is None or not 0 <= w < math.inf:
+            left[f"no usable {count}"] += 1
+            continue
+        w = int(w) if w == int(w) else w
+        texts = ["" if is_null(v) else str(v).strip() for v in (r.get(event), r.get(arrived))]
+        raw[tuple(m[0] if (m := DAY.match(t)) else t for t in texts)] += w  # without the time of day
+    if not raw:
+        raise ValueError("no rows" + (f" with a usable {count}" if left else ""))
+    for i, c in enumerate((event, arrived)):
+        n = Counter()
+        for pair, w in raw.items():
+            if pair[i]:
+                n[pair[i]] += w
+        day_first = any(int(m[7]) > 12 for m in map(DAY.match, n) if m and m[7])
+        read.append({t: to_day(t, day_first) for t in n})
+        bad = [t for t, d in read[i].items() if d is None]
+        lost, of = sum(n[t] for t in bad), sum(n.values())
+        if not n:
+            raise ValueError(f"{c}: every value is empty")
+        if lost > 0.1 * of:
+            raise ValueError(f"{c}: {lost:,.0f} of {of:,.0f} values are not dates, e.g. {bad[0]!r}")
+    for (e, a), w in raw.items():
+        x, y = read[0].get(e), read[1].get(a)
+        if x and y and y not in STAND_INS:  # an arrival in 1900 says "not recorded", and is no first arrival
+            pairs[x.toordinal(), y.toordinal()] += w
+        else:
+            left[f"no {arrived if x else event} date"] += w
+    return pairs, left
+
+
+def late(pairs: dict, by: str = "month", as_of: int | None = None, since: int | None = None,
+         horizon: int | None = None, enough: float = 0.95, show: int = 6) -> dict:
+    """How much of each recent period is in, from rows per (event day, arrival day).
+
+    A row that came before its event counts from the event day on. Periods that began before the first arrival are not
+    used: when their early rows came is unknown. The growth from one age to a later one is the median over the last
+    RECENT periods that have reached it, so one odd month cannot bend it; the steps double, and their product is the
+    growth still to come. The range is the 90% rank of what the same sum missed on up to 24 earlier periods at the
+    same age, each time with only the rows that had arrived by then."""
+    came, happened, n, lags, notes = Counter(), Counter(), Counter(), {}, []
+    for (_, a), w in pairs.items():
+        if a <= (as_of or date.today().toordinal() + 1):  # a later one is a typing error
+            came[a] += w
+    if not sum(came.values()):
+        raise ValueError("no row has an arrival date up to then" if pairs else "no rows with both dates")
+    if not as_of:
+        *before, as_of = sorted(came)
+        usual = statistics.median(came[d] for d in before[-28:]) if before else 0
+        if came[as_of] < usual / 2:
+            notes.append(f"part-day:{came.pop(as_of):,.0f} rows came on {date.fromordinal(as_of)}, usually {usual:,.0f}; "
+                         "taken as a day still running and left out (--as-of DATE to choose)")
+            as_of -= 1
+    for (e, a), w in pairs.items():
+        n["after" if a > as_of else "early" if a < e else "same day" if a == e else "late"] += w
+    total = sum(came.values())
+    start = since or min(came)
+    load, most = came.most_common(1)[0]
+    if not since and len(came) >= 10 and most >= 0.2 * total:
+        start = load + 1
+        notes.append(f"bulk-load:{most:,.0f} of {total:,.0f} rows came on {date.fromordinal(load)}; only what happened "
+                     "after that day is used (--since DATE to choose)")
+    if n["early"] > n["late"]:
+        notes.append(f"early:{n['early']:,.0f} rows arrived before the day they happened, {n['late']:,.0f} after it; "
+                     "are the columns swapped?")
+    span = as_of - start
+    horizon = horizon or max(1, min(365, span // 3))
+    if span <= horizon:
+        raise ValueError(f"{max(0, span)} days of arrivals since {date.fromordinal(start)} are too few for a horizon of "
+                         f"{horizon}; the arrival day is when a row first came in" + "".join("; " + x for x in notes))
+    for (e, a), w in pairs.items():
+        if a > as_of or e < start:
+            continue
+        lag = max(0, a - e)
+        n["future" if e > as_of else "later" if lag > horizon else "used"] += w
+        if e <= as_of:
+            happened[date.fromordinal(e)] += w
+            if lag <= horizon:
+                lags.setdefault(e, Counter())[lag] += w
+    sums = {e: (ds := sorted(c), list(itertools.accumulate(c[d] for d in ds))) for e, c in lags.items()}
+    notes += day_warnings(happened, 30)
+    end = functools.lru_cache(None)(lambda p: period_start(p + 1, by) - 1)
+
+    @functools.lru_cache(None)
+    def at(p: int, age: int) -> float:
+        """Rows of a period that were in this many days after it ended."""
+        got = 0
+        for e in range(period_start(p, by), end(p) + 1):
+            if e in sums:
+                i = bisect.bisect_right(sums[e][0], min(horizon, end(p) + age - e))
+                got += sums[e][1][i - 1] if i else 0
+        return got
+
+    first = period_of(start, by)
+    first += period_start(first, by) < start  # the first whole period
+    newest = period_of(as_of + 1, by) - 1
+
+    def growth(p: int, age: int, day: int) -> tuple[float, int] | None:
+        """Final rows per row in at this age, from the periods before p as they stood on that day; and the fewest
+        periods behind a step."""
+        g, b, few = 1.0, age, RECENT[by]
+        while b < horizon:
+            to, seen = min(horizon, 2 * b - age + UNIT[by]), []
+            for q in range(p - 1, first - 1, -1):
+                if end(q) + to <= day and at(q, b):
+                    seen.append(at(q, to) / at(q, b))
+                    if len(seen) == RECENT[by]:
+                        break
+            if not seen:
+                return None
+            g, b, few = g * statistics.median(seen), to, min(few, len(seen))
+        return g, few
+
+    def tried(p: int, age: int) -> list[tuple[float, float]]:
+        """What this sum, and the bare count, missed on earlier periods at this age whose final count is known."""
+        out = []
+        for q in range(p - 1, first - 1, -1):
+            if end(q) + horizon <= as_of and at(q, age) and len(out) < 24:
+                g = growth(q, age, end(q) + age)
+                if g is None:
+                    break
+                out.append((at(q, age) * g[0] / at(q, horizon) - 1, at(q, age) / at(q, horizon) - 1))
+        return out
+
+    age = as_of - end(newest)
+    now = growth(newest, age, as_of) if newest >= first else None
+    if now is None:
+        raise ValueError(f"no earlier {by} has {horizon} days behind it; try a finer --by or a shorter --horizon")
+    if now[1] < 3 and age < horizon:
+        notes.append(f"thin:only {now[1]} earlier {by}(s) to learn the delay from")
+    usual = statistics.median(at(q, horizon) for q in range(max(first, newest - RECENT[by]), newest + 1))
+    if usual < 30:
+        notes.append(f"thin:a {by} holds about {usual:g} rows, so few that counts move by chance; try a coarser --by")
+    periods = []
+    for p in range(max(first, newest - show + 1), newest + 1):
+        old, seen = as_of - end(p), at(p, as_of - end(p))
+        g, misses = growth(p, old, as_of), sorted(abs(m) for m, _ in tried(p, old)) if old < horizon else []
+        miss = 0 if old >= horizon else misses[min(len(misses), math.ceil(0.9 * (len(misses) + 1))) - 1] if len(misses) > 2 else None
+        want = g and seen * g[0]
+        periods.append({"period": date.fromordinal(period_start(p, by)).isoformat(), "age_days": old, "seen": seen,
+                        "same_age": at(p, age), "share_in": g and 1 / g[0], "expected": want,
+                        "low": None if want is None or miss is None else max(seen, want * (1 - miss)),
+                        "high": None if want is None or miss is None else want * (1 + miss)})
+    lo, hi = 0, horizon
+    while lo < hi:
+        mid = (lo + hi) // 2
+        g = growth(newest + 1, mid, as_of)
+        lo, hi = (lo, mid) if g and 1 / g[0] >= enough else (mid + 1, hi)
+    known = Counter()
+    for e, c in lags.items():
+        if e + horizon <= as_of:
+            known.update(c)
+    waits, got = {}, 0
+    for d in sorted(known):
+        got += known[d]
+        for q in (0.5, 0.9, 0.95):
+            if got >= q * sum(known.values()):
+                waits.setdefault(q, d)
+    tests = tried(newest, age) if age < horizon else []
+    current = {"period": date.fromordinal(end(newest) + 1).isoformat(), "days": age, "of": end(newest + 1) - end(newest),
+             "seen": at(newest + 1, as_of - end(newest + 1))} if age else None
+    return {"by": by, "as_of": date.fromordinal(as_of).isoformat(), "since": date.fromordinal(start).isoformat(),
+            "horizon": horizon, "rows": n["used"], "later": n["later"], "future": n["future"], "after": n["after"],
+            "waits": waits, "periods": periods, "so_far": current, "enough": enough, "days_to_enough": lo,
+            "tests": len(tests), "miss": statistics.median(abs(m) for m, _ in tests) if tests else None,
+            "worst": max(abs(m) for m, _ in tests) if tests else None,
+            "short": statistics.median(abs(b) for _, b in tests) if tests else None,
+            "warnings": notes, "in": all(p["share_in"] is None or p["share_in"] >= enough for p in periods)}
+
+
+def cmd_late(a) -> int:
+    day = {}
+    for name in ("as_of", "since"):
+        text = getattr(a, name)
+        d = to_day(text.strip()) if text else None
+        if text and not d:
+            raise ValueError(f"--{name.replace('_', '-')}: {text!r} is not a date")
+        day[name] = d and d.toordinal()
+    if a.horizon is not None and a.horizon < 1 or a.show < 1 or not 0 < a.enough < 1:
+        raise ValueError("--horizon and --show must be 1 or more, --enough between 0 and 1")
+    pairs, left = arrivals(iter_rows(a.file) if a.arrived else first_runs(a.file), a.event, a.arrived or "run", a.count)
+    r = late(pairs, a.by, day["as_of"], day["since"], a.horizon, a.enough, a.show)
+    r["left_out"] = dict(left)
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 0 if r["in"] else 1
+    name = lambda iso: iso if a.by in ("day", "week") else _period(iso, a.by)
+    num0 = lambda x: "-" if x is None else f"{x:,.0f}"
+    print(f"{r['rows']:,.0f} rows since {r['since']}, as of {r['as_of']}; in = arrived within {r['horizon']} days of the event"
+          + (f" ({r['later']:,.0f} came later and are not counted)" if r["later"] else ""))
+    if r["waits"]:
+        print(f"  half arrived within {r['waits'][0.5]} days, 90% within {r['waits'][0.9]}, 95% within {r['waits'][0.95]}")
+    for why, k in {**left, "an event after the last arrival": r["future"], "an arrival after that day": r["after"]}.items():
+        if k:
+            print(f"  left out {k:,.0f}: {why}")
+    newest = r["periods"][-1]
+    head = [a.by, "seen", f"at {newest['age_days']} days", "share in", "expected", "range"]
+    rows = [[name(p["period"]), num0(p["seen"]), num0(p["same_age"]), "-" if p["share_in"] is None else f"{p['share_in']:.1%}",
+             num0(p["expected"]), "-" if p["low"] is None else f"{p['low']:,.0f} to {p['high']:,.0f}"] for p in r["periods"]]
+    wide = [max(len(x[i]) for x in [head, *rows]) for i in range(6)]
+    for x in [head, *rows]:
+        print("  " + "  ".join(v.ljust(w) if i in (0, 5) else v.rjust(w) for i, (v, w) in enumerate(zip(x, wide))).rstrip())
+    if r["so_far"]:
+        s = r["so_far"]
+        print(f"  {name(s['period']).ljust(wide[0])}  {num0(s['seen']).rjust(wide[1])}  ({s['days']} of {s['of']} days so far, not judged)")
+    if len(r["periods"]) > 1 and r["periods"][-2]["seen"] and r["periods"][-2]["same_age"]:
+        last = r["periods"][-2]
+        bare, fair = newest["seen"] / last["seen"] - 1, newest["seen"] / last["same_age"] - 1
+        way = lambda x: f"{abs(x):.1%} {'below' if x < 0 else 'above'}"
+        print(f"  {name(newest['period'])} is {way(bare)} {name(last['period'])} as the file stands, {way(fair)} it at the same age")
+    print(f"  a {a.by} is {a.enough:.0%} in about {r['days_to_enough']} days after it ends")
+    if r["tests"]:
+        print(f"  tried on {r['tests']} earlier {a.by}s at this age: expected missed by {r['miss']:.1%} (median) and "
+              f"{r['worst']:.1%} (worst); the bare count was {r['short']:.1%} short")
+    for w in r["warnings"]:
+        print(f"  warn {w}")
+    return 0 if r["in"] else 1
 
 
 def ranks(xs: list[float]) -> list[float]:
@@ -2452,6 +2756,67 @@ def conformal_q(scores, alpha):
     return sorted(scores)[k - 1]
 
 
+def rolling_q(cal, new, alpha, window=0, min_group=100, lag=60, gamma=0.0):
+    """Half-width for each new row from the scores its own group had published by then (doi 10.2139/ssrn.7460013).
+
+    cal and new hold (date or None, group, score or None). Undated rows use all of cal. Dated ones are
+    recalibrated each month on rows (new ones included) at least `lag` days older than the month, the latest
+    `window` per group plus any others dated the same day as the oldest of them. A group under min_group rows borrows the overall scores. gamma > 0 is adaptive conformal
+    inference: a group whose published months missed too often gets a stricter level, and the reverse.
+    Returns (one width per new row, the groups that borrowed)."""
+    pool = {}
+    for d, g, s in list(cal) + [r for r in new if r[0] is not None]:
+        if s is not None:
+            for key in {("g", g), ("all",)}:
+                pool.setdefault(key, []).append((d or date.min, s))
+    for v in pool.values():
+        v.sort()
+    months = {}
+    for i, r in enumerate(new):
+        months.setdefault(r[0].replace(day=1) if r[0] else None, []).append(i)
+    out, borrowed, level, sent, prev = [None] * len(new), set(), {}, {}, date.min
+    for m in sorted(months, key=lambda x: x or date.min):
+        cut = date.fromordinal(max(1, m.toordinal() - lag)) if m else None
+        def scores(key):
+            v = pool.get(key, [])
+            v = v[:bisect.bisect_left(v, (cut,))] if cut else v
+            start = max(0, len(v) - window) if window else 0
+            if start:  # rows sharing the oldest date all count: any cut among them would depend on score or file order
+                start = bisect.bisect_left(v, (v[start][0],))
+            return [s for _, s in v[start:]]
+        if gamma and cut:
+            for g, seen in sent.items():
+                miss = [x for d, x in seen if prev <= d < cut]
+                if len(miss) >= 20:
+                    lv = level.get(g, alpha) + gamma * (alpha - sum(miss) / len(miss))
+                    level[g] = min(max(lv, 0.001), 0.5)
+            prev = cut
+        width = {}
+        for i in months[m]:
+            d, g, s = new[i]
+            if g not in width:
+                x = scores(("g", g))
+                if len(x) < min_group:
+                    x = scores(("all",))
+                    borrowed.add(g)
+                q = conformal_q(x, alpha)
+                if gamma and x and not math.isinf(q):
+                    # a stricter level than the rows can carry stops at the largest score, never at infinity
+                    q = sorted(x)[min(max(math.ceil((len(x) + 1) * (1 - level.get(g, alpha))), 1), len(x)) - 1]
+                width[g] = q
+            out[i] = width[g]
+            if s is not None and d and not math.isinf(width[g]):
+                sent.setdefault(g, []).append((d, s > width[g]))
+    return out, borrowed
+
+
+def _day(v):
+    try:
+        return date.fromisoformat(str(v or "").strip()[:10])
+    except ValueError:
+        return None
+
+
 def cmd_conformal(a) -> int:
     if not 0 < a.alpha < 1:
         raise ValueError("--alpha must be between 0 and 1")
@@ -2459,6 +2824,17 @@ def cmd_conformal(a) -> int:
         raise ValueError("--lo and --hi go together (conformalized quantile regression)")
     if not (a.pred or a.lo):
         raise ValueError("give --pred, or --lo and --hi")
+    local = a.per_group or a.date
+    if local and (a.lat or a.lon):
+        raise ValueError("--per-group and --date do not combine with --lat/--lon")
+    if local and not a.new:
+        raise ValueError("--per-group and --date need --new")
+    if a.per_group and not a.by:
+        raise ValueError("--per-group needs --by")
+    if a.feedback and not a.date:
+        raise ValueError("--feedback needs --date")
+    if a.window < 1 or a.min_group < 1 or not 0 <= a.lag <= 36500 or not 0 <= a.feedback <= 1:
+        raise ValueError("--window and --min-group must be 1 or more, --lag 0 to 36500 days, --feedback 0 to 1")
     tf = (lambda v: math.log(v)) if a.relative else (lambda v: v)
     def pred_of(r):
         if a.lo:
@@ -2476,7 +2852,13 @@ def cmd_conformal(a) -> int:
     if a.lat:
         ls = [num(r.get(a.lat)) for r in cal if num(r.get(a.lat)) is not None]
         lat0 = sum(ls) / len(ls) if ls else 0.0
-    sc, sxy = [], []
+    def score(y, p):
+        # CQR score (arXiv:1905.03222): signed distance outside [lo, hi]; plain |y - p| when lo == hi.
+        return max(tf(p[0]) - tf(y), tf(y) - tf(p[1])) if a.lo else abs(tf(y) - tf(p[0]))
+    def dated(r, s):
+        d = _day(r.get(a.date)) if a.date else None
+        return None if a.date and d is None else (d, r.get(a.by, "") if a.per_group else "all", s)
+    sc, sxy, past = [], [], []
     for r in cal:
         y, p = num(r.get(a.target)), pred_of(r)
         if y is None or p is None or (a.lat and xy(r) is None):
@@ -2485,8 +2867,8 @@ def cmd_conformal(a) -> int:
             sxy.append(xy(r))
         if a.relative and (y <= 0 or p[0] <= 0):
             raise ValueError("--relative needs positive target and prediction")
-        # CQR score (arXiv:1905.03222): signed distance outside [lo, hi]; plain |y - p| when lo == hi.
-        sc.append(max(tf(p[0]) - tf(y), tf(y) - tf(p[1])) if a.lo else abs(tf(y) - tf(p[0])))
+        sc.append(score(y, p))
+        past.append(dated(r, sc[-1]))
     if len(sc) < 2:
         raise ValueError("calibration file has fewer than 2 usable rows")
     q = conformal_q(sc, a.alpha)
@@ -2513,9 +2895,30 @@ def cmd_conformal(a) -> int:
         hits, tot, groups = 0, 0, {}
         out = []
         thin_eff = 0
-        for r in rows:
-            p = pred_of(r)
-            qq = None
+        widths, months = {}, {}
+        if local:
+            if a.date and not any(past):
+                raise ValueError(f"no calibration row has a date (YYYY-MM-DD) in column {a.date}")
+            ask, at = [], []
+            for i, r in enumerate(rows):
+                p, y = pred_of(r), num(r.get(a.target))
+                if a.relative and p is not None and (p[0] <= 0 or (y is not None and y <= 0)):
+                    raise ValueError("--relative needs positive target and prediction")
+                row = None if p is None else dated(r, None if y is None else score(y, p))
+                if row:
+                    ask.append(row); at.append(i)
+            qs, borrowed = rolling_q([x for x in past if x], ask, a.alpha, a.window if a.date else 0,
+                                     min(a.min_group, a.window) if a.date else a.min_group, a.lag, a.feedback)
+            if rows and not at:
+                raise ValueError("no row of --new has both a prediction and a date")
+            widths = {i: q_ for i, q_ in zip(at, qs) if not math.isinf(q_)}
+            res["per_group"], res["borrowed_groups"] = a.per_group, sorted(map(str, borrowed)) if a.per_group else []
+            res["rows_without_interval"] = len(rows) - len(widths)
+            if len(widths) < len(at):
+                res["warning"] = f"{len(at) - len(widths)} rows have too few earlier rows for alpha {a.alpha}: no interval"
+        for i, r in enumerate(rows):
+            p = pred_of(r) if not local or i in widths else None
+            qq = widths.get(i)
             if a.lat and p is not None:
                 pt = xy(r)
                 if pt is None:
@@ -2532,6 +2935,13 @@ def cmd_conformal(a) -> int:
                 hits += h; tot += 1
                 g = groups.setdefault(r.get(a.by, "") if a.by else "all", [0, 0])
                 g[0] += h; g[1] += 1
+                if a.date:
+                    g = months.setdefault(str(r[a.date]).strip()[:7], [0, 0])
+                    g[0] += h; g[1] += 1
+        months = {k: h / t for k, (h, t) in months.items() if t >= 20}
+        if months:
+            k = min(months, key=months.get)
+            res["worst_month"] = {"month": k, "coverage": months[k], "of": len(months)}
         if a.lat:
             res["spatial_bandwidth_km"] = a.bandwidth
             res["rows_thin_neighbourhood"] = thin_eff
@@ -2560,6 +2970,18 @@ def cmd_conformal(a) -> int:
                   " (half-width above is the global one)")
             if "warning_thin" in res:
                 print(f"  ! {res['warning_thin']}")
+        if local and a.new:
+            how = (["each group on its own rows"] if a.per_group else []) + ([
+                f"each month on the latest {a.window} rows at least {a.lag} days old"] if a.date else [])
+            print(f"  recalibrated: {', '.join(how)}; the half-width above is the plain one, not used")
+            if res["borrowed_groups"]:
+                print(f"  under {a.min_group} rows at some point, borrowed the overall width: "
+                      + ", ".join(res["borrowed_groups"][:10]))
+            if res["rows_without_interval"]:
+                print(f"  ! {res['rows_without_interval']} rows got no interval (no prediction, no date or too few earlier rows)")
+        if "worst_month" in res:
+            w = res["worst_month"]
+            print(f"  worst month {w['month']}: {w['coverage']:.1%} (of {w['of']} months with 20+ rows)")
         if "coverage" in res:
             print(f"  test coverage {res['coverage']:.1%} on {res['n_test']} rows")
             for k, g in res["by_group"].items():
@@ -2569,9 +2991,20 @@ def cmd_conformal(a) -> int:
     return 1 if under or "warning" in res else 0
 
 
+def _year_month(d):
+    """(year, month) of 2010-06-15, 2010/6, 20100615, 201006 or 2010 (month 1); the month is None when it does not read."""
+    m = re.match(r"(\d{4})(?:[-/. ](\d\d?)(?!\d)|(\d\d)(?:(?:\d\d)?(?!\d)|\d{4})|()$|\D|\d{3}(?!\d))", d)
+    if not m:
+        raise ValueError(f"date {d!r} does not read YYYY-MM-DD, YYYYMMDD or YYYY-MM")
+    month = 1 if m[4] == "" else int(m[2] or m[3] or 0)
+    return int(m[1]), month if 1 <= month <= 12 else None
+
+
 def _period(d, by):
-    y, m = int(d[:4]), int(d[5:7]) if len(d) >= 7 else 1
-    return f"{y}" if by == "year" else f"{y}-Q{(m - 1) // 3 + 1}" if by == "quarter" else f"{y}-{m:02d}"
+    y, m = _year_month(d)
+    if by != "year" and m is None:
+        raise ValueError(f"date {d!r} has no month from 1 to 12; --by-period year needs only the year")
+    return f"{y:04d}" if by == "year" else f"{y:04d}-Q{(m - 1) // 3 + 1}" if by == "quarter" else f"{y:04d}-{m:02d}"
 
 
 def _solve(A, b):
@@ -2611,23 +3044,30 @@ def _inverse(A):
     return [row[n:] for row in M]
 
 
-def repeat_index(sales, by="quarter", weighted=False):
-    """Repeat-sales index (Bailey-Muth-Nourse; Case-Shiller interval weights with weighted=True).
-    sales: (id, ISO date, price). Each home's consecutive sales in different periods make one pair.
-    change_se is the standard error of each log change; noise_share is the part of the changes' variance that is that error."""
-    homes = {}
+def _sale_pairs(sales, by):
+    """(homes, pairs, the home of each pair): each home's consecutive sales in different periods make one pair,
+    (first period, second period, log change, years between)."""
+    homes, pairs, ids = {}, [], []
     for hid, d, pr in sales:
-        if hid not in (None, "") and d and pr and pr > 0:
+        if hid not in (None, "") and d and pr and 0 < pr < math.inf:
             homes.setdefault(hid, []).append((d, pr))
-    pairs = []
-    for v in homes.values():
+    for hid, v in homes.items():
         v.sort()
         for (d1, p1), (d2, p2) in zip(v, v[1:]):
             t1, t2 = _period(d1, by), _period(d2, by)
             if t1 != t2:
-                ym = [int(d[:4]) * 12 + (int(d[5:7]) if len(d) >= 7 else 1) for d in (d1, d2)]
+                ym = [y * 12 + (m or 1) for y, m in map(_year_month, (d1, d2))]
                 gap = (ym[1] - ym[0]) / 12
                 pairs.append((t1, t2, math.log(p2 / p1), max(gap, 0.0)))
+                ids.append(hid)
+    return homes, pairs, ids
+
+
+def repeat_index(sales, by="quarter", weighted=False):
+    """Repeat-sales index (Bailey-Muth-Nourse; Case-Shiller interval weights with weighted=True).
+    sales: (id, ISO date, price). Each home's consecutive sales in different periods make one pair.
+    change_se is the standard error of each log change; noise_share is the part of the changes' variance that is that error."""
+    homes, pairs, _ = _sale_pairs(sales, by)
     periods = sorted({t for p in pairs for t in p[:2]})
     out = {"pairs": len(pairs), "homes": len(homes), "periods": periods}
     if len(periods) < 2:
@@ -2690,10 +3130,216 @@ def repeat_index(sales, by="quarter", weighted=False):
     return out
 
 
+def area_index(sales, area_of, where, by="quarter", min_half=40, weights=None):
+    """Repeat-sales index per area, and a total that weighs the areas by `weights` instead of by how often they trade
+    (Contat and Larson 2024, repeat-sales aggregation index). For each step between two periods, an area touched by fewer
+    than min_half pairs in either one joins its nearest area until the group has enough; an area without coordinates, or
+    whose group still has no link between the two periods, takes the whole market. The errors cover the luck of which homes
+    sold, not what joining unlike areas does. area_of: home -> area; where: area ->
+    (lat, lon); weights: area -> size."""
+    _, pairs, ids = _sale_pairs(sales, by)
+    periods = sorted({t for p in pairs for t in p[:2]})
+    names = sorted(set(area_of.values()))
+    out = {"pairs": len(pairs), "periods": periods, "areas": {}}
+    if len(periods) < 2:
+        return out
+    cells = {a: {} for a in names}  # per area: (first period, second period) -> pairs, sum and sum of squares of log changes
+    half = {a: dict.fromkeys(periods, 0) for a in names}
+    for (t1, t2, y, _), hid in zip(pairs, ids):
+        a = area_of.get(hid)
+        if a is None:
+            continue
+        c = cells[a].setdefault((t1, t2), [0, 0.0, 0.0])
+        c[0] += 1; c[1] += y; c[2] += y * y
+        half[a][t1] += 1; half[a][t2] += 1
+    lat0 = statistics.fmean([p[0] for p in where.values()]) if where else 0.0
+    xy = {a: _km_xy(*where[a], lat0) for a in names if a in where}
+    fits = {}
+
+    def fit(group):
+        """Levels and their covariance for one group of areas; each linked set of periods has its own base."""
+        if group in fits:
+            return fits[group]
+        cell = {}
+        for a in group:
+            for k, (n, s, q) in cells[a].items():
+                c = cell.setdefault(k, [0, 0.0, 0.0])
+                c[0] += n; c[1] += s; c[2] += q
+        root = {t: t for k in cell for t in k}
+
+        def top(t):
+            while root[t] != t:
+                t = root[t]
+            return t
+        for t1, t2 in cell:
+            root[max(top(t1), top(t2))] = min(top(t1), top(t2))
+        free = sorted(t for t in root if top(t) != t)
+        at = {t: i for i, t in enumerate(free)}
+        A, b = [[0.0] * len(free) for _ in free], [0.0] * len(free)
+        for (t1, t2), (n, s, _) in cell.items():
+            i, j = at.get(t1), at.get(t2)
+            if i is not None:
+                A[i][i] += n; b[i] -= s
+            if j is not None:
+                A[j][j] += n; b[j] += s
+            if i is not None and j is not None:
+                A[i][j] -= n; A[j][i] -= n
+        inv = _inverse(A) or []
+        beta = [sum(x * v for x, v in zip(row, b)) for row in inv]
+        spare = sum(c[0] for c in cell.values()) - len(free)
+        left = sum(c[2] for c in cell.values()) - sum(x * v for x, v in zip(beta, b))
+        fits[group] = ({t: top(t) for t in root}, at, beta, inv, max(left, 0.0) / spare if spare > 0 else None)
+        return fits[group]
+
+    def step(group, t0, t1):
+        """(log change, its variance per unit of residual variance, the residual variance) between two periods, or None
+        when no chain of pairs links them."""
+        base, at, beta, inv, s2 = fit(group)
+        if t0 not in base or base.get(t1) != base[t0]:
+            return None
+        i, j = at.get(t0), at.get(t1)
+        cov = lambda p, q: inv[p][q] if p is not None and q is not None else 0.0
+        change = (beta[j] if j is not None else 0.0) - (beta[i] if i is not None else 0.0)
+        return change, max(cov(i, i) + cov(j, j) - 2 * cov(i, j), 0.0), s2
+
+    market = frozenset(names)
+    level = {a: [0.0] for a in names}
+    share = {a: weights.get(a, 0.0) for a in names} if weights else {}
+    whole = sum(share.values())
+    total, total_se, groups, thin, joined = [0.0], {}, {}, [], dict.fromkeys(names, 0)
+    for t0, t1 in zip(periods, periods[1:]):
+        size = lambda g: min(sum(half[a][t0] for a in g), sum(half[a][t1] for a in g))
+        ok = lambda g: size(g) >= min_half and step(g, t0, t1) is not None
+        live = {frozenset([a]): xy[a] for a in xy}
+        small = {g for g in live if not ok(g)}
+        while small and len(live) > 1:
+            g = min(small, key=lambda s: (size(s), sorted(s)))
+            x, y = live.pop(g)
+            near = min(live, key=lambda o: ((live[o][0] - x) ** 2 + (live[o][1] - y) ** 2, sorted(o)))
+            nx, ny = live.pop(near)
+            small -= {g, near}
+            new = g | near
+            live[new] = ((x * len(g) + nx * len(near)) / len(new), (y * len(g) + ny * len(near)) / len(new))
+            if not ok(new):
+                small.add(new)
+        mine = {a: g for g in live if g not in small for a in g}
+        mine.update({a: g for a in names if a not in mine for g in [frozenset([a])] if ok(g)})
+        use = {}
+        for a in names:
+            g = mine.get(a, market)
+            use.setdefault(g, []).append(a)
+            joined[a] += g != frozenset([a])
+        if market in use and size(market) < min_half:
+            thin.append(t1)
+        moves = {g: step(g, t0, t1) for g in use}
+        if None in moves.values():
+            out["error"] = f"no chain of repeat sales links {t0} and {t1}"
+            return out
+        for g, members in use.items():
+            for a in members:
+                level[a].append(level[a][-1] + moves[g][0])
+        groups[t1] = len(use)
+        if whole:
+            part = {g: sum(share[a] for a in m) / whole for g, m in use.items()}
+            total.append(total[-1] + sum(part[g] * moves[g][0] for g in use))
+            total_se[t1] = None
+            if all(moves[g][2] is not None for g in use):
+                var = sum(part[g] ** 2 * moves[g][1] * moves[g][2] for g in use)
+                if market in use:  # it holds the other groups' pairs too: least squares on a part and on the whole covary by
+                    # the whole's variance, here with the part's own residual variance
+                    var += 2 * part[market] * moves[market][1] * sum(part[g] * moves[g][2] for g in use if g != market)
+                total_se[t1] = math.sqrt(var)
+    show = lambda v: {t: 100 * math.exp(x) for t, x in zip(periods, v)}
+    out["areas"] = {a: {"index": show(level[a]), "pairs": sum(c[0] for c in cells[a].values()), "steps_shared": joined[a],
+                        **({"weight": share[a] / whole} if whole else {})} for a in names}
+    out.update(groups=groups, thin=thin)
+    if whole:
+        out.update(total=show(total), total_se=total_se)
+    return out
+
+
+def _repeat_by_area(a, rows, sales) -> int:
+    """`repeat --by`: an index per area, and with --weights a total that weighs areas by size."""
+    for c in [a.by] + [c for c in (a.lat, a.lon) if c]:
+        if rows and not any(c in row for row in rows):  # a JSON row may leave an empty column out
+            raise ValueError(f"no column {c!r} in {a.file}")
+    if a.weighted or bool(a.lat) != bool(a.lon) or a.min_half < 1:
+        raise ValueError("--by takes no --weighted, needs --lat and --lon together, and --min-half of 1 or more")
+    area_of, spots, blank = {}, {}, 0
+    for row, (hid, d, pr) in sorted(zip(rows, sales), key=lambda x: x[1][1]):  # the latest sale names a home's area
+        area = str(row.get(a.by) or "").strip()
+        if not (area and d and pr and 0 < pr < math.inf and hid not in (None, "")):
+            blank += not area
+            continue
+        area_of[hid] = area
+        lat, lon = (num(row.get(a.lat)), num(row.get(a.lon))) if a.lat else (None, None)
+        if lat is not None and lon is not None and abs(lat) <= 90 and abs(lon) <= 180 and (lat or lon):
+            spots.setdefault(area, []).append((lat, lon))
+    where = {k: tuple(statistics.median(x) for x in zip(*v)) for k, v in spots.items()}
+    weights = None
+    if a.weights:
+        weights = {}
+        for row in load(a.weights):
+            k, w = str(row.get(a.by) or "").strip(), num(row.get(a.weight_col))
+            if not k or w is None or not math.isfinite(w) or w < 0 or k in weights:
+                raise ValueError(f"{a.weights}: each row needs one {a.by!r} not listed before and a {a.weight_col!r} of 0 or more; got {k!r}, {row.get(a.weight_col)!r}")
+            weights[k] = w
+        if not any(weights.get(k) for k in area_of.values()):
+            raise ValueError(f"{a.weights}: no area with a size above 0 is in {a.file}")
+    r = area_index(sales, area_of, where, a.by_period, a.min_half, weights)
+    if len(r["periods"]) < 2:
+        r["error"] = "no home sold in two different periods"
+    r["rows_without_area"] = blank
+    if weights:
+        r["pooled"] = repeat_index(sales, a.by_period).get("index")
+        r["weight_not_covered"] = sum(w for k, w in weights.items() if k not in r["areas"]) / sum(weights.values())
+        r["areas_without_weight"] = [k for k in r["areas"] if k not in weights]
+    bad = bool(r.get("thin") or r.get("weight_not_covered", 0) > 0.05)
+    if a.out and "error" not in r:
+        write_rows(a.out, [{a.by: k, "period": t, "index": round(x, 3)} for k, v in r["areas"].items() for t, x in v["index"].items()])
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 2 if "error" in r else int(bad)
+    if "error" in r:
+        print(f"{r['pairs']} repeat-sale pairs\n  ! {r['error']}")
+        return 2
+    print(f"{r['pairs']} repeat-sale pairs, {len(r['areas'])} areas, {len(r['periods'])} periods (a step needs {a.min_half} pairs"
+          f" at both ends; thinner areas join {'the nearest' if where else 'the whole market: give --lat and --lon to join the nearest'})")
+    if weights:
+        print("  period, index by size, change (se: its standard error), index by sales (all pairs pooled), groups used")
+        last = None
+        for t, v in r["total"].items():
+            se = r["total_se"].get(t)
+            step = f"{v / last - 1:+8.1%} (se {'n/a' if se is None else f'{se:.1%}'})  " if last else " " * 20
+            print(f"  {t}  {v:8.1f}{step}{r['pooled'][t]:8.1f}  {r['groups'].get(t, '')}{'  ! thin' if t in r['thin'] else ''}")
+            last = v
+    steps = len(r["periods"]) - 1
+    order = sorted(r["areas"].items(), key=lambda kv: -kv[1]["index"][r["periods"][-1]])
+    print(f"  area, index in {r['periods'][-1]} ({r['periods'][0]} = 100), own pairs, steps of {steps} shared with other areas")
+    for i, (k, v) in enumerate(order):
+        if i < 10 or i >= len(order) - 10:
+            print(f"  {k}  {v['index'][r['periods'][-1]]:.1f}  {v['pairs']}  {v['steps_shared']}")
+        elif i == 10:
+            print(f"  ... {len(order) - 20} more (--out or --json)")
+    if blank:
+        print(f"  ! {blank} rows name no area")
+    if r.get("weight_not_covered"):
+        print(f"  ! {r['weight_not_covered']:.1%} of the total size lies in areas with no sale here")
+    if r.get("areas_without_weight"):
+        print(f"  ! {len(r['areas_without_weight'])} areas have no size and count for nothing in the total")
+    if r["thin"]:
+        print(f"  ! under {a.min_half} pairs in the whole market: {', '.join(r['thin'])}")
+    return int(bad)
+
+
 def cmd_repeat(a) -> int:
     rows = load(a.file)
-    r = repeat_index([(row.get(a.id), (row.get(a.date) or "").strip(), num(row.get(a.price))) for row in rows],
-                     a.by_period, a.weighted)
+    sales = [(row.get(a.id), str(row.get(a.date) or "").strip(), num(row.get(a.price))) for row in rows]
+    if a.by:
+        return _repeat_by_area(a, rows, sales)
+    if a.lat or a.lon or a.weights or a.out:
+        raise ValueError("--lat, --lon, --weights and --out go with --by AREA")
+    r = repeat_index(sales, a.by_period, a.weighted)
     thin = [t for t, c in r.get("pairs_touching", {}).items() if c < a.min_pairs]
     r["thin"] = thin
     if a.json:
@@ -3337,6 +3983,164 @@ def cmd_survival(a) -> int:
     return 0
 
 
+def season_pair(y, at, h, per, base=None):
+    """The h counts from `at`, and the same season before `base` (default `at`), whole years back until that
+    older window ends by then. None when there is no such season or a period is unknown (None in y)."""
+    base = at if base is None else base
+    back = per * max(1, math.ceil((at + h - base) / per))
+    new, old = y[at:at + h], y[max(at - back, 0):max(at - back + h, 0)]
+    return None if at < back or at + h > len(y) or None in new or None in old else (sum(new), sum(old))
+
+
+def shift(y, post, h, per, pre=None, news=None):
+    """Change in counts at an event. y: counts per period, None where unknown; post: first period after it; pre: end of the periods
+    before it (the event's own, mixed period is skipped); news: first period touched by an announcement.
+    The effect is the season ratio against the median of the same ratio at every date whose window ended before
+    the event or the news. share: how many of those dates moved at least as far, the event counted among them."""
+    clean = min(post if pre is None else pre, post if news is None else news)
+    lead = post - clean  # earlier dates get the same distance between yardstick and window
+    def log_ratio(p):  # a fall to nothing is a change like any other; under 30 before it, no ratio means much
+        return math.log(max(p[0], 0.5) / p[1]) if p and p[1] >= 30 else None
+    now = season_pair(y, post, h, per, clean)
+    d = log_ratio(now)
+    past = [r for k in range(lead, clean - h + 1) for r in [log_ratio(season_pair(y, k, h, per, k - lead))] if r is not None]
+    out = {"window": h, "earlier_dates": len(past), "history": len(past) / h}
+    if d is None:
+        raise ValueError(f"only {now[1]:g} rows in the same season before the event, 30 needed" if now else
+                         "no complete season before the event to compare with")
+    out["after"], out["season_before"], out["ratio"] = now[0], now[1], now[0] / now[1]
+    if past:
+        mid, s = statistics.median(past), sorted(past)
+        cut = int(0.05 * len(s))
+        out.update(usual=math.exp(mid), usual_range=[math.exp(s[cut]), math.exp(s[-1 - cut])], effect=math.exp(d - mid),
+                   share=(1 + sum(abs(r - mid) >= abs(d - mid) for r in past)) / (1 + len(past)))
+    if len(past) < 20 or out["history"] < 8:
+        out["verdict"] = "too little history"
+    else:
+        out["verdict"] = "change" if out["share"] <= 0.05 else "no change shown"
+    return out
+
+
+def odd_periods(stamps, history, compared, begin, totals):
+    """Periods whose rows look unlike the others, the compared ones first: more or fewer rows (totals only, as in a
+    file of rows that is the count itself), a longer stretch of days without one, or a date with more rows than nearly
+    every other date (a revised total beside the old one). stamps: period -> its dates."""
+    def look(i):
+        days = sorted(d.toordinal() for d in stamps[i])
+        edges = [begin(i).toordinal() - 1, *days, begin(i + 1).toordinal()]
+        return len(days) if totals else 0, max(b - a for a, b in zip(edges, edges[1:]))
+    looks = {i: look(i) for i in [*history, *compared] if i in stamps}
+    def usual(ii, aside):  # fewest rows, most rows, longest stretch, with the rarest few set aside
+        n, gap = (sorted(x) for x in zip(*(looks[i] for i in ii)))
+        k = int(aside * len(n))
+        return n[k], n[-1 - k], gap[-1 - k]
+    odd, past = [], [i for i in history if i in looks]
+    if past:  # judged among themselves, so with room: twice the stretch, half the rows or half as many again
+        lo, hi, gap = usual(past, 0.05)
+        odd = [i for i in past if not (lo / 2 <= looks[i][0] <= 1.5 * hi and looks[i][1] <= 2 * gap)]
+    before = [i for i in past if i < compared[0] and i not in odd]
+    if before:  # a rare hole long ago is not the usual; a yearly holiday week is
+        lo, hi, gap = usual(before, 0.015)
+        odd = [i for i in compared if i not in looks or not (lo <= looks[i][0] <= hi and looks[i][1] <= gap)] + odd
+    each = {i: Counter(ds) for i, ds in stamps.items()} if totals else {}
+    n = sorted(v for c in each.values() for v in c.values())
+    if n and n[-1 - int(0.015 * len(n))] == n[len(n) // 2]:  # else the number of rows a date has varies by itself
+        odd += [i for i in [*compared, *past] if i in each and max(each[i].values()) > n[len(n) // 2]]
+    return sorted(set(odd), key=lambda i: (i not in compared, i))
+
+
+def cmd_shift(a) -> int:
+    def day(v, what):
+        try:
+            return date.fromisoformat(v)
+        except ValueError:
+            raise ValueError(f"{what} must be a date, YYYY-MM-DD, not {v!r}") from None
+    ev = day(a.event, "--event")
+    news = day(a.announced, "--announced") if a.announced else None
+    start, until = (day(v, w) if v else None for v, w in ((a.start, "--from"), (a.until, "--until")))
+    if news and news > ev:
+        raise ValueError("--announced must not be after --event")
+    if a.window < 0:
+        raise ValueError("--window must be 1 or more")
+    month = a.every == "month"
+    per = 12 if month else 52  # weeks are counted from the event, and 52 of them keep the weekday
+    at = (lambda d: d.year * 12 + d.month - 1) if month else (lambda d: (d - ev).days // 7)
+    begin = ((lambda i: date(i // 12, i % 12 + 1, 1)) if month else (lambda i: date.fromordinal(ev.toordinal() + 7 * i)))
+    tot, stamps, bad, seen, skipped, newest, oldest = {}, {}, set(), set(), 0, None, None
+    for r in load(a.file):
+        v = str(r.get(a.date) or "").strip()[:10]
+        n = num(r.get(a.count)) if a.count else 1
+        try:
+            d = date.fromisoformat(v + "-01" if month and len(v) == 7 else v)
+        except ValueError:
+            d = None
+        if d is None or n is None or not 0 <= n < 1e15:
+            skipped += 1
+            bad |= {at(d)} if d else set()
+        elif not (start and d < start or until and d > until):
+            tot[at(d)] = tot.get(at(d), 0) + n
+            stamps.setdefault(at(d), []).append(d)
+            if a.count:
+                k = tuple(map(str, r.values()))
+                bad |= {at(d)} if k in seen else set()  # the same total twice
+                seen.add(k)
+            newest, oldest = max(newest or d, d), min(oldest or d, d)
+    if not tot:
+        raise ValueError(f"no usable rows: check --date {a.date}" + (f" and --count {a.count}" if a.count else ""))
+    # The first and newest periods may be cut off, so they go, unless --from or --until says that they are whole.
+    first, last = min(tot) + 1, max(tot) - 1
+    if start and begin(at(start)) == start and at(start) == min(tot):
+        first -= 1
+    if until and until < date.max:
+        last = at(date.fromordinal(until.toordinal() + 1)) - 1
+    if last - first > 200 * per:
+        raise ValueError(f"the dates run from {oldest} to {until or newest}: a wrong year? give --from or --until")
+    y = [tot.get(i, 0) if a.as_is or i in tot and i not in bad else None for i in range(first, last + 1)]
+    mixed = month and ev.day > 1
+    pre, post = at(ev) - first, at(ev) - first + mixed
+    h = min(len(y) - post, a.window or per)
+    if pre < 1 or h < 1:
+        raise ValueError(f"no full {a.every} on both sides of {ev}: the complete periods end before or start after it"
+                         " (the newest one is left out unless --until says it is whole)")
+    lead = post - min(pre, at(news) - first if news else pre)
+    back = per * max(1, math.ceil((h + lead) / per))
+    compared = [*range(max(post - back, 0), max(post - back + h, 0)), *range(post, post + h)]
+    name = lambda ii: ", ".join(str(begin(first + i)) for i in ii[:5]) + (", ..." if len(ii) > 5 else "")
+    holes = [i for i in compared if y[i] is None]
+    if holes:
+        raise ValueError(f"{len(holes)} of the {a.every}s to compare have no row, an unreadable total or the same row twice"
+                         f" ({a.every} of {name(holes)}): repair the file, choose another --window, or say --as-is if the file is right")
+    odd = [i - first for i in odd_periods(stamps, [first + i for i in range(post - lead) if i not in compared],
+                                            [first + i for i in compared], begin, bool(a.count))]
+    r = shift(y, post, h, per, pre, post - lead if news else None)
+    r.update(event=str(ev), every=a.every, skipped=skipped, first_row=str(oldest), newest_row=str(newest),
+             judged_from=str(begin(first)), judged_to=str(date.fromordinal(begin(last + 1).toordinal() - 1)),
+             left_out=y.count(None), check_file=[str(begin(first + i)) for i in odd])
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 0 if r["verdict"] == "no change shown" else 1
+    print(f"{h} {a.every}{'s' if h > 1 else ''} after {ev}: {r['after']:,.0f} rows, {r['season_before']:,.0f} in the same season before"
+          f" ({r['ratio'] - 1:+.1%})" + (f"; the {a.every} of the event is left out" if mixed else ""))
+    if r["earlier_dates"]:
+        print(f"  the same comparison at {r['earlier_dates']} earlier dates: usually {r['usual'] - 1:+.1%}, nine in ten from"
+              f" {r['usual_range'][0] - 1:+.1%} to {r['usual_range'][1] - 1:+.1%}")
+        print(f"  against the usual: {r['effect'] - 1:+.1%}; {r['share']:.0%} of dates moved this far or further")
+    print(f"  judged on whole {a.every}s, {r['judged_from']} to {r['judged_to']}"
+          + (f"; only {h} of the {a.window} asked for are there" if h < a.window else ""))
+    for n, what in ((skipped, "rows skipped: no date or no usable count"),
+                    (r["left_out"], f"other {a.every}s without a row, with an unreadable total or the same row twice are left out (--as-is keeps them)")):
+        if n:
+            print(f"  ! {n} {what}")
+    if odd:
+        print(f"  ! check the file, the verdict may come from it: {a.every} of {name(odd)} has more or fewer rows (in all or"
+              " on one date), or a longer stretch of days without one, than is usual")
+    print({"change": "change: more than the usual swings, whatever the cause; anything else that happened then would look the same",
+           "no change shown": "no change shown: ordinary dates move this much too; not proof of no effect",
+           "too little history": f"too little history: {r['history']:.1f} windows of earlier dates, 8 needed"
+                                 " (more years, or a shorter --window)"}[r["verdict"]])
+    return 0 if r["verdict"] == "no change shown" else 1
+
+
 def qreg_line(x, y, tau, it=100):
     """Quantile regression of y on one x by iteratively reweighted least squares; returns (intercept, slope)."""
     X = [[1.0, v] for v in x]
@@ -3418,6 +4222,18 @@ def _index_con(db: str) -> sqlite3.Connection:
     if not Path(db).is_file():
         raise ValueError(f"{db} not found; run `dw.py index build` first")
     return sqlite3.connect(db)
+
+
+def first_runs(db: str):
+    """Every key of an `index build` file as it was in the first run that holds it, with the name of that run."""
+    con = _index_con(db)
+    try:
+        for data, run in con.execute("SELECT data, MIN(run) FROM rows GROUP BY key"):
+            yield {**json.loads(data), "run": run}
+    except sqlite3.DatabaseError:
+        raise ValueError(f"{db} is no file of `index build`, so --arrived COL is needed") from None
+    finally:
+        con.close()
 
 
 def index_new(db: str, since: str) -> dict:
@@ -3752,6 +4568,19 @@ def main(argv=None) -> int:
     t.add_argument("--time", required=True)
     t.add_argument("--key", help="series key column(s); checks each series apart")
     t.add_argument("--json", action="store_true")
+    la = sub.add_parser("late", help="how much of each recent day, week or month is in while rows still arrive")
+    la.add_argument("file")
+    la.add_argument("--event", required=True, help="column with the day it happened")
+    la.add_argument("--arrived", help="column with the day the row came in (created, recorded, first seen); leave it out "
+                    "when FILE comes from `index build`: the first run that holds a key counts")
+    la.add_argument("--by", choices=list(UNIT), default="month")
+    la.add_argument("--count", help="column with the number of rows per line, or an amount to add up")
+    la.add_argument("--as-of", help="look at the file as it stood on this day (default: the last arrival)")
+    la.add_argument("--since", help="learn only from what happened from this day on")
+    la.add_argument("--horizon", type=int, help="days after the event when a row counts as final (default: a third of the history, at most 365)")
+    la.add_argument("--enough", type=float, default=0.95, help="share of a period that is enough (default 0.95)")
+    la.add_argument("--show", type=int, default=6, help="finished periods to list")
+    la.add_argument("--json", action="store_true")
     o = sub.add_parser("corr", help="Pearson and Spearman pairs, for pruning predictors (not cause)")
     o.add_argument("file")
     o.add_argument("--cols", help="columns to test (default: all numeric)")
@@ -3857,6 +4686,15 @@ def main(argv=None) -> int:
     cf.add_argument("--alpha", type=float, default=0.1)
     cf.add_argument("--relative", action="store_true", help="multiplicative band from log residuals (prices)")
     cf.add_argument("--by", help="report coverage per group")
+    cf.add_argument("--per-group", action="store_true", help="give each --by group its own width, not only a check")
+    cf.add_argument("--min-group", type=int, default=100, help="a group with fewer rows uses the overall width")
+    cf.add_argument("--date", help="date column (YYYY-MM-DD): recalibrate every month on the latest known rows, "
+                    "those of --new included once their target is known")
+    cf.add_argument("--lag", type=int, default=60, help="with --date: days before a target becomes known")
+    cf.add_argument("--window", type=int, default=1000, help="with --date: latest rows used (per group); rows dated "
+                    "the same as the oldest of them all count, so month-dated files use whole months")
+    cf.add_argument("--feedback", type=float, default=0.0, help="with --date: tighten or loosen a group's level by "
+                    "this times its latest coverage error (adaptive conformal inference; 0.1 is a fair start)")
     cf.add_argument("--lat", help="with --lon: weight calibration rows by distance (spatial conformal)")
     cf.add_argument("--lon")
     cf.add_argument("--bandwidth", type=float, default=2.0, help="kernel bandwidth in km for --lat/--lon")
@@ -3870,6 +4708,13 @@ def main(argv=None) -> int:
     rs.add_argument("--by-period", choices=["month", "quarter", "year"], default="quarter")
     rs.add_argument("--weighted", action="store_true", help="Case-Shiller interval weights (long gaps count less)")
     rs.add_argument("--min-pairs", type=int, default=10, help="flag periods touched by fewer pairs")
+    rs.add_argument("--by", help="area column: one index per area, thin areas joined to the nearest")
+    rs.add_argument("--lat", help="with --by and --lon: coordinates, to find the nearest area")
+    rs.add_argument("--lon")
+    rs.add_argument("--weights", help="with --by: CSV of area and size (homes, value) for a total that weighs areas by size, not by sales")
+    rs.add_argument("--weight-col", default="weight", help="size column in --weights (default: weight)")
+    rs.add_argument("--min-half", type=int, default=40, help="with --by: pairs that must touch both periods of a step (default 40)")
+    rs.add_argument("--out", help="with --by: write area, period, index as CSV")
     rs.add_argument("--json", action="store_true")
     hd = sub.add_parser("hedonic", help="log-price regression: implicit attribute prices, pricing error, Moran's I")
     hd.add_argument("file")
@@ -3925,6 +4770,18 @@ def main(argv=None) -> int:
     sv.add_argument("--conf", type=float, default=0.95)
     sv.add_argument("--curve", action="store_true", help="print the step curve with bands")
     sv.add_argument("--json", action="store_true")
+    sf = sub.add_parser("shift", help="did the number of rows change at a date, beyond season and the usual swings")
+    sf.add_argument("file")
+    sf.add_argument("--date", required=True, help="date column, ISO (YYYY-MM-DD, or YYYY-MM with --every month)")
+    sf.add_argument("--event", required=True, help="the day it took effect, YYYY-MM-DD")
+    sf.add_argument("--announced", help="the day it became known, when earlier")
+    sf.add_argument("--count", help="column of totals to add up; default: each row counts one")
+    sf.add_argument("--every", choices=["month", "week"], default="month")
+    sf.add_argument("--window", type=int, default=0, help="months or weeks after the event to judge (default: all, up to a year)")
+    sf.add_argument("--from", dest="start", help="ignore rows before this day (bad or sparse early dates)")
+    sf.add_argument("--until", help="last day the file is complete for; default: the period of the newest row is left out")
+    sf.add_argument("--as-is", action="store_true", help="the file is right: no row means 0, repeated rows count, unreadable totals are skipped")
+    sf.add_argument("--json", action="store_true")
     ix = sub.add_parser("index", help="rebuildable sqlite index over many run folders: new --since, history, seen")
     ix.add_argument("action", choices=["build", "runs", "new", "history", "seen"])
     ix.add_argument("db", help="sqlite file (a cache: rebuilt, never migrated; keep it out of git)")
@@ -3961,13 +4818,13 @@ def main(argv=None) -> int:
         return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check,
                 "schema-diff": cmd_schema_diff,
                 "groups": cmd_groups, "join": cmd_join, "compare": cmd_compare,
-                "series": cmd_series, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
+                "series": cmd_series, "late": cmd_late, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "spar": cmd_spar, "normalize": cmd_normalize, "fd": cmd_fd,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
-                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "index": cmd_index, "find": cmd_find}[a.cmd](a)
-    except (OSError, ValueError, csv.Error, sqlite3.Error) as e:
+                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "shift": cmd_shift, "index": cmd_index, "find": cmd_find}[a.cmd](a)
+    except (OSError, ValueError, OverflowError, csv.Error, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 

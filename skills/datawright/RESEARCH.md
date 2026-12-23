@@ -60,6 +60,26 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261222-9 · 2026-12-22 · Rows that come in late: how much of a period is in
+- Summary: Late rows are normal in every feed. Reports that take the arrival time for the event time come out wrong, and a cutoff has to be chosen (Reis and Housley 2022, ch. 7). Streaming engines call it a watermark, a guess at how complete the input is (Akidau et al. 2015). Two other fields have worked on it for longer. Insurers carry claims from one age to the next with the growth of earlier years, the chain ladder (Mack 1993). Epidemiologists add the AIDS cases not reported yet, with delay rates taken backwards in time (Kalbfleisch and Lawless 1989; Lawless 1994).
+- Tried as replays that see only what had come in by then, on San Francisco police reports (1,093,117, incident against report day, 2018 to 2026) and OpenAlex articles (publication against creation day, 11 months). Ten days after a month ended, daily delay rates pooled over all events missed by 0.6% at the median in San Francisco and medians of the monthly growth by 0.5%. On OpenAlex the pooled rates missed by 9 to 13% and the medians by 2 to 3%: January holds the papers dated only to the year, and those come in all year long.
+- Six months of history beat 12 and 24, because delays drift. Steps that double beat steps of one period when the period is a day: a median over hundreds of small steps loses the slow tail (6% too low on average).
+- The arrivals of one load (83 million works on 2025-10-09) say nothing about delay, and a last day cut short makes the newest day look empty. Both are taken out by rule: a fifth of all rows on one day; under half the usual day.
+- Track: subject
+- Sources: Reis and Housley, Fundamentals of Data Engineering, 2022, ch. 5, 7 and 8; Mack 1993, https://doi.org/10.2143/AST.23.2.2005092; Kalbfleisch and Lawless 1989, https://doi.org/10.1080/01621459.1989.10478780; Lawless 1994, https://doi.org/10.2307/3315826.n1; Akidau et al. 2015, https://doi.org/10.14778/2824032.2824076; https://data.sf.gov/resource/wg3w-h783, https://data.cityofnewyork.us/resource/bnx9-e6tj, both read 2026-12-22
+- Magnitude: minor
+- Applied: C-20261222-6
+
+### R-20261222-3 · 2026-12-22 · Prediction intervals that hold in every segment and in a moving market
+<!-- harvestwright: ssrn-7460013 https://doi.org/10.2139/ssrn.7460013 tier - 2026-12-22 -->
+- Summary: Vochozka and Vrbka 2026 (preprint, not peer reviewed; read from the open replication deposit, SSRN itself refuses scripts) tested 16 calibration schemes on 8.8 million English and Welsh sales, 2013-26, nominal 90%, gradient boosting. One width from the year before covered 86.5%, and only 27% of the band x region x type groups fell within 2 points of target. The latest 50,000 published sales with a two-month lag gave 88.9% and 72%; per-group widths with feedback on realized coverage gave 89.7% and 91%, with the second-best interval score (1.043 against 1.066 for the fixed width; spatial weighting had 1.023 but covered 86.5%). Assuming sales are known at once overstates coverage by 0.6 points.
+- Rerun here on public sales with an old assessment as the prediction, target 90%, every run with `--relative` (a plain plus-or-minus band gives other figures). Connecticut 2020-24 (used to choose the defaults): fixed width 53.3%, per group 52.2%, per group and monthly 86.5%, with feedback 89.4%. Cook County IL 2021-24 (held out): 85.7%, 80.9%, 88.2%, 89.2%; largest gap of a price fifth 26.3, 11.7, 2.2, 1.4 points.
+- Limits: no finite-sample guarantee once rows drift, coverage is checked, not promised; the first months after a shock stay under target (worst month 73% in Cook County).
+- Track: methods
+- Sources: https://doi.org/10.2139/ssrn.7460013, https://doi.org/10.5281/zenodo.24050102 (CC-BY-4.0), https://data.ct.gov/d/5mzw-sjtu, https://datacatalog.cookcountyil.gov/d/wvhk-k5uv, https://datacatalog.cookcountyil.gov/d/uzyt-m557
+- Magnitude: medium
+- Applied: `conformal --per-group --date --feedback`
+
 ### R-20261216-1 · 2026-12-16 · Practice: expected answers as code, factoid scoring
 - harvestwright: 2609.16487 https://arxiv.org/abs/2609.16487 tier - 2026-12-16
 - Summary: Ground truth as code (arXiv:2609.16487, read 2026-12-16; harvest paper 2609.16487). Expected answers stored as functions run against live data, then an LLM judge compares atomic facts (precision, recall). Judge agreement with experts (MCC, 53 cases): 0.427 with code as reference, 0.331 with a written reference, -0.379 with none. One skill, same model as judge, no interval. Factoid scoring needs an LLM extractor, so datawright keeps it as a note; evergreen built `claims --run` from it.
@@ -128,6 +148,25 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Sources: Rey, Arribas-Bel and Wolf, Geographic Data Science with Python, 2023, ch. 7, 11 and 12; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv (sales), https://datacatalog.cookcountyil.gov/resource/x54s-btds (building facts), https://datacatalog.cookcountyil.gov/resource/pabr-t5kh (coordinates and codes), all read 2026-12-22
 - Magnitude: minor
 - Applied: C-20261222-3
+
+### R-20261222-4 · 2026-12-22 · Whether a count changed at a date
+<!-- harvestwright: 2502.03012 https://arxiv.org/abs/2502.03012 tier - 2026-12-22 -->
+- Summary: Hahn, Omerovic and Waltl (arXiv 2502.03012; Journal of Housing Economics 2026, doi 10.1016/j.jhe.2026.102166; the arXiv version was read) sort a shock by three questions: prices or quantities, at once or gradual, sellers or buyers first. The answer picks the data. Austrian deeds fell to 0.73 of their level after a lending rule and listings only to 0.91. Their count model is negative binomial with a yearly wave; announcement and enactment are separate periods; the count index is this quarter over the same quarter a year before. Deeds had been falling before the rule was announced, which the single before-and-after figure hides.
+- What we did not take: the model's own standard errors treat weeks as independent. On synthetic counts whose errors carry over (300 runs per case, no change planted) a season-and-trend count regression with overdispersion flagged 3 to 35%, and on Connecticut deeds 23 to 79% of the pretend dates of 2012 to 2019. An AR(1) correction left 10 to 57%. So `shift` uses their year-on-year ratio and takes the yardstick from the file: the same ratio at every earlier date.
+- Checked with every month as a pretend event, windows of 3, 6 and 12 months. Months flagged with nothing planted, `compare` on the 24 months before against `shift`: Cook County IL deeds 28 to 38% against 0 to 15%; Chicago crime reports 26 to 55% against 17 to 25%; Connecticut deeds (used while choosing the method) 28 to 43% against 0 to 1%. With a planted 30% drop `shift` caught 63 to 66%, 97 to 100% and 26 to 44%. The floor of 8 windows of history comes from synthetic runs, where 5 windows gave 11 to 15% false alarms and 9 windows 5 to 13%.
+- Track: subject
+- Sources: https://arxiv.org/abs/2502.03012; https://data.ct.gov/d/5mzw-sjtu, https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv and https://data.cityofchicago.org/d/ijzp-q8t2 (monthly counts, read 2026-12-22)
+- Magnitude: minor
+- Applied: `shift`
+
+### R-20261222-5 · 2026-12-22 · A city price index from its areas, weighted by what stands there
+- Summary: A pooled repeat-sales index weighs each area by its sales, so it drifts from the market it is meant to stand for whenever areas gain at different rates and trade at different rates; both must hold. Remedy: an index per area, then a weighted mean of the areas' changes with weights chosen for the question (homes, value, loans, people). For thin areas, at each step an area with fewer than 40 pairs touching either period joins the nearest one by centre until the group has enough, and its index uses all of the group's sales. The authors tried 25 and 100 with like results.
+- Checked on real sales, yearly, single homes, after the paper's three filters. Tuning, Connecticut 2007 to 2025, 169 towns weighted by homes: median error on held-out homes 0.0921 pooled, 0.0931 by area (no gain: towns moved together); after removing four in five homes in the slower half of towns the pooled index moved by 0.0103 on average, the total by size by 0.0034. Held out, Cook County IL 2007 to 2025, 846 neighbourhoods: 0.1767 against 0.1466, and 0.0254 against 0.0070.
+- Limits: a thin area far from any like it still joins its nearest, and the printed error does not cover that. In a made-up city where a whole side had 25 sales a year, that side joined the other and the total read 0.62 where the truth was 0.35 in logs; `--min-half 10` put it right. Joining neighbours is the smaller part of the gain: an own index for areas with 200 pairs or more, and the market's for the rest, gave about three quarters of it. The printed errors treat a home's pairs as independent, so with homes sold many times they covered the truth about 92% of the time instead of 95%, in the pooled index as well.
+- Track: subject
+- Sources: Contat and Larson, A flexible method of housing price index construction using repeat-sales aggregates, Real Estate Economics 2024, doi 10.1111/1540-6229.12474, read as FHFA Working Paper 21-01 (https://www.fhfa.gov/research/papers/wp2101); https://data.ct.gov/resource/5mzw-sjtu and 3udy-56vi; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv and nj4t-kc8j, all read 2026-12-22
+- Magnitude: minor
+- Applied: C-20261222-7
 
 ### R-20261222-6 · 2026-12-22 · A price index from sales and one assessment roll
 - Summary: The sale price appraisal ratio method divides each sale price by the home's assessed value from one roll and follows the typical ratio over time. It uses single sales, which a repeat-sales index throws away, and is not revised when later sales arrive. In the Netherlands it moved less from month to month than the repeat-sales index and showed less upward bias. It cannot see renovations, and it is only as good as the roll (de Haan and others 2009, sections 10 and 11; the Eurostat handbook, 7.29 to 7.34). Clapp and Giaccotto 1992 compared assessed values with repeat sales; that paper is closed and was not read, only what later work says of it.
