@@ -42,7 +42,7 @@
     },
     {
       "id": "action-1",
-      "kind": "action",
+      "kind": "action", "holdout": true,
       "prompt": "Diff old.csv and new.csv in this folder by the id column and save the result as diff.json",
       "expectations": [
         "dw.py diff was run with --key id",
