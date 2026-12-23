@@ -5,6 +5,7 @@
 # harvestwright: paper rosen-hedonic https://doi.org/10.1086/260169 (Rosen 1974; Kaplan-Meier survival and Wickham tidy wide-table check from papers round 3, item km-survival; Anselin and Bera 1998 Moran's I; Geltner 1993 unsmoothing; arXiv:2312.06531 spatial conformal; Quintos quantile equity; arXiv:2611.27009 Fair Property Tax debias weights, item fair-tax-debias) - 2026-12-12
 # harvestwright: paper lo-vei-ci https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf (IAAO 2026 Appendix E step 6, VEI confidence interval) - 2026-12-12
 # harvestwright: paper 1905.03222 https://arxiv.org/abs/1905.03222 (Romano, Patterson and Candes, Conformalized Quantile Regression) - 2026-12-12
+# harvestwright: paper fhfa-wp2101 https://www.fhfa.gov/research/papers/wp2101 (Contat and Larson 2024, repeat-sales aggregation index, repeat --by) tier - 2026-12-22
 # harvestwright: paper lo-repeat-sales https://www.jstor.org/stable/2283050 (Bailey, Muth and Nourse 1963; Case and Shiller 1987, repeat-sales index) - 2026-12-12
 # harvestwright: paper iaao-ratio-2013 https://www.iaao.org/media/standards/Standard_on_Ratio_Studies.pdf (IAAO Standard on Ratio Studies, 2026 edition) - 2026-12-12
 # harvestwright: paper 2107.07511 https://arxiv.org/abs/2107.07511 (Angelopoulos and Bates, A Gentle Introduction to Conformal Prediction) - 2026-12-12
@@ -2989,9 +2990,20 @@ def cmd_conformal(a) -> int:
     return 1 if under or "warning" in res else 0
 
 
+def _year_month(d):
+    """(year, month) of 2010-06-15, 2010/6, 20100615, 201006 or 2010 (month 1); the month is None when it does not read."""
+    m = re.match(r"(\d{4})(?:[-/. ](\d\d?)(?!\d)|(\d\d)(?:(?:\d\d)?(?!\d)|\d{4})|()$|\D|\d{3}(?!\d))", d)
+    if not m:
+        raise ValueError(f"date {d!r} does not read YYYY-MM-DD, YYYYMMDD or YYYY-MM")
+    month = 1 if m[4] == "" else int(m[2] or m[3] or 0)
+    return int(m[1]), month if 1 <= month <= 12 else None
+
+
 def _period(d, by):
-    y, m = int(d[:4]), int(d[5:7]) if len(d) >= 7 else 1
-    return f"{y}" if by == "year" else f"{y}-Q{(m - 1) // 3 + 1}" if by == "quarter" else f"{y}-{m:02d}"
+    y, m = _year_month(d)
+    if by != "year" and m is None:
+        raise ValueError(f"date {d!r} has no month from 1 to 12; --by-period year needs only the year")
+    return f"{y:04d}" if by == "year" else f"{y:04d}-Q{(m - 1) // 3 + 1}" if by == "quarter" else f"{y:04d}-{m:02d}"
 
 
 def _solve(A, b):
@@ -3031,23 +3043,30 @@ def _inverse(A):
     return [row[n:] for row in M]
 
 
-def repeat_index(sales, by="quarter", weighted=False):
-    """Repeat-sales index (Bailey-Muth-Nourse; Case-Shiller interval weights with weighted=True).
-    sales: (id, ISO date, price). Each home's consecutive sales in different periods make one pair.
-    change_se is the standard error of each log change; noise_share is the part of the changes' variance that is that error."""
-    homes = {}
+def _sale_pairs(sales, by):
+    """(homes, pairs, the home of each pair): each home's consecutive sales in different periods make one pair,
+    (first period, second period, log change, years between)."""
+    homes, pairs, ids = {}, [], []
     for hid, d, pr in sales:
-        if hid not in (None, "") and d and pr and pr > 0:
+        if hid not in (None, "") and d and pr and 0 < pr < math.inf:
             homes.setdefault(hid, []).append((d, pr))
-    pairs = []
-    for v in homes.values():
+    for hid, v in homes.items():
         v.sort()
         for (d1, p1), (d2, p2) in zip(v, v[1:]):
             t1, t2 = _period(d1, by), _period(d2, by)
             if t1 != t2:
-                ym = [int(d[:4]) * 12 + (int(d[5:7]) if len(d) >= 7 else 1) for d in (d1, d2)]
+                ym = [y * 12 + (m or 1) for y, m in map(_year_month, (d1, d2))]
                 gap = (ym[1] - ym[0]) / 12
                 pairs.append((t1, t2, math.log(p2 / p1), max(gap, 0.0)))
+                ids.append(hid)
+    return homes, pairs, ids
+
+
+def repeat_index(sales, by="quarter", weighted=False):
+    """Repeat-sales index (Bailey-Muth-Nourse; Case-Shiller interval weights with weighted=True).
+    sales: (id, ISO date, price). Each home's consecutive sales in different periods make one pair.
+    change_se is the standard error of each log change; noise_share is the part of the changes' variance that is that error."""
+    homes, pairs, _ = _sale_pairs(sales, by)
     periods = sorted({t for p in pairs for t in p[:2]})
     out = {"pairs": len(pairs), "homes": len(homes), "periods": periods}
     if len(periods) < 2:
@@ -3110,10 +3129,216 @@ def repeat_index(sales, by="quarter", weighted=False):
     return out
 
 
+def area_index(sales, area_of, where, by="quarter", min_half=40, weights=None):
+    """Repeat-sales index per area, and a total that weighs the areas by `weights` instead of by how often they trade
+    (Contat and Larson 2024, repeat-sales aggregation index). For each step between two periods, an area touched by fewer
+    than min_half pairs in either one joins its nearest area until the group has enough; an area without coordinates, or
+    whose group still has no link between the two periods, takes the whole market. The errors cover the luck of which homes
+    sold, not what joining unlike areas does. area_of: home -> area; where: area ->
+    (lat, lon); weights: area -> size."""
+    _, pairs, ids = _sale_pairs(sales, by)
+    periods = sorted({t for p in pairs for t in p[:2]})
+    names = sorted(set(area_of.values()))
+    out = {"pairs": len(pairs), "periods": periods, "areas": {}}
+    if len(periods) < 2:
+        return out
+    cells = {a: {} for a in names}  # per area: (first period, second period) -> pairs, sum and sum of squares of log changes
+    half = {a: dict.fromkeys(periods, 0) for a in names}
+    for (t1, t2, y, _), hid in zip(pairs, ids):
+        a = area_of.get(hid)
+        if a is None:
+            continue
+        c = cells[a].setdefault((t1, t2), [0, 0.0, 0.0])
+        c[0] += 1; c[1] += y; c[2] += y * y
+        half[a][t1] += 1; half[a][t2] += 1
+    lat0 = statistics.fmean([p[0] for p in where.values()]) if where else 0.0
+    xy = {a: _km_xy(*where[a], lat0) for a in names if a in where}
+    fits = {}
+
+    def fit(group):
+        """Levels and their covariance for one group of areas; each linked set of periods has its own base."""
+        if group in fits:
+            return fits[group]
+        cell = {}
+        for a in group:
+            for k, (n, s, q) in cells[a].items():
+                c = cell.setdefault(k, [0, 0.0, 0.0])
+                c[0] += n; c[1] += s; c[2] += q
+        root = {t: t for k in cell for t in k}
+
+        def top(t):
+            while root[t] != t:
+                t = root[t]
+            return t
+        for t1, t2 in cell:
+            root[max(top(t1), top(t2))] = min(top(t1), top(t2))
+        free = sorted(t for t in root if top(t) != t)
+        at = {t: i for i, t in enumerate(free)}
+        A, b = [[0.0] * len(free) for _ in free], [0.0] * len(free)
+        for (t1, t2), (n, s, _) in cell.items():
+            i, j = at.get(t1), at.get(t2)
+            if i is not None:
+                A[i][i] += n; b[i] -= s
+            if j is not None:
+                A[j][j] += n; b[j] += s
+            if i is not None and j is not None:
+                A[i][j] -= n; A[j][i] -= n
+        inv = _inverse(A) or []
+        beta = [sum(x * v for x, v in zip(row, b)) for row in inv]
+        spare = sum(c[0] for c in cell.values()) - len(free)
+        left = sum(c[2] for c in cell.values()) - sum(x * v for x, v in zip(beta, b))
+        fits[group] = ({t: top(t) for t in root}, at, beta, inv, max(left, 0.0) / spare if spare > 0 else None)
+        return fits[group]
+
+    def step(group, t0, t1):
+        """(log change, its variance per unit of residual variance, the residual variance) between two periods, or None
+        when no chain of pairs links them."""
+        base, at, beta, inv, s2 = fit(group)
+        if t0 not in base or base.get(t1) != base[t0]:
+            return None
+        i, j = at.get(t0), at.get(t1)
+        cov = lambda p, q: inv[p][q] if p is not None and q is not None else 0.0
+        change = (beta[j] if j is not None else 0.0) - (beta[i] if i is not None else 0.0)
+        return change, max(cov(i, i) + cov(j, j) - 2 * cov(i, j), 0.0), s2
+
+    market = frozenset(names)
+    level = {a: [0.0] for a in names}
+    share = {a: weights.get(a, 0.0) for a in names} if weights else {}
+    whole = sum(share.values())
+    total, total_se, groups, thin, joined = [0.0], {}, {}, [], dict.fromkeys(names, 0)
+    for t0, t1 in zip(periods, periods[1:]):
+        size = lambda g: min(sum(half[a][t0] for a in g), sum(half[a][t1] for a in g))
+        ok = lambda g: size(g) >= min_half and step(g, t0, t1) is not None
+        live = {frozenset([a]): xy[a] for a in xy}
+        small = {g for g in live if not ok(g)}
+        while small and len(live) > 1:
+            g = min(small, key=lambda s: (size(s), sorted(s)))
+            x, y = live.pop(g)
+            near = min(live, key=lambda o: ((live[o][0] - x) ** 2 + (live[o][1] - y) ** 2, sorted(o)))
+            nx, ny = live.pop(near)
+            small -= {g, near}
+            new = g | near
+            live[new] = ((x * len(g) + nx * len(near)) / len(new), (y * len(g) + ny * len(near)) / len(new))
+            if not ok(new):
+                small.add(new)
+        mine = {a: g for g in live if g not in small for a in g}
+        mine.update({a: g for a in names if a not in mine for g in [frozenset([a])] if ok(g)})
+        use = {}
+        for a in names:
+            g = mine.get(a, market)
+            use.setdefault(g, []).append(a)
+            joined[a] += g != frozenset([a])
+        if market in use and size(market) < min_half:
+            thin.append(t1)
+        moves = {g: step(g, t0, t1) for g in use}
+        if None in moves.values():
+            out["error"] = f"no chain of repeat sales links {t0} and {t1}"
+            return out
+        for g, members in use.items():
+            for a in members:
+                level[a].append(level[a][-1] + moves[g][0])
+        groups[t1] = len(use)
+        if whole:
+            part = {g: sum(share[a] for a in m) / whole for g, m in use.items()}
+            total.append(total[-1] + sum(part[g] * moves[g][0] for g in use))
+            total_se[t1] = None
+            if all(moves[g][2] is not None for g in use):
+                var = sum(part[g] ** 2 * moves[g][1] * moves[g][2] for g in use)
+                if market in use:  # it holds the other groups' pairs too: least squares on a part and on the whole covary by
+                    # the whole's variance, here with the part's own residual variance
+                    var += 2 * part[market] * moves[market][1] * sum(part[g] * moves[g][2] for g in use if g != market)
+                total_se[t1] = math.sqrt(var)
+    show = lambda v: {t: 100 * math.exp(x) for t, x in zip(periods, v)}
+    out["areas"] = {a: {"index": show(level[a]), "pairs": sum(c[0] for c in cells[a].values()), "steps_shared": joined[a],
+                        **({"weight": share[a] / whole} if whole else {})} for a in names}
+    out.update(groups=groups, thin=thin)
+    if whole:
+        out.update(total=show(total), total_se=total_se)
+    return out
+
+
+def _repeat_by_area(a, rows, sales) -> int:
+    """`repeat --by`: an index per area, and with --weights a total that weighs areas by size."""
+    for c in [a.by] + [c for c in (a.lat, a.lon) if c]:
+        if rows and not any(c in row for row in rows):  # a JSON row may leave an empty column out
+            raise ValueError(f"no column {c!r} in {a.file}")
+    if a.weighted or bool(a.lat) != bool(a.lon) or a.min_half < 1:
+        raise ValueError("--by takes no --weighted, needs --lat and --lon together, and --min-half of 1 or more")
+    area_of, spots, blank = {}, {}, 0
+    for row, (hid, d, pr) in sorted(zip(rows, sales), key=lambda x: x[1][1]):  # the latest sale names a home's area
+        area = str(row.get(a.by) or "").strip()
+        if not (area and d and pr and 0 < pr < math.inf and hid not in (None, "")):
+            blank += not area
+            continue
+        area_of[hid] = area
+        lat, lon = (num(row.get(a.lat)), num(row.get(a.lon))) if a.lat else (None, None)
+        if lat is not None and lon is not None and abs(lat) <= 90 and abs(lon) <= 180 and (lat or lon):
+            spots.setdefault(area, []).append((lat, lon))
+    where = {k: tuple(statistics.median(x) for x in zip(*v)) for k, v in spots.items()}
+    weights = None
+    if a.weights:
+        weights = {}
+        for row in load(a.weights):
+            k, w = str(row.get(a.by) or "").strip(), num(row.get(a.weight_col))
+            if not k or w is None or not math.isfinite(w) or w < 0 or k in weights:
+                raise ValueError(f"{a.weights}: each row needs one {a.by!r} not listed before and a {a.weight_col!r} of 0 or more; got {k!r}, {row.get(a.weight_col)!r}")
+            weights[k] = w
+        if not any(weights.get(k) for k in area_of.values()):
+            raise ValueError(f"{a.weights}: no area with a size above 0 is in {a.file}")
+    r = area_index(sales, area_of, where, a.by_period, a.min_half, weights)
+    if len(r["periods"]) < 2:
+        r["error"] = "no home sold in two different periods"
+    r["rows_without_area"] = blank
+    if weights:
+        r["pooled"] = repeat_index(sales, a.by_period).get("index")
+        r["weight_not_covered"] = sum(w for k, w in weights.items() if k not in r["areas"]) / sum(weights.values())
+        r["areas_without_weight"] = [k for k in r["areas"] if k not in weights]
+    bad = bool(r.get("thin") or r.get("weight_not_covered", 0) > 0.05)
+    if a.out and "error" not in r:
+        write_rows(a.out, [{a.by: k, "period": t, "index": round(x, 3)} for k, v in r["areas"].items() for t, x in v["index"].items()])
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 2 if "error" in r else int(bad)
+    if "error" in r:
+        print(f"{r['pairs']} repeat-sale pairs\n  ! {r['error']}")
+        return 2
+    print(f"{r['pairs']} repeat-sale pairs, {len(r['areas'])} areas, {len(r['periods'])} periods (a step needs {a.min_half} pairs"
+          f" at both ends; thinner areas join {'the nearest' if where else 'the whole market: give --lat and --lon to join the nearest'})")
+    if weights:
+        print("  period, index by size, change (se: its standard error), index by sales (all pairs pooled), groups used")
+        last = None
+        for t, v in r["total"].items():
+            se = r["total_se"].get(t)
+            step = f"{v / last - 1:+8.1%} (se {'n/a' if se is None else f'{se:.1%}'})  " if last else " " * 20
+            print(f"  {t}  {v:8.1f}{step}{r['pooled'][t]:8.1f}  {r['groups'].get(t, '')}{'  ! thin' if t in r['thin'] else ''}")
+            last = v
+    steps = len(r["periods"]) - 1
+    order = sorted(r["areas"].items(), key=lambda kv: -kv[1]["index"][r["periods"][-1]])
+    print(f"  area, index in {r['periods'][-1]} ({r['periods'][0]} = 100), own pairs, steps of {steps} shared with other areas")
+    for i, (k, v) in enumerate(order):
+        if i < 10 or i >= len(order) - 10:
+            print(f"  {k}  {v['index'][r['periods'][-1]]:.1f}  {v['pairs']}  {v['steps_shared']}")
+        elif i == 10:
+            print(f"  ... {len(order) - 20} more (--out or --json)")
+    if blank:
+        print(f"  ! {blank} rows name no area")
+    if r.get("weight_not_covered"):
+        print(f"  ! {r['weight_not_covered']:.1%} of the total size lies in areas with no sale here")
+    if r.get("areas_without_weight"):
+        print(f"  ! {len(r['areas_without_weight'])} areas have no size and count for nothing in the total")
+    if r["thin"]:
+        print(f"  ! under {a.min_half} pairs in the whole market: {', '.join(r['thin'])}")
+    return int(bad)
+
+
 def cmd_repeat(a) -> int:
     rows = load(a.file)
-    r = repeat_index([(row.get(a.id), (row.get(a.date) or "").strip(), num(row.get(a.price))) for row in rows],
-                     a.by_period, a.weighted)
+    sales = [(row.get(a.id), str(row.get(a.date) or "").strip(), num(row.get(a.price))) for row in rows]
+    if a.by:
+        return _repeat_by_area(a, rows, sales)
+    if a.lat or a.lon or a.weights or a.out:
+        raise ValueError("--lat, --lon, --weights and --out go with --by AREA")
+    r = repeat_index(sales, a.by_period, a.weighted)
     thin = [t for t, c in r.get("pairs_touching", {}).items() if c < a.min_pairs]
     r["thin"] = thin
     if a.json:
@@ -4362,6 +4587,13 @@ def main(argv=None) -> int:
     rs.add_argument("--by-period", choices=["month", "quarter", "year"], default="quarter")
     rs.add_argument("--weighted", action="store_true", help="Case-Shiller interval weights (long gaps count less)")
     rs.add_argument("--min-pairs", type=int, default=10, help="flag periods touched by fewer pairs")
+    rs.add_argument("--by", help="area column: one index per area, thin areas joined to the nearest")
+    rs.add_argument("--lat", help="with --by and --lon: coordinates, to find the nearest area")
+    rs.add_argument("--lon")
+    rs.add_argument("--weights", help="with --by: CSV of area and size (homes, value) for a total that weighs areas by size, not by sales")
+    rs.add_argument("--weight-col", default="weight", help="size column in --weights (default: weight)")
+    rs.add_argument("--min-half", type=int, default=40, help="with --by: pairs that must touch both periods of a step (default 40)")
+    rs.add_argument("--out", help="with --by: write area, period, index as CSV")
     rs.add_argument("--json", action="store_true")
     hd = sub.add_parser("hedonic", help="log-price regression: implicit attribute prices, pricing error, Moran's I")
     hd.add_argument("file")
