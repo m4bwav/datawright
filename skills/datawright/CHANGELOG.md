@@ -68,12 +68,12 @@ files: scripts/dw.py (hazard), SKILL.md (survival section, description), tests/t
 A spread s with recovery R implies a constant hazard lambda = s/(1-R) and P(event by T) = 1-exp(-lambda T); the output warns that this is risk-neutral and overstates real-world rates. Held-out: 200 bp, R 0.40, 5 y gives lambda 0.0333 and P 0.1535.
 
 ### C-20261213-2 · 2026-12-13 · 0.19.0: dw.py index (build, runs, new --since, history, seen)
-because: user request, L-002
+because: user request, L-020
 files: scripts/dw.py (index), SKILL.md (Step 5, description), tests/test_dw.py (IndexTests)
 The index advice of 0.18.2 now has a command: each subfolder of a runs folder is a run, one row per key per run in a stdlib sqlite file rebuilt whole into a temp file and swapped in (WAL, key index); `new --since RUN` lists keys never seen up to that run, `history KEY` marks present, absent and changed columns run by run, `seen KEY` exits 1 for keys never seen.
 
 ### C-20261213-1 · 2026-12-13 · 0.18.2: when to add a rebuildable sqlite index over many runs
-because: user request, L-002
+because: user request, L-020
 files: SKILL.md (Step 5), LEARNINGS.md
 Signs, shape and limits of a drop-and-rebuild sqlite index as a cache over dated JSON runs.
 

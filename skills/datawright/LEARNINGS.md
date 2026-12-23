@@ -62,7 +62,7 @@ Write an entry the moment a real signal happens: a user correction, the same err
 - Scope: global
 - Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-20
 
-### L-012 · 2026-12-20 · A heavy filter over a full dump: extract the subset once, then ask every question of the subset
+### L-019 · 2026-12-20 · A heavy filter over a full dump: extract the subset once, then ask every question of the subset
 - Trigger: 2026-12-20, OpenAlex mirror (release 2026-10-14), "AI x real estate x Atlanta": one DuckDB pass filtering works by `list_has_any(flatten([[i.id for i in a.institutions] for a in authorships]), <316 Atlanta ids>)` OR `lower(abstract_inverted_index::varchar) like '%atlanta%'` took 1 h 32 min at 12 threads, against about 3 to 4 min for a plain group-by over the same table. The 692,602-row subset it wrote (608 MB parquet) then answered the AI and real estate filters in about 15 s.
 - Hypothesis: building nested lists per row and casting a large map or struct column to text on every row cost far more than the scan itself; the progress bar's early estimate (4 min) was off by 20x.
 - Rule: when a filter builds lists or casts nested columns per row, run it once in the background, write the matching rows (with the columns later questions need, abstract already cast) to a parquet subset, and run every follow-up question against the subset. Don't trust DuckDB's early time estimate for such a filter. Also, an abstract stored as an inverted index (word -> positions) cannot match a phrase: match each word as a quoted key (`'%"estate"%'`) and require all of them, accept that word order is lost, and check a sample of the hits by hand (18 keyword hits, 10 genuine).
@@ -146,8 +146,9 @@ Write an entry the moment a real signal happens: a user correction, the same err
 - Trigger: T-20261204-2; the model ran or reimplemented dw.py without loading SKILL.md, and a regression prompt missed 'fit a model to these values'
 - Hypothesis: a description that already says what the script does reads as enough; matching needs the user's words (regression, assessor, diff X by id)
 - Rule: say in the description that the skill holds the script's path and flags and must load first; quote real prompt shapes, not paraphrases
+- Evidence: T-20261204-2, C-20261204-4
 
-### L-002 · 2026-12-13 · A rebuildable sqlite index beats per-question diff scripts across many runs
+### L-020 · 2026-12-13 · A rebuildable sqlite index beats per-question diff scripts across many runs
 - Trigger: parcelwright Atlanta squeeze, 2026-12-13: 186 dated runs in JSON, 92,376 parcels; the agent kept writing one-off diff scripts to compare runs and check the seen list. One `parcel_index.py` (stdlib sqlite3, about 240 lines, 5 s rebuild) replaced them at once.
 - Hypothesis: when questions repeat across runs, joins in SQL are cheaper than re-reading files each time; a cache rebuilt from the files avoids schema migration and drift.
 - Rule: at the second hand-written cross-run diff, build a drop-and-rebuild sqlite index with the recurring questions as subcommands; keep files as the source of truth and the database out of git.
@@ -162,13 +163,3 @@ Write an entry the moment a real signal happens: a user correction, the same err
 - Evidence: tests/test_dw.py test_no_change_rerun_has_zero_false_positives
 - Scope: skill
 - Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-04
-
-<!-- Example (delete once you have a real entry):
-### L-001 · 2026-12-04 · One-line lesson in plain words
-- Trigger: what happened, with dates or counts
-- Hypothesis: why
-- Rule: the shortest instruction that prevents the trigger
-- Evidence: C-20261204-1, T-20261204-1, confirmed 2026-12-04
-- Scope: skill | repo:<slug> | env:<name> | global
-- Status: active · helpful 1 · harmful 0 · last_confirmed 2026-12-04
--->
