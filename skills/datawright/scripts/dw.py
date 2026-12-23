@@ -1013,6 +1013,194 @@ def cmd_groups(a) -> int:
     return 1 if r["flagged"] else 0
 
 
+# harvestwright: jpr-spatial-level https://doi.org/10.1080/09599916.2023.2206823 method only (closed paper, abstract read), 2026-12-22
+LEVEL_KS = (0.5, 1, 2, 3, 5, 8, 12, 20, 30, 50, 100)
+
+
+def level(rows: list[dict], value: str, levels: list[str], key: list[str] | None = None, relative: bool = False,
+          min_rows: int = 30, seed: int = 0, folds: int = 5) -> dict:
+    """Held-out error of a row's group median at each level of a hierarchy (broad to fine), and of a blend of all levels."""
+    cols = {c for r in rows for c in r}
+    gone = [c for c in [value, *levels, *(key or [])] if c not in cols]
+    if gone:
+        raise ValueError(f"no column {', '.join(map(repr, gone))}" if rows else "no rows")
+    if len(set(levels)) < len(levels) or value in levels or not levels:
+        raise ValueError("--levels needs different columns, broad to fine, without the value column")
+    if min_rows < 1:
+        raise ValueError("--min-rows must be at least 1")
+    data, warn, blank, below = [], [], 0, 0
+    for i, r in enumerate(rows):
+        v = num(r.get(value))
+        if v is None or not math.isfinite(v):
+            continue
+        if relative and v <= 0:
+            below += 1
+            continue
+        path = []
+        for c in levels:  # a level counts within its parent, so one name under two parents is two groups
+            if is_null(r.get(c)) or is_null(str(r[c])):  # a JSON NaN is empty too
+                blank += 1
+                break
+            path.append(str(r[c]).strip())
+        k = "\x1f".join(norm(r.get(c)) for c in key or [])
+        data.append((i, tuple(path), math.log(v) if relative else v, k if k.strip("\x1f") else f"\x1frow {i}"))
+    if below:
+        raise ValueError(f"{below} values of {value!r} are 0 or below: filter them out (a sale of 0 is not a price) or drop --relative")
+    n = len(data)
+    if n < 30:
+        raise ValueError(f"{n} rows with a number in {value!r}: too few to compare levels (30 or more)")
+    if len({y for _, _, y, _ in data}) == 1:
+        raise ValueError(f"every value of {value!r} is the same")
+    fold = [int(split_bucket(k, str(seed)) * folds) for *_, k in data]
+    if len(set(fold)) < folds:
+        raise ValueError(f"--key {','.join(key or [])} has too few different values to hold rows out")
+    if n < len(rows):
+        warn.append(f"{len(rows) - n} rows without a number in {value!r} left out")
+    if blank:
+        warn.append(f"{blank} rows have an empty level: they use the levels above it")
+    if key and (lone := sum(k.startswith("\x1frow ") for *_, k in data)):
+        warn.append(f"{lone} rows have an empty {','.join(key)}: each counts as a unit of its own")
+    if long := sum(None in r for r in rows):
+        warn.append(f"{long} rows have more cells than the header: an unquoted comma may have shifted their columns "
+                    "(--out leaves the extra cells off)")
+    alone = [rows[i] for i, *_, k in data if k.startswith("\x1frow ")]  # rows no key holds together
+    if alone:
+        reps = len(alone) - len({repr(sorted(map(str, r.items()))) for r in alone})
+        if reps:
+            warn.append(f"{reps} rows repeat another row exactly: if they are one record twice, the finest level looks "
+                        "better than it is; dedupe first or give --key")
+    paths = [len({p[:d] for _, p, _, _ in data if len(p) >= d}) for d in range(len(levels) + 1)]
+    for d, c in enumerate(levels, 1):
+        names = {p[d - 1] for _, p, _, _ in data if len(p) >= d}
+        above: dict[str, set] = {}
+        for _, p, _, _ in data:
+            if d > 1 and len(p) >= d:
+                above.setdefault(p[d - 1], set()).add(p[:d - 1])
+        if many := sum(len(x) > 1 for x in above.values()):
+            up = len({p[d - 2] for _, p, _, _ in data if len(p) >= d})
+            warn.append(f"{many} of {len(names)} {c!r} names occur under more than one {levels[d - 2]!r} and count as different "
+                        "groups there: right for local names (district 1 of each city), wrong if they are one thing"
+                        + (f"; {c!r} has fewer names than {levels[d - 2]!r}, so is the order broad to fine?" if len(names) < up else ""))
+        if d > 1 and paths[d] <= paths[d - 1]:
+            warn.append(f"{c!r} adds no groups below {levels[d - 2]!r}: is the order broad to fine?")
+        if len({" ".join(norm(x).split()).casefold() for x in names}) < len(names):
+            warn.append(f"{c!r} has names that differ only by case, spaces or how a number is written (7, 07, 7.0): "
+                        "they count as different groups; see normalize")
+    D = len(levels)
+    err = {("level", d): [0.0] * n for d in range(D + 1)} | {("min", 0): [0.0] * n} | {("k", k): [0.0] * n for k in LEVEL_KS}
+    blend, reach, chains = {k: [0.0] * n for k in LEVEL_KS}, [0] * (D + 1), [()] * n
+    for z in range(folds):
+        by: dict[tuple, list[float]] = {}
+        for (_, p, y, _), f in zip(data, fold):
+            if f != z:
+                for d in range(len(p) + 1):
+                    by.setdefault(p[:d], []).append(y)
+        med = {g: (statistics.median(ys), len(ys)) for g, ys in by.items()}
+        for j, (_, p, y, _) in enumerate(data):
+            if fold[j] != z:
+                continue
+            chain = [med[p[:d]] for d in range(len(p) + 1) if p[:d] in med]
+            chains[j] = chain
+            for d in range(D + 1):
+                reach[d] += d < len(chain)
+                err["level", d][j] = abs(y - chain[min(d, len(chain) - 1)][0])
+            err["min", 0][j] = abs(y - next((m for m, c in reversed(chain) if c >= min_rows), chain[0][0]))
+            for k in LEVEL_KS:
+                e = chain[0][0]
+                for m, c in chain[1:]:
+                    e += (m - e) * c / (c + k)
+                blend[k][j], err["k", k][j] = e, abs(y - e)
+    tot = {m: sum(e) for m, e in err.items()}
+    if not all(map(math.isfinite, tot.values())):
+        raise ValueError(f"values of {value!r} are too large to add up")
+    # each fold is scored with the k the other folds chose, so choosing k does not flatter the blend
+    part = {k: [sum(e for e, f in zip(err["k", k], fold) if f == z) for z in range(folds)] for k in LEVEL_KS}
+    pick = [min(LEVEL_KS, key=lambda k: tot["k", k] - part[k][z]) for z in range(folds)]
+    honest = [err["k", pick[f]][j] for j, f in enumerate(fold)]
+    k = min(LEVEL_KS, key=lambda k: tot["k", k])
+    clus = next((d for d in range(1, D + 1) if paths[d] >= 20), D)
+
+    def gain(a, b):  # mean of a - b and its standard error, rows of one area counted together
+        g, m = {}, sum(x - y for x, y in zip(a, b)) / n
+        for (_, p, _, _), x, y in zip(data, a, b):
+            g[p[:clus]] = g.get(p[:clus], 0.0) + x - y - m
+        return {"gain": m, "se": math.sqrt(sum(x * x for x in g.values()) * len(g) / max(1, len(g) - 1)) / n}
+
+    low = min(range(D + 1), key=lambda d: (tot["level", d], d))
+    # the broadest level that misses at most 2% more than the lowest, by no more than one standard error. The error alone
+    # is not enough: when a few groups carry the whole gain it is as large as the gain, however clear the case
+    near = [d for d in range(D + 1) if d == low or (g := gain(err["level", d], err["level", low]))["gain"] <= g["se"]]
+    best = next(d for d in near if tot["level", d] <= 1.02 * tot["level", low])
+    if near[0] < best:
+        warn.append(f"a few groups carry the lead of {levels[best - 1]!r} over {['overall', *levels][near[0]]!r} "
+                    f"({paths[best]} groups): true of these rows, weak evidence for new groups")
+    for d in range(1, D + 1):
+        if not reach[d] and paths[d]:
+            warn.append(f"no row has another row in its {levels[d - 1]!r} once its own fold is held out: that level is not tested")
+    worst = sorted(err["level", best], reverse=True)[:max(1, n // 100)]
+    if sum(worst) > 0.25 * tot["level", best]:
+        warn.append(f"the {len(worst)} largest misses make up {sum(worst) / tot['level', best]:.0%} of the total: look for typing "
+                    "errors in those values" + ("" if relative else ", or use --relative if they are prices or durations"))
+    own = [c[D][1] if len(c) > D else 0 for c in chains]
+    bands = []
+    for lo, hi in ((0, 0), (1, 2), (3, 9), (10, 29), (30, None)):
+        js = [j for j in range(n) if own[j] >= lo and (hi is None or own[j] <= hi)]
+        if js:
+            bands.append({"own_rows": f"{lo}+" if hi is None else str(lo) if lo == hi else f"{lo}-{hi}", "rows": len(js),
+                          **{name: sum(e[j] for j in js) / len(js) for name, e in
+                             (("parent", err["level", D - 1]), ("finest", err["level", D]), ("blend", honest))}})
+    vs_level, vs_min = gain(err["level", best], honest), gain(err["min", 0], honest)
+    if 0.02 * tot["level", best] / n < vs_level["gain"] <= 2 * vs_level["se"]:
+        warn.append(f"the blend missed by {vs_level['gain'] * n / tot['level', best]:.0%} less than the advised level, "
+                    "but within two standard errors: not advised, not ruled out")
+    use = "blend" if vs_level["gain"] > 2 * vs_level["se"] else (levels[best - 1] if best else "overall")
+    names = ["overall", *levels]
+
+    def expect(j):  # what the advice in use gives for a row, from rows outside its fold: value, level, rows behind it
+        d = len(chains[j]) - 1 if use == "blend" else min(best, len(chains[j]) - 1)
+        e = blend[k][j] if use == "blend" else chains[j][d][0]
+        return {"expected": repr(math.exp(e) if relative else e), "expected_from": "blend" if use == "blend" else names[d],
+                "expected_rows": chains[j][d][1]}
+    return {"rows": n, "relative": relative, "use": use, "k": k, "best_level": names[best], "min_rows": min_rows,
+            "levels": [{"level": names[d], "groups": paths[d], "reached": reach[d] / n, "error": tot["level", d] / n}
+                       for d in range(D + 1)],
+            "min_rows_error": tot["min", 0] / n, "blend_error": sum(honest) / n,
+            "blend_vs_best_level": vs_level, "blend_vs_min_rows": vs_min, "by_own_rows": bands, "warnings": warn,
+            "expected": {i: expect(j) for j, (i, *_) in enumerate(data)}}
+
+
+def cmd_level(a) -> int:
+    rows = load(a.file)
+    split_cols = lambda s: [c.strip() for c in s.split(",") if c.strip()]
+    r = level(rows, a.value, split_cols(a.levels), split_cols(a.key or ""), a.relative, a.min_rows, a.seed)
+    exp = r.pop("expected")
+    if a.out:
+        new = dict.fromkeys(("expected", "expected_from", "expected_rows"), "")
+        if any(c in row for row in rows for c in new):
+            raise ValueError(f"the file already has a column named {', '.join(new)}")
+        if Path(a.out).exists() and Path(a.out).samefile(a.file):
+            raise ValueError("--out is the input file: give another name")
+        write_rows(a.out, [{**{c: v for c, v in row.items() if c is not None}, **exp.get(i, new)} for i, row in enumerate(rows)])
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 0
+    show = (lambda e: f"{math.expm1(e):.1%}") if a.relative else (lambda e: f"{e:.4g}")
+    print(f"{r['rows']} rows, each predicted from the others (5 folds); average miss of the group median at each level:")
+    for x in r["levels"]:
+        print(f"  {x['level']}: {show(x['error'])}  ({x['groups']} groups, {x['reached']:.0%} of rows have one with other rows)")
+    print(f"  finest level with {r['min_rows']}+ rows: {show(r['min_rows_error'])}")
+    print(f"  blend of all levels: {show(r['blend_error'])}  (a group of n rows weighs n/(n+{r['k']:g}) against the levels above)")
+    print("by rows in the finest group, miss of the level above / finest / blend:")
+    for b in r["by_own_rows"]:
+        print(f"  {b['own_rows']}: {show(b['parent'])} / {show(b['finest'])} / {show(b['blend'])}  ({b['rows']} rows)")
+    g = r["blend_vs_best_level"]
+    print(f"blend against {r['best_level']}: {g['gain']:+.4g} (standard error {g['se']:.2g}{', in logs' if a.relative else ''}); "
+          f"use: {r['use']}")
+    for w in r["warnings"]:
+        print(f"! {w}")
+    return 0
+
+
 def chi2_sf(x: float, df: int) -> float:
     """Survival function of chi-square for small integer df (series for the regularized gamma)."""
     if x <= 0:
@@ -4545,6 +4733,16 @@ def main(argv=None) -> int:
     g.add_argument("--boot", type=int, default=1000)
     g.add_argument("--seed", type=int, default=0)
     g.add_argument("--json", action="store_true")
+    lv = sub.add_parser("level", help="which level of a hierarchy (city, area, block) to take a group median at, or a blend")
+    lv.add_argument("file")
+    lv.add_argument("--value", required=True, help="number to compare, e.g. price per square foot")
+    lv.add_argument("--levels", required=True, help="group columns, broad to fine, comma separated, e.g. city,area,block")
+    lv.add_argument("--key", help="unit column(s): rows of one unit (a home sold twice) are held out together")
+    lv.add_argument("--relative", action="store_true", help="misses in percent: exp of the mean absolute log error, minus 1 (prices, rents)")
+    lv.add_argument("--min-rows", type=int, default=30, help="the usual rule to compare with: finest group this large")
+    lv.add_argument("--seed", type=int, default=0)
+    lv.add_argument("--out", help="all rows plus what the advice in use expects for each, from other rows only")
+    lv.add_argument("--json", action="store_true")
     c = sub.add_parser("compare", help="two groups: sample ratio check, permutation p, bootstrap CI")
     c.add_argument("file")
     c.add_argument("--group", required=True)
@@ -4817,7 +5015,7 @@ def main(argv=None) -> int:
     try:
         return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check,
                 "schema-diff": cmd_schema_diff,
-                "groups": cmd_groups, "join": cmd_join, "compare": cmd_compare,
+                "groups": cmd_groups, "level": cmd_level, "join": cmd_join, "compare": cmd_compare,
                 "series": cmd_series, "late": cmd_late, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,

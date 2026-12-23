@@ -205,6 +205,93 @@ class GroupsJoinTests(unittest.TestCase):
         self.assertLessEqual(len(out["flagged"]), 2)  # FDR 0.10 allows a rare false hit
         self.assertEqual([x["status"] for x in out["groups"] if x["group"] == "tiny"], ["thin"])
 
+    @staticmethod
+    def nested(areas, spread, per, seed=1):
+        import random
+        r = random.Random(seed)
+        out = []
+        for c in range(4):
+            for a in range(areas):
+                mid = 100 + 20 * c + r.gauss(0, spread)
+                out += [{"id": f"{c}-{a}-{i}", "city": f"c{c}", "area": f"a{c}-{a}", "v": round(mid + r.gauss(0, 5), 3)} for i in range(per)]
+        return out
+
+    def test_level_names_the_level_that_predicts(self):
+        full = dw.level(self.nested(5, 15, 25), "v", ["city", "area"])
+        self.assertEqual((full["use"], [x["groups"] for x in full["levels"]]), ("area", [1, 4, 20]))
+        self.assertGreater(full["min_rows_error"], 1.2 * full["levels"][2]["error"])  # 25 rows each: the 30-row rule never uses them
+        self.assertEqual(dw.level(self.nested(30, 0, 5), "v", ["city", "area"])["use"], "city")
+        thin = dw.level(self.nested(60, 5, 3), "v", ["city", "area"])
+        self.assertEqual(thin["use"], "blend")
+        self.assertLess(thin["blend_error"], min(x["error"] for x in thin["levels"]))
+        import random
+        r = random.Random(0)
+        noise = [{**x, "v": r.gauss(100, 5)} for x in self.nested(20, 0, 8)]
+        self.assertEqual(dw.level(noise, "v", ["city", "area"])["use"], "overall")
+
+    def test_level_expects_from_other_rows_only(self):
+        rows = self.nested(5, 15, 25)
+        a = dw.level(rows, "v", ["city", "area"])["expected"][7]
+        b = dw.level([{**r, "v": 104.5} if i == 7 else r for i, r in enumerate(rows)], "v", ["city", "area"])["expected"][7]
+        self.assertEqual(a, b)
+        self.assertEqual(a["expected_from"], "area")
+        twice = dw.level(rows + rows, "v", ["city", "area", "id"], key=["id"])
+        self.assertEqual(twice["levels"][3]["reached"], 0)  # the copy is held out with its row
+        self.assertTrue(any("not tested" in w for w in twice["warnings"]))
+
+    def test_level_says_what_is_wrong_with_the_input(self):
+        rows, lv = self.nested(5, 15, 10), ["city", "area"]
+        warned = lambda rs, cols=lv: " ".join(dw.level(rs, "v", cols)["warnings"])
+        self.assertEqual(warned(rows), "")
+        self.assertIn("repeat another row", warned(rows + rows))
+        self.assertIn("broad to fine", warned([{**r, "one": "x"} for r in rows], ["city", "one"]))
+        self.assertIn("empty level", warned([{**r, "area": ""} if i % 4 == 0 else r for i, r in enumerate(rows)]))
+        self.assertIn("empty level", warned([{**r, "area": float("nan")} if i % 4 == 0 else r for i, r in enumerate(rows)]))
+        self.assertIn("empty id", " ".join(dw.level([{**r, "id": ""} for r in rows], "v", lv, key=["id"])["warnings"]))
+        self.assertIn("repeat another row", " ".join(dw.level([{**r, "k": ""} for r in rows + rows], "v", lv, key=["k"])["warnings"]))
+        self.assertIn("more cells than the header", warned([{**r, None: ["z"]} if i == 3 else r for i, r in enumerate(rows)]))
+        local = [{**r, "area": r["area"][3:]} for r in rows]  # areas 0 to 4 in each city
+        self.assertIn("names occur under more than one 'city'", warned(local))
+        self.assertNotIn("broad to fine", warned(local))
+        self.assertIn("broad to fine", warned(local, ["area", "city"]))
+        self.assertIn("without a number", warned([{**r, "v": ["nan", "inf", "x"][i % 3]} if i < 9 else r for i, r in enumerate(rows)]))
+        self.assertIn("typing errors", warned([{**r, "v": r["v"] * 1000} if i == 5 else r for i, r in enumerate(rows)]))
+        self.assertIn("differ only by", warned([{**r, "area": f"{'0' * (i % 2)}{i % 5}"} for i, r in enumerate(rows)]))
+        for bad, a, k in ((rows[:20], lv, {}), ([], lv, {}), ([{**r, "v": 5} for r in rows], lv, {}), (rows, ["city", "zip"], {}),
+                          (rows, ["city", "city"], {}), (rows, ["city", "v"], {}), (rows, [], {}), (rows, lv, {"min_rows": 0}),
+                          (rows, lv, {"key": ["city"]}), ([{**r, "v": 0} for r in rows], lv, {"relative": True}),
+                          ([{**r, "v": 1.7e308 * (-1) ** i} for i, r in enumerate(rows)], lv, {})):
+            with self.assertRaises(ValueError):
+                dw.level(bad, "v", a, **k)
+
+    def test_level_few_uneven_groups_keep_the_better_level(self):
+        for seed in range(5):
+            r = random.Random(seed)
+            rows = [{"city": c, "v": r.gauss(m, 10)} for c, m, n in (("X", 100, 600), ("Y", 400, 400)) for _ in range(n)]
+            out = dw.level(rows, "v", ["city"])
+            self.assertEqual(out["use"], "city")
+            self.assertIn("a few groups carry the lead of 'city' over 'overall'", " ".join(out["warnings"]))
+            rows += [{"city": f"s{i}", "v": r.gauss(100, 10)} for i in range(25) for _ in range(4)]  # many groups, two that matter
+            self.assertNotEqual(dw.level(rows, "v", ["city"])["use"], "overall")
+
+    def test_level_command_writes_every_row(self):
+        rows = self.nested(5, 15, 10) + [{"id": "x", "city": "c0", "area": "a0", "v": ""}]
+        with tempfile.TemporaryDirectory() as d:
+            f, out = str(Path(d) / "a.csv"), str(Path(d) / "b.csv")
+            dw.write_rows(f, rows)
+            args = ["level", f, "--value", "v", "--levels", "city,area", "--key", "id", "--relative"]
+            self.assertEqual(dw.main([*args, "--out", out]), 0)
+            back = dw.load(out)
+            self.assertEqual(([r["id"] for r in back], back[-1]["expected"]), ([r["id"] for r in rows], ""))
+            self.assertTrue(80 < float(back[0]["expected"]) < 220)
+            before = Path(f).read_bytes()
+            self.assertEqual(dw.main([*args, "--out", str(Path(d) / "." / "a.csv")]), 2)  # never writes over its input
+            self.assertEqual(Path(f).read_bytes(), before)
+            Path(f).write_text("city,area,v\n" + "".join(f"c{i % 2},a{i % 4},{i % 7}{',z' if i == 3 else ''}\n" for i in range(60)))
+            self.assertEqual(dw.main(["level", f, "--value", "v", "--levels", "city,area", "--out", str(Path(d) / "c.csv")]), 0)
+            self.assertEqual(list(dw.load(str(Path(d) / "c.csv"))[3]), ["city", "area", "v", "expected", "expected_from", "expected_rows"])
+            self.assertEqual(dw.main(["level", out, *args[2:], "--out", f]), 2)  # never writes over columns of those names
+
     def test_join_counts_and_expectation(self):
         left = [{"k": "a"}, {"k": "a"}, {"k": "b"}, {"k": ""}]
         right = [{"k": "a"}, {"k": "b"}, {"k": "b"}, {"k": "c"}]

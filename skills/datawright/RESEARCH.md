@@ -180,3 +180,14 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Sources: https://doi.org/10.1007/BF00174805 ; https://doi.org/10.3233/JEM-2009-0317 (open copy at repository.tudelft.nl); Handbook on Residential Property Prices Indices, Eurostat 2013, ch. 7; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv and uzyt-m557 ; https://phl.carto.com (rtt_summary, assessments, opa_properties_public), all read 2026-12-22
 - Magnitude: minor
 - Applied: C-20261222-8
+
+### R-20261222-7 · 2026-12-22 · The level a group median or a model is taken at is a choice to test
+- Summary: Four kinds of price model were trained at several spatial levels on 1.2 million German homes. The level changed the accuracy, and by how much differed by method. The paper is closed and only its abstract was read, so its levels and figures are not repeated here.
+- Tested with group medians on public sales, each home predicted from other homes; the average miss is exp of the mean absolute log error, minus 1. Tuning data: 9,675 one-family sales in New York City, price per square foot. The average miss was 36.3% with the borough, 30.4% with the neighborhood, 32.9% with the block and 32.8% with the finest group of 30 or more rows. Held-out data: 29,536 sales of single homes in Cook County IL, 2023, whole price: township 48.7%, neighborhood 36.5%, block 40.8%, finest group of 30 or more 40.7%.
+- A blend in which a group of n rows weighs n/(n+k) was about as good as the best level on both (30.2% and 36.6%), but not clearly better, so `level` advises the plain level there. On made-up data with real differences between thin areas the blend missed by 5.6% less than the best level and was advised on 34 of 40 seeds. On pure noise the overall median was advised on 40 of 40.
+- A one-standard-error rule alone fails here: with two groups of unequal size it advised the overall median though the group medians missed 16 times less, because the group that carries the gain also makes up its standard error. A broader level must now also miss at most 2% more than the best. On 60 random sets of two to four Cook townships the advised level was never more than 1.8% above the lowest miss.
+- Limits: medians only, no size, date or other attribute; the standard error counts rows of one area together, not neighbouring areas.
+- Track: subject
+- Sources: https://doi.org/10.1080/09599916.2023.2206823 (abstract), https://data.cityofnewyork.us/resource/usep-8jbt (NYC rolling sales), https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv (Cook County sales), all read 2026-12-22
+- Magnitude: minor
+- Applied: C-20261222-10
