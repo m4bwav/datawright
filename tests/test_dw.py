@@ -1259,6 +1259,21 @@ class LateTests(unittest.TestCase):
         self.assertAlmostEqual(r["periods"][-1]["expected"], 700010.5)
         self.assertEqual(r["left_out"], {"no usable usd": 1})
 
+    def test_a_stand_in_arrival_date_is_no_arrival(self):
+        good = self.csv(flow())
+        want = json.loads(self.run_cli(good, "--by", "week", "--json")[1])
+        for none in ("1900-01-01", "0001-01-01"):  # "not recorded yet" in many systems; it counted as in, or ended in an error
+            code, out, err = self.run_cli(good + f"2026-01-20,{none}\n" * 50, "--by", "week", "--json")
+            self.assertEqual((code, err), (1, ""))
+            self.assertEqual(json.loads(out), {**want, "left_out": {"no a date": 50}})
+
+    def test_the_ends_of_the_scale(self):
+        good = self.csv(flow())
+        self.assertEqual(self.run_cli(good, "--by", "week", "--since", "0001-01-01")[0], 1)
+        huge = "e,a,n\n" + "2026-01-01,2026-01-02,1e308\n" * 3
+        code, _, err = self.run_cli(huge, "--count", "n")
+        self.assertEqual((code, err[:6]), (2, "error:"))
+
     def test_errors_name_the_problem(self):
         good = self.csv(flow())
         for text, args, says in (

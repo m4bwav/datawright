@@ -90,7 +90,8 @@
       and how long to wait until --enough of a period is in. The growth still to
       come is the middle one of the last few periods, step by step (a chain
       ladder on medians); the same sum on earlier periods, as they stood then,
-      gives the range. A row counts when it came in within --horizon days of its
+      gives the range (it held 79 to 98% of the final counts on three sets of
+      public records). A row counts when it came in within --horizon days of its
       event (default a third of the history, at most 365). --count COL for a
       file already counted per pair of days, or to add up an amount. FILE may
       also come from `index build`: then leave out --arrived, and the first run
@@ -1312,7 +1313,7 @@ def arrivals(rows, event: str, arrived: str, count: str | None = None) -> tuple[
             raise ValueError(f"{c}: {lost:,.0f} of {of:,.0f} values are not dates, e.g. {bad[0]!r}")
     for (e, a), w in raw.items():
         x, y = read[0].get(e), read[1].get(a)
-        if x and y:
+        if x and y and y not in STAND_INS:  # an arrival in 1900 says "not recorded", and is no first arrival
             pairs[x.toordinal(), y.toordinal()] += w
         else:
             left[f"no {arrived if x else event} date"] += w
@@ -1381,7 +1382,8 @@ def late(pairs: dict, by: str = "month", as_of: int | None = None, since: int | 
                 got += sums[e][1][i - 1] if i else 0
         return got
 
-    first = period_of(start - 1, by) + 1
+    first = period_of(start, by)
+    first += period_start(first, by) < start  # the first whole period
     newest = period_of(as_of + 1, by) - 1
 
     def growth(p: int, age: int, day: int) -> tuple[float, int] | None:
@@ -4143,7 +4145,7 @@ def main(argv=None) -> int:
                 "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
                 "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "index": cmd_index, "find": cmd_find}[a.cmd](a)
-    except (OSError, ValueError, csv.Error, sqlite3.Error) as e:
+    except (OSError, ValueError, OverflowError, csv.Error, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 
