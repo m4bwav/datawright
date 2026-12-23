@@ -10,6 +10,7 @@
 # harvestwright: paper iaao-ratio-2013 https://www.iaao.org/media/standards/Standard_on_Ratio_Studies.pdf (IAAO Standard on Ratio Studies, 2026 edition) - 2026-12-12
 # harvestwright: paper 2107.07511 https://arxiv.org/abs/2107.07511 (Angelopoulos and Bates, A Gentle Introduction to Conformal Prediction) - 2026-12-12
 # harvestwright: ssrn-7460013 https://doi.org/10.2139/ssrn.7460013 (Vochozka and Vrbka 2026, per-group and rolling conformal calibration with a publication lag) - 2026-12-22
+# harvestwright: jptaa-cod-interval https://doi.org/10.63642/1357-1419.1115 (Davis and Gold 2010, intervals for the COD; abstract read, the steps are from the IAAO standard, Appendix D.6, after Bonett and Seier 2006; dw.py ratio) tier - 2026-12-23
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 # harvestwright: book elements-of-statistical-learning, islp-website, statistical-rethinking, python-for-data-analysis (Hastie et al.; James et al.; McElreath; McKinney) - 2026-12-04
 # harvestwright: paper jrefe-assessed-value-index https://doi.org/10.1007/BF00174805 (Clapp and Giaccotto 1992, assessed value method; read through de Haan, van der Wal and de Vries 2009, doi 10.3233/JEM-2009-0317, sale price appraisal ratio; dw.py spar) tier - 2026-12-22
@@ -2760,11 +2761,45 @@ def _qlin(xs, p):
     return s[lo] + (s[min(lo + 1, len(s) - 1)] - s[lo]) * (h - lo)
 
 
+def t_crit(conf, df):
+    """Two-sided critical value of Student's t: 0.90 and 29 degrees of freedom give 1.699."""
+    x = beta_ppf(conf, 0.5, df / 2)
+    return math.sqrt(df * x / (1 - x)) if x < 1 else math.inf
+
+
+def cod_ci(ratios, spread=None, conf=0.90):
+    """Confidence interval for the coefficient of dispersion (Bonett and Seier 2006, by the steps of the IAAO standard).
+    `spread` holds the ratios the width is taken from when `ratios` were trimmed first: a trimmed sample looks more even
+    than the sales it came from. None under 6 ratios or when they are all equal."""
+    n = len(ratios)
+    if n < 6:
+        return None
+    unit = statistics.median(ratios)
+    v = sorted(x / unit for x in ratios)  # the median ratio is 1 from here on
+    w = [x / unit for x in spread] if spread else v
+    mid, mean = statistics.median(w), sum(w) / len(w)
+    tau, dev = (sum(abs(x - m) for x in u) / len(u) for u, m in ((v, 1), (w, mid)))
+    if not tau:
+        return None
+    delta = (mean - mid) / dev
+    lo = max(1, round((n + 1) / 2 - math.sqrt(n)))
+    se_med = math.log(v[n - lo] / v[lo - 1]) / 4
+    se_dev = math.sqrt(max(statistics.variance(w) / dev ** 2 + delta ** 2 - 1, 0) / n)
+    if not se_med + se_dev:
+        return None
+    k = math.sqrt(max(se_med ** 2 + se_dev ** 2 - 2 * delta * se_med / math.sqrt(n), 0)) / (se_med + se_dev)
+    z = k * (t_crit(conf, n - 1) if n < 30 else statistics.NormalDist().inv_cdf(0.5 + conf / 2))
+    lo = max(1, round((n + 1) / 2 - z * math.sqrt(n) / 2))
+    c = 100 * n / (n - 1) * tau
+    return [c * math.exp(-z * se_dev) / v[n - lo], c * math.exp(z * se_dev) / v[lo - 1]]
+
+
 def ratio_study(pairs, trim=1.5, log_trim=False, conf=0.90):
-    """IAAO ratio study on (assessed, sale) pairs. Returns a dict of statistics."""
+    """IAAO ratio study on (assessed, sale) pairs. Returns a dict of statistics, with their intervals at `conf`."""
     rows = [(av, sp) for av, sp in pairs if av is not None and sp is not None and av > 0 and sp > 0]
     out = {"n_in": len(rows), "trimmed": 0}
-    if trim:
+    spread = None
+    if trim and rows:
         f = (lambda r: math.log(r)) if log_trim else (lambda r: r)
         t = [f(av / sp) for av, sp in rows]
         q1, q3 = _qlin(t, 0.25), _qlin(t, 0.75)
@@ -2772,6 +2807,10 @@ def ratio_study(pairs, trim=1.5, log_trim=False, conf=0.90):
         kept = [p for p, v in zip(rows, t) if lo <= v <= hi]
         out["trimmed"] = len(rows) - len(kept)
         rows = kept
+        # the COD's width counts the trimmed sales too, but moved in to 6 IQR: one deed for a dollar would drown it
+        far = max(trim, 6) * (q3 - q1)
+        spread = [min(max(v, q1 - far), q3 + far) for v in t]
+        spread = [math.exp(v) for v in spread] if log_trim else spread
     n = len(rows)
     out["n"] = n
     if n < 2:
@@ -2780,7 +2819,15 @@ def ratio_study(pairs, trim=1.5, log_trim=False, conf=0.90):
     med = statistics.median(r)
     mean = sum(r) / n
     wmean = sum(av for av, _ in rows) / sum(sp for _, sp in rows)
+    out["conf"] = conf
     out["median_ci95"] = median_ci(r)
+    out["median_ci"] = median_ci(r, conf)
+    out["cod_ci"] = cod_ci(r, spread, conf)
+    if n >= 6:  # the standard has no interval for the PRD: this is the first-order one for a ratio of means
+        am, sm = sum(av for av, _ in rows) / n, sum(sp for _, sp in rows) / n
+        h = (t_crit(conf, n - 1) * mean / wmean / math.sqrt(n)
+             * statistics.stdev([v / mean + sp / sm - av / am for v, (av, sp) in zip(r, rows)]))
+        out["prd_ci"] = [mean / wmean - h, mean / wmean + h]
     out.update(median=med, mean=mean, weighted_mean=wmean,
                cod=100 * sum(abs(x - med) for x in r) / n / med, prd=mean / wmean)
     # PRB: regress (r - med)/med on log2 of a value proxy that weights sale and AV/median equally.
@@ -2795,6 +2842,9 @@ def ratio_study(pairs, trim=1.5, log_trim=False, conf=0.90):
         if n > 2:
             se = math.sqrt(sum((c - my - b * (a - mx)) ** 2 for a, c in zip(x, y)) / (n - 2) / sxx)
             out["prb_ci95"] = [b - 1.96 * se, b + 1.96 * se]
+            if n >= 6:
+                h = t_crit(conf, n - 2) * se
+                out["prb_ci"] = [b - h, b + h]
     # VEI: median ratio of top vs bottom quantile group of the proxy.
     if n >= 20:
         k = 2 if n <= 50 else 4 if n <= 500 else 10
@@ -2818,14 +2868,25 @@ def ratio_study(pairs, trim=1.5, log_trim=False, conf=0.90):
     return out
 
 
-def median_ci(vals, z=1.96):
-    """IAAO nonparametric CI for a median: order statistics n/2 -+ z*sqrt(n)/2 (1-based, rounded out). None under 6."""
+def median_ci(vals, conf=0.95):
+    """IAAO interval for a median from the ranks: the binomial one between two ranks up to 30 values (Appendix D.4), the
+    same rank from both ends above that (D.2). None under 6, or when that few values cannot reach `conf`."""
     v = sorted(vals)
     n = len(v)
     if n < 6:
         return None
-    j = z * math.sqrt(n) / 2
-    return [v[max(0, math.floor(n / 2 - j) - 1)], v[min(n - 1, math.ceil(n / 2 + j) - 1)]]
+    if n > 30:
+        j = math.ceil(statistics.NormalDist().inv_cdf(0.5 + conf / 2) * math.sqrt(n) / 2 + (0 if n % 2 else 0.5))
+        lo = max(1, n // 2 + 1 - j)
+        return [v[lo - 1], v[n - lo]]
+    tail, below, j = (1 - conf) / 2, 0.0, 0
+    while below + math.comb(n, j) / 2 ** n <= tail:
+        below += math.comb(n, j) / 2 ** n
+        j += 1
+    if not j:
+        return None
+    w = (tail - below) * 2 ** n / math.comb(n, j)
+    return [(1 - w) * v[j - 1] + w * v[j], (1 - w) * v[n - j] + w * v[n - j - 1]]
 
 
 def price_tiers(pairs, k=10):
@@ -2847,33 +2908,45 @@ def tier_relative(pairs, cuts, base):
     return {"tier_rel": statistics.median(rel) - 1, "tier_rel_ci95": [x - 1 for x in median_ci(rel)] if median_ci(rel) else None}
 
 
+def ratio_verdict(s, cod_hi=15.0, cod_lo=5.0):
+    """(ranges missed, ranges not settled). A sample's number is an indicator, not proof (IAAO 2026, 11.1.2 and 11.2): a
+    range is missed only when the whole interval lies outside it."""
+    n, missed, unsure = s.get("n", 0), [], []
+    if n < 2:
+        return ["too few sales for a ratio study"], []
+    conf = s.get("conf", s.get("vei_conf", 0.90))
+
+    def judge(name, key, lo, hi, fmt, below, above):
+        if key not in s or lo <= s[key] <= hi:
+            return
+        ci = s.get(key + "_ci")
+        text = f"{name} {fmt.format(s[key])} outside {lo:g} to {hi:g}"
+        span = f"{100 * conf:g}% interval {fmt.format(ci[0])} to {fmt.format(ci[1])}" if ci else "no interval"
+        if ci and ci[0] <= hi and ci[1] >= lo:
+            unsure.append(f"{text}, but its {span} reaches the range: not proven on {n} sales")
+        elif not ci and n < 6:
+            unsure.append(f"{text}, but {n} sales are too few for an interval")
+        else:
+            missed.append(f"{text} ({below if s[key] < lo else above}; {span})")
+
+    judge("level: median ratio", "median", 0.90, 1.10, "{:.3f}", "low", "high")
+    judge("uniformity: COD", "cod", cod_lo, cod_hi, "{:.1f}", "suspect sales chasing or non-representative sales", "uneven")
+    judge("vertical: PRB", "prb", -0.05, 0.05, "{:+.3f}", "regressive", "progressive")
+    judge("vertical: VEI", "vei", -10, 10, "{:+.1f}%", "regressive", "progressive")
+    judge("vertical: PRD", "prd", 0.98, 1.03, "{:.3f}", *(f"{way}, but IAAO is retiring PRD: prefer VEI and PRB"
+                                                             for way in ("progressive", "regressive")))
+    if n < 20:
+        unsure.append(f"only {n} sales: VEI needs 20, treat every statistic as rough")
+    return missed, unsure
+
+
 def ratio_flags(s, cod_hi=15.0, cod_lo=5.0):
-    f = []
-    if s.get("n", 0) < 2:
-        return ["too few sales for a ratio study"]
-    if not 0.90 <= s["median"] <= 1.10:
-        f.append(f"level: median ratio {s['median']:.3f} outside 0.90-1.10")
-    if s["cod"] > cod_hi:
-        f.append(f"uniformity: COD {s['cod']:.1f} above {cod_hi:g}")
-    if s["cod"] < cod_lo:
-        f.append(f"COD {s['cod']:.1f} below {cod_lo:g}: suspect sales chasing or non-representative sales")
-    if "prb" in s and abs(s["prb"]) > 0.05:
-        f.append(f"vertical: PRB {s['prb']:+.3f} outside +-0.05 ({'regressive' if s['prb'] < 0 else 'progressive'})")
-    if "vei" in s and abs(s["vei"]) > 10:
-        ci = s.get("vei_ci")
-        if not ci:
-            f.append(f"vertical: VEI {s['vei']:+.1f}% outside +-10% (no CI: an end group has under 2 sales)")
-        elif ci[1] < -10 or ci[0] > 10:
-            f.append(f"vertical: VEI {s['vei']:+.1f}%, {s['vei_conf']:.0%} CI ({ci[0]:+.1f}%, {ci[1]:+.1f}%) clear of +-10%: "
-                     f"{'regressive' if ci[1] < -10 else 'progressive'}, fails the standard")
-    if not 0.98 <= s["prd"] <= 1.03:
-        f.append(f"PRD {s['prd']:.3f} outside 0.98-1.03 (PRD is being retired by IAAO; prefer VEI and PRB)")
-    if s["n"] < 20:
-        f.append(f"only {s['n']} sales: VEI needs 20, treat every statistic as rough")
-    return f
+    return ratio_verdict(s, cod_hi, cod_lo)[0]
 
 
 def cmd_ratio(a) -> int:
+    if not 0 < a.conf < 1:
+        raise ValueError("--conf must be between 0 and 1")
     rows = load(a.file)
     if not rows:
         raise ValueError(f"{a.file}: no rows")
@@ -2903,7 +2976,7 @@ def cmd_ratio(a) -> int:
             if len(qp) >= 20:
                 s["quantile_slopes"] = {t: qreg_line([x for x, _ in qp], [r for _, r in qp], t)[1] * math.log(2)
                                         for t in (0.1, 0.5, 0.9)}
-        s["flags"] = ratio_flags(s, a.cod_max, a.cod_min)
+        s["flags"], s["unsettled"] = ratio_verdict(s, a.cod_max, a.cod_min)
         bad = bad or bool(s["flags"])
         res[gname] = s
     if a.json:
@@ -2929,8 +3002,10 @@ def cmd_ratio(a) -> int:
                 print("  ratio change per doubling of price at ratio quantiles: "
                       + "  ".join(f"q{int(t * 100)} {v:+.3f}" for t, v in qs.items())
                       + ("  (slopes differ: the spread of ratios changes with price, which PRB and VEI at the middle miss)" if max(qs.values()) - min(qs.values()) > 0.05 else ""))
-            if s.get("median_ci95"):
-                print(f"  median 95% CI {s['median_ci95'][0]:.3f}-{s['median_ci95'][1]:.3f}")
+            if s.get("median_ci"):
+                line = f"  {100 * s['conf']:g}% intervals: median {s['median_ci'][0]:.3f} to {s['median_ci'][1]:.3f}"
+                line += f", COD {s['cod_ci'][0]:.1f} to {s['cod_ci'][1]:.1f}" if s["cod_ci"] else ""
+                print(line + (f", PRB {s['prb_ci'][0]:+.3f} to {s['prb_ci'][1]:+.3f}" if "prb_ci" in s else ""))
             if s.get("tier_rel") is not None:
                 c = s.get("tier_rel_ci95")
                 sig = c and (c[1] < 0 or c[0] > 0)
@@ -2938,8 +3013,15 @@ def cmd_ratio(a) -> int:
                       + ("" if sig else " - not distinguishable from price tier"))
         for f in s["flags"]:
             print(f"  ! {f}")
+        for f in s["unsettled"]:
+            print(f"  ? {f}")
         if not s["flags"]:
-            print("  meets IAAO level, uniformity and vertical equity ranges")
+            print("  no IAAO range is provably missed; more sales would settle the lines above" if s["unsettled"]
+                  else "  meets IAAO level, uniformity and vertical equity ranges")
+    if len(res) > 1:
+        miss = sum(bool(s["flags"]) for s in res.values())
+        rest = sum(bool(s["unsettled"]) and not s["flags"] for s in res.values())
+        print(f"{len(res)} groups: {miss} miss a range, {rest} not settled, {len(res) - miss - rest} meet all")
     return 1 if bad else 0
 
 
@@ -4925,7 +5007,7 @@ def main(argv=None) -> int:
     q.add_argument("--by", help="group column (class, neighbourhood)")
     q.add_argument("--trim", type=float, default=1.5, help="IQR fence multiplier, 0 = no trim")
     q.add_argument("--log-trim", action="store_true", help="trim on log ratios (right-skewed data)")
-    q.add_argument("--conf", type=float, default=0.90, help="VEI confidence level (IAAO uses 0.90)")
+    q.add_argument("--conf", type=float, default=0.90, help="confidence level of the intervals; a range counts as missed only when the whole interval is outside (IAAO uses 0.90)")
     q.add_argument("--tiers", type=int, default=0, help="with --by: compare each group to all sales in the same price tier "
                    "(N quantiles, e.g. 10), so a group of dear homes is not flagged just for the overall regressivity")
     q.add_argument("--quantile", action="store_true", help="quantile regression of ratio on log price at q10/q50/q90")

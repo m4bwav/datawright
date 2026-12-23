@@ -206,3 +206,15 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Sources: https://github.com/ishandutta2007/economics_plots (MIT, commit 2dd8b606), read 2026-12-22
 - Magnitude: minor
 - Applied: C-20261222-11
+
+### R-20261223-10 · 2026-12-23 · A ratio study's numbers are judged by their intervals
+- Summary: Davis and Gold (2010, abstract read) worked out intervals for the median ratio and the coefficient of dispersion (COD) of a stratified sample, the COD one after Bonett and Seier (2006), and report good coverage. The IAAO standard of 2026 prints the Bonett-Seier steps for a plain sample (Appendix D.6) and says that a COD outside its range is an indicator, not proof; the same holds for the level. `ratio` had such an interval for the VEI alone and failed a group on the bare median, COD, PRB or PRD.
+- Checked against the standard's own example of 54 sales: median 0.7867 to 0.9840, COD 21.878 to 28.618, PRB 0.0864 to 0.2878, all to the printed digit. All 51 rows of its small-sample tables from 6 to 30 sales come out as printed. The old median interval took a rank too low at one end or the other.
+- Ours differs in one thing. The steps assume an untrimmed sample, but `ratio` drops ratios beyond 1.5 IQR first, and what is left looks too even: on samples of 20 to 200 sales from Cook County IL neighbourhoods the 90% interval held the true COD 74 to 77% of the time and lay wholly above it 10 to 13% of the time instead of 5%. The width is now taken from all sales, the far ones moved in to 6 IQR: 85 to 88% and 6 to 7%; on held-out Philadelphia tracts 87 to 89% and 6 to 8%. Without that limit 2% of one-dollar deeds make the interval so wide that hardly anything is ever proven.
+- Verdicts on samples of 10 to 200 sales from areas whose own numbers are known (sales of 2022 to 2024 against the 2024 roll). Tuning, 25 Cook County neighbourhoods: ranges wrongly called missed 12.1% before, 1.1% after; samples of areas that keep every range but failed 127 of 200 before, 15 after. Held out, 51 Philadelphia tracts: 17.9% before, 2.4% after; 102 of 150 before, 14 after.
+- The price: of the ranges an area clearly misses, 34.5% are not proven at these sizes (18.1% before). They print as not settled, except 14.0% that show no sign at all, mostly the VEI, which needs 20 sales and is coarse under 50.
+- Not taken: the paper's interval for a stratified sample (its formula is not in the abstract), and the standard's tolerance factor (D.8), which gave nearly the same verdicts.
+- Track: subject
+- Sources: https://doi.org/10.63642/1357-1419.1115 (abstract), https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf (2026, sections 7.5, 11.1 to 11.2, 13.6, Appendix D), https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv (Cook County sales) and https://phl.carto.com (Philadelphia deeds and assessments), read 2026-12-23
+- Magnitude: minor
+- Applied: C-20261223-13
