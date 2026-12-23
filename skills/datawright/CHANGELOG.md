@@ -6,6 +6,36 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261222-12 · 2026-12-22 · 0.26.0: shift says whether a count changed at a date
+because: R-20261222-4
+files: scripts/dw.py (shift), SKILL.md (Step 4b), RESEARCH.md, README.md, tests/test_dw.py (ShiftTests)
+Counts after an event against the same season a year before, judged by the same ratio at every earlier date in the file. `compare` on monthly counts called 26 to 55% of ordinary months a change in three public series; `shift` 0 to 25%. It stops when a month to compare has no row, an unreadable total or the same row twice (`--as-is` gets past), and names months, compared or earlier, whose rows look unusual.
+
+### C-20261222-11 · 2026-12-22 · 0.26.0: interpolated rows leak the next real value
+because: R-20261222-8
+files: SKILL.md (Step 4b), RESEARCH.md
+One bullet: train and score only on observed rows, or carry the last known value forward.
+
+### C-20261222-10 · 2026-12-22 · 0.26.0: level says which level of nested groups to take a median at
+because: R-20261222-7
+files: scripts/dw.py (level), SKILL.md, RESEARCH.md, README.md, tests/test_dw.py
+Compares group medians at each level on held-out rows, with the 30-row rule and a blend beside them. The 30-row rule was the only guidance, and on held-out sales it missed by 40.7% where the neighborhood median missed by 36.5%. Known limit: in small files of pure noise it can still advise a finer level than `overall` (of 200 runs each: 48 at 40 rows, 26 at 60, 10 at 100, 9 at 300, 1 at 1,000), and about half of the 40- and 60-row cases print no warning.
+
+### C-20261222-9 · 2026-12-22 · 0.26.0: conformal --per-group, --date and --feedback, a width per group, recalibrated monthly
+because: R-20261222-3
+files: scripts/dw.py (rolling_q, cmd_conformal), SKILL.md (Step 4b), RESEARCH.md, tests/test_dw.py
+One fixed width missed whole segments and every price move. On held-out Cook County sales the cheapest fifth was covered 63.7% of the time at a 90% target; now the worst fifth is covered 88.6%.
+
+### C-20261222-8 · 2026-12-22 · 0.26.0: spar, a price index from sales and one assessment roll
+because: R-20261222-6
+files: scripts/dw.py (spar_index, cmd_spar), SKILL.md (Step 4b), RESEARCH.md, tests/test_dw.py
+`repeat` throws away every home that sold once and cannot run on a parcel layer with only the last sale. On held-out Philadelphia deeds the median error on homes left out fell from 0.193 to 0.152 in logs.
+
+### C-20261222-7 · 2026-12-22 · 0.26.0: repeat --by, a price index per area and a total weighted by size
+because: R-20261222-5
+files: scripts/dw.py (repeat), SKILL.md, RESEARCH.md, tests/test_dw.py
+A pooled index follows the areas that trade most. `--by AREA [--lat --lon] [--weights FILE]` gives each area its own index, joins thin areas to the nearest, and adds a total weighted by size instead of by sales. `repeat` also reads compact dates, names an unreadable one and skips infinite prices.
+
 ### C-20261222-6 · 2026-12-22 · 0.25.0: late says how much of the newest periods is in
 because: R-20261222-9, L-021
 files: scripts/dw.py (late, arrivals, first_runs, to_day, day_warnings), SKILL.md (Step 1, one more trigger in the description), references/bulk-snapshots.md (The newest months are not all in), README.md, LEARNINGS.md, tests/test_dw.py (LateTests)
