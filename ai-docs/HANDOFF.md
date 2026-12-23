@@ -1,5 +1,7 @@
 # Handoff: datawright
 
+State 2026-12-23: 0.27.0 splits SKILL.md (45 KB) into a short guide and six reference pages, one section per command; `dw.py about NAME` prints a section, every option has a help text, and tests/test_skill_guide.py guards all of it. 197 unit tests pass on Python 3.11 and 3.14. Tagged only, no GitHub release (see below). Not run: the paid eval suite after the split, only one single run (T-20261223-1).
+
 State 2026-12-22: 0.26.0 joins six pull requests (#51, #54 to #58): dw.py shift, spar and level, repeat --by, conformal --per-group/--date/--feedback, and a rule on interpolated rows. 188 unit tests pass. Tagged only: publishing a GitHub release also starts the PyPI workflow, which has failed on every release so far. Not built: a small-file warning in level (on pure noise with 40 to 100 rows it can advise a finer level than overall); eval cases for shift, spar and level.
 
 State 2026-12-22: 0.25.0 adds dw.py late (how much of the newest periods is in while rows still arrive; also for dated pulls through an index file) and a section on late papers in references/bulk-snapshots.md. 152 unit tests pass. How it was measured: ai-docs/log/2026-12-22-200000-late-rows-replayed.md. Not built: a check for type 2 history tables and a join as of a date; a warning in `diff` when a pull was cut short (a missing tail reads like mass deletion); `upsert` that marks or removes rows gone from a full snapshot; a flag in `index runs` for a run with far fewer rows; an eval case for late.
@@ -16,6 +18,9 @@ State 2026-12-04: v0.3.1 public at m4bwav/datawright (MIT, wiki incl. Upsert pag
 
 ## Eval harness
 `python tests/evals_run.py [--only id,id] [--runs 3]` (fixtures in tests/fixtures): per case, a fresh dir with fixtures (old.csv/new.csv; assessor.csv for outcome-1), `claude -p PROMPT --output-format stream-json --verbose --allowedTools "Bash Read Write Skill Glob Grep"`, pass = Skill call naming datawright (or none for decoys) plus the case's evidence. Use the full claude.CMD path on Windows.
+
+## Wiki
+Two pages are written by a script: `python ai-docs/notes/2026-12-23-wiki-pages.py . <wiki folder>` runs every command of Worked-Examples and pastes its output, and builds Commands-by-Task from the tables of SKILL.md. Run it after a release and read the difference: the sentences beside the outputs name figures from them.
 
 ## Next
 - Value/judge cases (holdout) once there are 3 outcome cases; baseline run without the skill.

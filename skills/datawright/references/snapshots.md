@@ -1,0 +1,57 @@
+# Compare, join and store pulls
+
+For a source that is pulled again and again: a county export, an API dump, a scrape, a folder of runs. `DW` is `python "<the skill's folder>/scripts/dw.py"`; `DW about NAME` prints one section of this page.
+
+Contents: [diff](#diff) · [The same thing from several sources](#the-same-thing-from-several-sources) · [Rows filled in from a service](#rows-filled-in-from-a-service) · [join](#join) · [upsert](#upsert) · [index](#index) · [find](#find)
+
+## diff
+
+When a source is pulled repeatedly (a county export, an API dump, a scrape):
+
+1. Keep every snapshot, dated in the file name (`parcels-2026-12-04.csv`). Never overwrite the previous one.
+2. Pick the key and the fields that matter. Cosmetic columns (fetch time, row order, formatting) stay out of the fingerprint or every run shows false changes.
+3. `DW diff OLD NEW --key COL [--fields a,b] [--move 0.10] [--json]`. It fingerprints key plus fields, anti-joins, and reports new, dropped, changed and unchanged rows plus per-field appeared, gone and changed counts. `--move 0.10` ignores numeric wiggles under 10 percent. Exit 1 means changes, 0 none, 2 input error.
+4. Process only the new and changed rows downstream.
+5. Prove it before relying on it: a rerun of the same snapshot must report zero changes (numbers like `101` and `101.0` compare equal), and a planted change in a copy must be found. Report both results.
+
+## The same thing from several sources
+
+When the same thing arrives from several sources (one property on three listing sites, one parcel in two county exports), no key or hash of text fields will match: every source writes its own title, address line and even price basis. Match in two tiers: an exact hash for the same source re-sending a row, then a fingerprint of physical attributes that survive the trip (size within a tolerance, room or unit count, location), compared only within blocks keyed on those attributes. Text and price may support a match, never refuse one. When the kept record is removed (sold, delisted), let its hidden duplicates back in.
+
+## Rows filled in from a service
+
+When enriching rows from an outside service (geocoding, an API per row): keep values a source already gave (its coordinates beat a geocode of its address text), take a coordinate pair both or neither, store a miss with its date and retry it later rather than caching it forever, and pace requests one queue per host with a capped `Retry-After` wait.
+
+## join
+
+Before joining two tables, run `DW join LEFT RIGHT --key COL [--expect many-to-one]`. It prints duplicate and empty keys per side, keys on one side only, and the inner and left join row counts, so a lookup table with a repeated key cannot silently multiply rows.
+
+A file that is not UTF-8 (many Windows exports are cp1252): put `--encoding cp1252` before the command name; the error names the byte offset.
+
+## upsert
+
+Write changes into the stored table by key (`INSERT ... ON CONFLICT (key) DO UPDATE` in sqlite or DuckDB, `MERGE` in delta-rs or DuckDB). A rerun with the same input must leave the table identical: idempotent.
+
+For CSV or JSON into sqlite, `DW upsert FILE DB --table T --key COL` does it: it creates the table, adds new columns, refuses duplicate or empty keys, and reports inserted / updated / unchanged (a rerun shows 0 / 0 / all).
+
+Rewriting the whole table each run hides deletes, loses history and costs the most.
+
+## index
+
+**When JSON files pile up, add a sqlite index.** Signs: many dated runs as JSON or CSV, and the same cross-run questions answered by a new hand-written diff script each time ("has this key been seen", "history of one key across runs", "what is new since run X").
+
+Then write one stdlib `sqlite3` loader that rebuilds the whole database from the files in seconds (drop and reload; no migrations), with a `runs` table, one row per key per run, the side lists (seen, dropped) as tables, and the recurring questions as subcommands.
+
+The files stay the record; the database is a cache, kept out of git, and rebuilt after every run.
+
+For CSV or JSON run folders `DW index build DB --root RUNS --key COL [--glob "*.json"]` builds it (each subfolder is a run, named so it sorts in time), then `DW index new DB --since RUN`, `DW index history DB KEY`, `DW index seen DB KEY` answer the three questions; write your own loader only when a run is not a flat table of keyed rows.
+
+For one-off SQL over the files themselves, DuckDB reads CSV and JSON in place (`read_csv_auto`). Skip it when one diff answers the question once; `DW diff` and `DW upsert` cover that.
+
+## find
+
+**Which rows are about X?** `DW find FILE --text title,body [--id id] [--db i.sqlite] [--embed embeddinggemma] "a full sentence, worded as the row might be" ["another wording"]` ranks rows by the telling words they share with each query, and with `--embed` lets a local Ollama model reorder the best 200.
+
+Use it before a regex or `ILIKE`: on three public test sets it was not tuned on, requiring every query word scored nDCG@10 0.06 to 0.28, words alone 0.26 to 0.64, words then meaning 0.37 to 0.83.
+
+It ranks, it does not count: for "how many", label a sample of the hits.
