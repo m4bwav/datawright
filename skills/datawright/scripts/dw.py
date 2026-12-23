@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # harvestwright: book joe-reis-matt-housley-fundamentals-of (Fundamentals of Data Engineering, Reis and Housley; late, with the chain ladder of Mack 1993 https://doi.org/10.2143/AST.23.2.2005092) - 2026-12-22
+# harvestwright: 2502.03012 https://arxiv.org/abs/2502.03012 (Hahn, Omerovic and Waltl 2026, counts against the same season a year before, dw.py shift) tier - 2026-12-22
 # harvestwright: paper atl-fha-race-nn https://doi.org/10.1108/03074350010766503 (Non-linearity in race and FHA mortgage lending, dw.py bins) - 2026-12-20
 # harvestwright: paper rosen-hedonic https://doi.org/10.1086/260169 (Rosen 1974; Kaplan-Meier survival and Wickham tidy wide-table check from papers round 3, item km-survival; Anselin and Bera 1998 Moran's I; Geltner 1993 unsmoothing; arXiv:2312.06531 spatial conformal; Quintos quantile equity; arXiv:2611.27009 Fair Property Tax debias weights, item fair-tax-debias) - 2026-12-12
 # harvestwright: paper lo-vei-ci https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf (IAAO 2026 Appendix E step 6, VEI confidence interval) - 2026-12-12
@@ -176,6 +177,20 @@
       index and vectors, also for several searches at once; --seen leaves out
       ids listed there and adds new ones.
       Exit 0 = rows found, 1 = none, 2 = usage, input or model error.
+
+  dw.py shift FILE --date COL --event DATE [--announced DATE] [--count COL]
+              [--every month|week] [--window N] [--from DATE] [--until DATE] [--as-is] [--json]
+      Did the number of rows (sales, visits, crashes) change at a date? Rows
+      per month or week after the event against the same season before it, and
+      that ratio against the same ratio at every earlier date: a change counts
+      only when at most 5% of the earlier dates moved as far from the usual.
+      --announced puts the comparison season before the news, so a rush ahead
+      of the deadline is not the yardstick. --count: rows are already totals.
+      The first and newest month are left out, as they may be cut short. A month
+      to compare that has no row, an unreadable total or the same row twice stops
+      the run unless --as-is is given; rows unlike those before only warn.
+      Exit 0 = no change shown, 1 = a change, or too little history to tell,
+      2 = usage or input error.
 
   Every command takes --encoding before the command name (default utf-8-sig),
   e.g. dw.py --encoding cp1252 profile export.csv. A decode error names the
@@ -3622,6 +3637,164 @@ def cmd_survival(a) -> int:
     return 0
 
 
+def season_pair(y, at, h, per, base=None):
+    """The h counts from `at`, and the same season before `base` (default `at`), whole years back until that
+    older window ends by then. None when there is no such season or a period is unknown (None in y)."""
+    base = at if base is None else base
+    back = per * max(1, math.ceil((at + h - base) / per))
+    new, old = y[at:at + h], y[max(at - back, 0):max(at - back + h, 0)]
+    return None if at < back or at + h > len(y) or None in new or None in old else (sum(new), sum(old))
+
+
+def shift(y, post, h, per, pre=None, news=None):
+    """Change in counts at an event. y: counts per period, None where unknown; post: first period after it; pre: end of the periods
+    before it (the event's own, mixed period is skipped); news: first period touched by an announcement.
+    The effect is the season ratio against the median of the same ratio at every date whose window ended before
+    the event or the news. share: how many of those dates moved at least as far, the event counted among them."""
+    clean = min(post if pre is None else pre, post if news is None else news)
+    lead = post - clean  # earlier dates get the same distance between yardstick and window
+    def log_ratio(p):  # a fall to nothing is a change like any other; under 30 before it, no ratio means much
+        return math.log(max(p[0], 0.5) / p[1]) if p and p[1] >= 30 else None
+    now = season_pair(y, post, h, per, clean)
+    d = log_ratio(now)
+    past = [r for k in range(lead, clean - h + 1) for r in [log_ratio(season_pair(y, k, h, per, k - lead))] if r is not None]
+    out = {"window": h, "earlier_dates": len(past), "history": len(past) / h}
+    if d is None:
+        raise ValueError(f"only {now[1]:g} rows in the same season before the event, 30 needed" if now else
+                         "no complete season before the event to compare with")
+    out["after"], out["season_before"], out["ratio"] = now[0], now[1], now[0] / now[1]
+    if past:
+        mid, s = statistics.median(past), sorted(past)
+        cut = int(0.05 * len(s))
+        out.update(usual=math.exp(mid), usual_range=[math.exp(s[cut]), math.exp(s[-1 - cut])], effect=math.exp(d - mid),
+                   share=(1 + sum(abs(r - mid) >= abs(d - mid) for r in past)) / (1 + len(past)))
+    if len(past) < 20 or out["history"] < 8:
+        out["verdict"] = "too little history"
+    else:
+        out["verdict"] = "change" if out["share"] <= 0.05 else "no change shown"
+    return out
+
+
+def odd_periods(stamps, history, compared, begin, totals):
+    """Periods whose rows look unlike the others, the compared ones first: more or fewer rows (totals only, as in a
+    file of rows that is the count itself), a longer stretch of days without one, or a date with more rows than nearly
+    every other date (a revised total beside the old one). stamps: period -> its dates."""
+    def look(i):
+        days = sorted(d.toordinal() for d in stamps[i])
+        edges = [begin(i).toordinal() - 1, *days, begin(i + 1).toordinal()]
+        return len(days) if totals else 0, max(b - a for a, b in zip(edges, edges[1:]))
+    looks = {i: look(i) for i in [*history, *compared] if i in stamps}
+    def usual(ii, aside):  # fewest rows, most rows, longest stretch, with the rarest few set aside
+        n, gap = (sorted(x) for x in zip(*(looks[i] for i in ii)))
+        k = int(aside * len(n))
+        return n[k], n[-1 - k], gap[-1 - k]
+    odd, past = [], [i for i in history if i in looks]
+    if past:  # judged among themselves, so with room: twice the stretch, half the rows or half as many again
+        lo, hi, gap = usual(past, 0.05)
+        odd = [i for i in past if not (lo / 2 <= looks[i][0] <= 1.5 * hi and looks[i][1] <= 2 * gap)]
+    before = [i for i in past if i < compared[0] and i not in odd]
+    if before:  # a rare hole long ago is not the usual; a yearly holiday week is
+        lo, hi, gap = usual(before, 0.015)
+        odd = [i for i in compared if i not in looks or not (lo <= looks[i][0] <= hi and looks[i][1] <= gap)] + odd
+    each = {i: Counter(ds) for i, ds in stamps.items()} if totals else {}
+    n = sorted(v for c in each.values() for v in c.values())
+    if n and n[-1 - int(0.015 * len(n))] == n[len(n) // 2]:  # else the number of rows a date has varies by itself
+        odd += [i for i in [*compared, *past] if i in each and max(each[i].values()) > n[len(n) // 2]]
+    return sorted(set(odd), key=lambda i: (i not in compared, i))
+
+
+def cmd_shift(a) -> int:
+    def day(v, what):
+        try:
+            return date.fromisoformat(v)
+        except ValueError:
+            raise ValueError(f"{what} must be a date, YYYY-MM-DD, not {v!r}") from None
+    ev = day(a.event, "--event")
+    news = day(a.announced, "--announced") if a.announced else None
+    start, until = (day(v, w) if v else None for v, w in ((a.start, "--from"), (a.until, "--until")))
+    if news and news > ev:
+        raise ValueError("--announced must not be after --event")
+    if a.window < 0:
+        raise ValueError("--window must be 1 or more")
+    month = a.every == "month"
+    per = 12 if month else 52  # weeks are counted from the event, and 52 of them keep the weekday
+    at = (lambda d: d.year * 12 + d.month - 1) if month else (lambda d: (d - ev).days // 7)
+    begin = ((lambda i: date(i // 12, i % 12 + 1, 1)) if month else (lambda i: date.fromordinal(ev.toordinal() + 7 * i)))
+    tot, stamps, bad, seen, skipped, newest, oldest = {}, {}, set(), set(), 0, None, None
+    for r in load(a.file):
+        v = str(r.get(a.date) or "").strip()[:10]
+        n = num(r.get(a.count)) if a.count else 1
+        try:
+            d = date.fromisoformat(v + "-01" if month and len(v) == 7 else v)
+        except ValueError:
+            d = None
+        if d is None or n is None or not 0 <= n < 1e15:
+            skipped += 1
+            bad |= {at(d)} if d else set()
+        elif not (start and d < start or until and d > until):
+            tot[at(d)] = tot.get(at(d), 0) + n
+            stamps.setdefault(at(d), []).append(d)
+            if a.count:
+                k = tuple(map(str, r.values()))
+                bad |= {at(d)} if k in seen else set()  # the same total twice
+                seen.add(k)
+            newest, oldest = max(newest or d, d), min(oldest or d, d)
+    if not tot:
+        raise ValueError(f"no usable rows: check --date {a.date}" + (f" and --count {a.count}" if a.count else ""))
+    # The first and newest periods may be cut off, so they go, unless --from or --until says that they are whole.
+    first, last = min(tot) + 1, max(tot) - 1
+    if start and begin(at(start)) == start and at(start) == min(tot):
+        first -= 1
+    if until and until < date.max:
+        last = at(date.fromordinal(until.toordinal() + 1)) - 1
+    if last - first > 200 * per:
+        raise ValueError(f"the dates run from {oldest} to {until or newest}: a wrong year? give --from or --until")
+    y = [tot.get(i, 0) if a.as_is or i in tot and i not in bad else None for i in range(first, last + 1)]
+    mixed = month and ev.day > 1
+    pre, post = at(ev) - first, at(ev) - first + mixed
+    h = min(len(y) - post, a.window or per)
+    if pre < 1 or h < 1:
+        raise ValueError(f"no full {a.every} on both sides of {ev}: the complete periods end before or start after it"
+                         " (the newest one is left out unless --until says it is whole)")
+    lead = post - min(pre, at(news) - first if news else pre)
+    back = per * max(1, math.ceil((h + lead) / per))
+    compared = [*range(max(post - back, 0), max(post - back + h, 0)), *range(post, post + h)]
+    name = lambda ii: ", ".join(str(begin(first + i)) for i in ii[:5]) + (", ..." if len(ii) > 5 else "")
+    holes = [i for i in compared if y[i] is None]
+    if holes:
+        raise ValueError(f"{len(holes)} of the {a.every}s to compare have no row, an unreadable total or the same row twice"
+                         f" ({a.every} of {name(holes)}): repair the file, choose another --window, or say --as-is if the file is right")
+    odd = [i - first for i in odd_periods(stamps, [first + i for i in range(post - lead) if i not in compared],
+                                            [first + i for i in compared], begin, bool(a.count))]
+    r = shift(y, post, h, per, pre, post - lead if news else None)
+    r.update(event=str(ev), every=a.every, skipped=skipped, first_row=str(oldest), newest_row=str(newest),
+             judged_from=str(begin(first)), judged_to=str(date.fromordinal(begin(last + 1).toordinal() - 1)),
+             left_out=y.count(None), check_file=[str(begin(first + i)) for i in odd])
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 0 if r["verdict"] == "no change shown" else 1
+    print(f"{h} {a.every}{'s' if h > 1 else ''} after {ev}: {r['after']:,.0f} rows, {r['season_before']:,.0f} in the same season before"
+          f" ({r['ratio'] - 1:+.1%})" + (f"; the {a.every} of the event is left out" if mixed else ""))
+    if r["earlier_dates"]:
+        print(f"  the same comparison at {r['earlier_dates']} earlier dates: usually {r['usual'] - 1:+.1%}, nine in ten from"
+              f" {r['usual_range'][0] - 1:+.1%} to {r['usual_range'][1] - 1:+.1%}")
+        print(f"  against the usual: {r['effect'] - 1:+.1%}; {r['share']:.0%} of dates moved this far or further")
+    print(f"  judged on whole {a.every}s, {r['judged_from']} to {r['judged_to']}"
+          + (f"; only {h} of the {a.window} asked for are there" if h < a.window else ""))
+    for n, what in ((skipped, "rows skipped: no date or no usable count"),
+                    (r["left_out"], f"other {a.every}s without a row, with an unreadable total or the same row twice are left out (--as-is keeps them)")):
+        if n:
+            print(f"  ! {n} {what}")
+    if odd:
+        print(f"  ! check the file, the verdict may come from it: {a.every} of {name(odd)} has more or fewer rows (in all or"
+              " on one date), or a longer stretch of days without one, than is usual")
+    print({"change": "change: more than the usual swings, whatever the cause; anything else that happened then would look the same",
+           "no change shown": "no change shown: ordinary dates move this much too; not proof of no effect",
+           "too little history": f"too little history: {r['history']:.1f} windows of earlier dates, 8 needed"
+                                 " (more years, or a shorter --window)"}[r["verdict"]])
+    return 0 if r["verdict"] == "no change shown" else 1
+
+
 def qreg_line(x, y, tau, it=100):
     """Quantile regression of y on one x by iteratively reweighted least squares; returns (intercept, slope)."""
     X = [[1.0, v] for v in x]
@@ -4232,6 +4405,18 @@ def main(argv=None) -> int:
     sv.add_argument("--conf", type=float, default=0.95)
     sv.add_argument("--curve", action="store_true", help="print the step curve with bands")
     sv.add_argument("--json", action="store_true")
+    sf = sub.add_parser("shift", help="did the number of rows change at a date, beyond season and the usual swings")
+    sf.add_argument("file")
+    sf.add_argument("--date", required=True, help="date column, ISO (YYYY-MM-DD, or YYYY-MM with --every month)")
+    sf.add_argument("--event", required=True, help="the day it took effect, YYYY-MM-DD")
+    sf.add_argument("--announced", help="the day it became known, when earlier")
+    sf.add_argument("--count", help="column of totals to add up; default: each row counts one")
+    sf.add_argument("--every", choices=["month", "week"], default="month")
+    sf.add_argument("--window", type=int, default=0, help="months or weeks after the event to judge (default: all, up to a year)")
+    sf.add_argument("--from", dest="start", help="ignore rows before this day (bad or sparse early dates)")
+    sf.add_argument("--until", help="last day the file is complete for; default: the period of the newest row is left out")
+    sf.add_argument("--as-is", action="store_true", help="the file is right: no row means 0, repeated rows count, unreadable totals are skipped")
+    sf.add_argument("--json", action="store_true")
     ix = sub.add_parser("index", help="rebuildable sqlite index over many run folders: new --since, history, seen")
     ix.add_argument("action", choices=["build", "runs", "new", "history", "seen"])
     ix.add_argument("db", help="sqlite file (a cache: rebuilt, never migrated; keep it out of git)")
@@ -4273,7 +4458,7 @@ def main(argv=None) -> int:
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "normalize": cmd_normalize, "fd": cmd_fd,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
-                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "index": cmd_index, "find": cmd_find}[a.cmd](a)
+                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "shift": cmd_shift, "index": cmd_index, "find": cmd_find}[a.cmd](a)
     except (OSError, ValueError, OverflowError, csv.Error, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

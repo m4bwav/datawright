@@ -776,6 +776,177 @@ class RatioConformalTests(unittest.TestCase):
             self.assertEqual(dw.main(["ratio", str(f), "--value", "av", "--price", "sp"]), 2)
 
 
+# harvestwright: 2502.03012 https://arxiv.org/abs/2502.03012 - 2026-12-22
+class ShiftTests(unittest.TestCase):
+    def months(self, n, cut=1.0, at=None, rush=1.0, seed=3, grow=0.0):
+        rng = random.Random(seed)
+        return [round((200 + 80 * math.cos(i * math.pi / 6)) * math.exp(rng.gauss(0, 0.05) + grow * i / 12)
+                      * (cut if at is not None and i >= at else rush if at is not None and at - 4 <= i < at else 1))
+                for i in range(n)]
+
+    def run_cli(self, text, *args):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "c.csv")
+            f.write_text(text, encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = dw.main(["shift", str(f), "--date", "d", *args])
+            return rc, out.getvalue(), err.getvalue()
+
+    def table(self, y, first=2015):
+        return "d,n\n" + "".join(f"{first + i // 12}-{i % 12 + 1:02d}-01,{v}\n" for i, v in enumerate(y))
+
+    def test_planted_cut_is_found_and_none_is_not(self):
+        r = dw.shift(self.months(78, 0.7, 72), 72, 6, 12)
+        self.assertEqual(r["verdict"], "change")
+        self.assertAlmostEqual(r["effect"], 0.7, delta=0.05)
+        self.assertEqual(dw.shift(self.months(78), 72, 6, 12)["verdict"], "no change shown")
+
+    def test_steady_growth_is_the_usual_and_its_end_is_a_change(self):
+        y = self.months(78, grow=0.2)
+        self.assertEqual(dw.shift(y, 72, 6, 12)["verdict"], "no change shown")
+        flat = y[:72] + [round(v / math.exp(0.2)) for v in y[72:]]
+        self.assertEqual(dw.shift(flat, 72, 6, 12)["verdict"], "change")
+
+    def test_rush_before_the_deadline_is_not_the_yardstick(self):
+        # the window's season a year before lies in the rush, which doubled the counts from the news on
+        y = self.months(96)
+        y = [v * 2 if 78 <= i < 90 else v for i, v in enumerate(y)]
+        self.assertLess(dw.shift(y, 90, 6, 12)["effect"], 0.6)
+        self.assertAlmostEqual(dw.shift(y, 90, 6, 12, news=78)["effect"], 1.0, delta=0.06)
+
+    def test_too_little_history_is_said(self):
+        r = dw.shift(self.months(42, 0.5, 36), 36, 6, 12)
+        self.assertEqual(r["verdict"], "too little history")
+
+    def test_cli_month_of_the_event_and_partial_ends_are_left_out(self):
+        y = self.months(84, 0.6, 76)
+        rc, out, _ = self.run_cli(self.table(y), "--event", "2021-04-15", "--count", "n", "--json")
+        r = json.loads(out)
+        self.assertEqual((rc, r["window"], r["after"]), (1, 7, sum(y[76:83])))  # the newest month may still be filling
+        rows = "d\n" + "".join(f"{2015 + i // 12}-{i % 12 + 1:02d}-{k % 28 + 1:02d}\n" for i, v in enumerate(y) for k in range(v))
+        r = json.loads(self.run_cli(rows, "--event", "2021-04-15", "--json")[1])
+        self.assertEqual((r["window"], r["after"]), (7, sum(y[76:83])))
+        r = json.loads(self.run_cli(rows, "--event", "2021-04-15", "--until", "2021-12-31", "--json")[1])
+        self.assertEqual((r["window"], r["after"]), (8, sum(y[76:84])))
+
+    def test_cli_unfinished_newest_period_is_left_out_of_totals_too(self):
+        from datetime import date, timedelta
+        rng = random.Random(5)
+        daily = "d,n\n" + "".join(f"{date(2012, 1, 1) + timedelta(i)},{rng.randint(18, 22)}\n" for i in range(4294))  # to 2023-10-03
+        for every, n in (("month", 2), ("week", 9)):
+            rc, out, _ = self.run_cli(daily, "--event", "2023-08-01", "--count", "n", "--every", every, "--json")
+            r = json.loads(out)
+            self.assertEqual((rc, r["window"]), (0, n))
+            self.assertAlmostEqual(r["ratio"], 1.0, delta=0.02)
+        # --until past the last row does not make October whole
+        rc, out, _ = self.run_cli(daily, "--event", "2023-08-01", "--count", "n", "--until", "2023-10-31", "--json")
+        self.assertEqual(json.loads(out)["check_file"], ["2023-10-01"])
+
+    def test_cli_from_before_the_first_row_adds_no_empty_months(self):
+        text, args = self.table(self.months(114, 0.7, 108)), ["--event", "2024-01-01", "--count", "n", "--window", "5", "--json"]
+        want = json.loads(self.run_cli(text, *args)[1])
+        self.assertEqual(want["verdict"], "change")
+        for start in ("2014-06-01", "2001-01-01"):
+            self.assertEqual(json.loads(self.run_cli(text, *args, "--from", start)[1]), want)
+
+    ARGS = ["--event", "2023-07-01", "--count", "n", "--window", "6"]
+
+    def test_cli_certain_faults_stop_and_as_is_gets_past(self):
+        lines = self.table(self.months(114)).splitlines()
+        self.assertEqual(self.run_cli("\n".join(lines), *self.ARGS)[0], 0)
+        for month in ("2023-08", "2022-09"):  # in the window, in the yardstick
+            i = next(i for i, x in enumerate(lines) if x.startswith(month))
+            for name, got in (("absent", []), ("blank", [month + "-01,"]), ("negative", [month + "-01,-5"]),
+                              ("huge", [month + "-01,1e308"]), ("twice", [lines[i]] * 2)):
+                text = "\n".join(lines[:i] + got + lines[i + 1:])
+                rc, _, err = self.run_cli(text, *self.ARGS)
+                self.assertEqual(rc, 2, (month, name))
+                self.assertIn(month + "-01", err)
+                rc, out, _ = self.run_cli(text, *self.ARGS, "--as-is")
+                self.assertIn(rc, (0, 1), (month, name))
+                self.assertIn("! check the file", out)
+        for n in (13, 18):  # overlapping exports
+            self.assertEqual(self.run_cli("\n".join(lines + lines[-n:]), *self.ARGS)[0], 2)
+        i = next(i for i, x in enumerate(lines) if x.startswith("2018-05"))  # elsewhere: said, and left out
+        rc, out, _ = self.run_cli("\n".join(lines[:i] + lines[i + 1:]), *self.ARGS)
+        self.assertEqual(rc, 0)
+        self.assertIn("! 1 other months without a row", out)
+
+    def test_cli_uncertain_faults_warn_and_keep_the_verdict(self):
+        from datetime import date, timedelta
+        def odd(text, *args):
+            rc, out, err = self.run_cli(text, *(args or self.ARGS))
+            self.assertIn(rc, (0, 1), err)
+            self.assertEqual("! check the file" in out, bool(json.loads(self.run_cli(text, *(args or self.ARGS), "--json")[1])["check_file"]))
+            return json.loads(self.run_cli(text, *(args or self.ARGS), "--json")[1])["check_file"]
+        rows = [x.split(",") for x in self.table(self.months(114)).splitlines()[1:]]
+        text = lambda rr: "d,t,n\n" + "".join(f"{d},{t},{n}\n" for d, t, n in rr)
+        self.assertEqual(odd(text([(d, "a", n) for d, n in rows] + [("2023-08-31", "a", 180)])), ["2023-08-01"])  # another day
+        types = [(d, t, n) for d, n in rows for t in "abcd"]
+        self.assertEqual(odd(text([x for x in types if x[:2] != ("2023-08-01", "b")])), ["2023-08-01"])  # a type lacks its total
+        self.assertEqual(odd(text([x for x in types if x[1] < "d" or x[0] > "2023-10"])),
+                         ["2023-10-01", "2023-11-01", "2023-12-01"])  # a type is new
+        weeks = [(str(date(2014, 1, 6) + timedelta(7 * i)), "a", 200) for i in range(530)]
+        self.assertEqual(odd(text(weeks)), [])
+        self.assertEqual(odd(text([x for x in weeks if x[0] not in ("2023-10-16", "2022-08-01")])), ["2022-08-01", "2023-10-01"])
+        days = [date(2014, 1, 1) + timedelta(i) for i in range(3700)]
+        sales = lambda gone: "d\n" + "".join(f"{d}\n" * 3 for d in days if not gone(d))
+        args = ["--event", "2023-07-01", "--window", "6"]
+        closed = lambda d: d.weekday() > 4 or (d.month, d.day) > (12, 23)
+        self.assertEqual(odd(sales(closed), *args), [])
+        self.assertEqual(odd(sales(lambda d: closed(d) or date(2023, 9, 4) < d < date(2023, 9, 19)), *args), ["2023-09-01"])
+
+    def test_cli_a_fault_in_the_older_history_is_named(self):
+        from datetime import date, timedelta
+        rng = random.Random(9)
+        days = [date(2014, 1, 1) + timedelta(i) for i in range(3652)]
+        n = {d: rng.randint(18, 22) * (0.7 if d.year == 2023 else 1) for d in days}
+        text = lambda gone: "d,n\n" + "".join(f"{d},{n[d]:g}\n" for d in days if not gone(d))
+        args = ["--event", "2023-01-01", "--window", "6", "--count", "n"]
+        self.assertNotIn("! check", self.run_cli(text(lambda d: False), *args)[1])
+        for late, months in ((2018, (3, 4)), (2022, (9, 10))):  # long ago, and between the yardstick and the event
+            rc, out, _ = self.run_cli(text(lambda d: d.year == late and d.month in months and d.day > 3), *args)
+            self.assertIn(rc, (0, 1))
+            self.assertIn(f"! check the file, the verdict may come from it: month of {late}-{months[0]:02d}-01, {late}-{months[1]:02d}-01 has", out)
+
+    def test_cli_a_revised_total_beside_the_old_one_is_named(self):
+        from datetime import date, timedelta
+        weeks = [(date(2014, 1, 6) + timedelta(7 * i), 95 + i * 7 % 11) for i in range(521)]
+        args = ["--event", "2023-01-01", "--window", "6", "--count", "n", "--json"]
+        for again, want in (((), []), (("2023-02-13", "2023-04-17"), ["2023-02-01", "2023-04-01"]), (("2018-02-12",), ["2018-02-01"])):
+            text = "d,n\n" + "".join(f"{d},{n}\n" + f"{d},{n + 1}\n" * (str(d) in again) for d, n in weeks)
+            self.assertEqual(json.loads(self.run_cli(text, *args)[1])["check_file"], want)
+
+    def test_cli_a_fall_to_nothing_is_a_change(self):
+        rc, out, _ = self.run_cli(self.table(self.months(114, 0, 108)), "--event", "2024-01-01", "--count", "n", "--json")
+        self.assertEqual((rc, json.loads(out)["after"], json.loads(out)["verdict"]), (1, 0, "change"))
+
+    def test_cli_weeks_start_at_the_event(self):
+        from datetime import date, timedelta
+        rng, day = random.Random(5), date(2018, 1, 1)
+        rows = "".join(f"{day + timedelta(i)}\n" for i in range(2200)
+                       for _ in range(rng.randint(8, 12) if i < 2000 else rng.randint(5, 7)))
+        rc, out, _ = self.run_cli("d\n" + rows, "--event", str(day + timedelta(2000)), "--every", "week", "--json")
+        r = json.loads(out)
+        self.assertEqual((rc, r["window"]), (1, 28))
+        self.assertAlmostEqual(r["effect"], 0.6, delta=0.05)
+
+    def test_cli_bad_input(self):
+        ok = self.table(self.months(84))
+        for text, args, word in (
+                ("d,n\n", ["--event", "2021-01-01"], "no usable rows"),
+                (ok, ["--event", "2021-13-01"], "--event"),
+                (ok, ["--event", "2031-01-01"], "both sides"),
+                (ok, ["--event", "2021-01-01", "--announced", "2021-02-01"], "--announced"),
+                (ok, ["--event", "2021-01-01", "--window", "-1"], "--window"),
+                ("d,n\n" + "2021-01-01,x\n2021-02-01,-4\n2021-03-01,nan\n", ["--event", "2021-01-01", "--count", "n"], "no usable rows"),
+                (ok + "0021-01-01,5\n", ["--event", "2021-01-01", "--count", "n"], "wrong year")):
+            rc, _, err = self.run_cli(text, *args)
+            self.assertEqual(rc, 2, args)
+            self.assertIn(word, err)
+
+
 # harvestwright: paper 1905.03222 and lo-repeat-sales - 2026-12-12
 class CqrRepeatTests(unittest.TestCase):
     def test_vei_flag_needs_ci_clear_of_range(self):

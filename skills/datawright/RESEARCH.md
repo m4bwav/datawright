@@ -148,3 +148,13 @@ Notes in technique-harvest ai-docs/books (kohavi-online-experiments, bruce-pract
 - Sources: Rey, Arribas-Bel and Wolf, Geographic Data Science with Python, 2023, ch. 7, 11 and 12; https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv (sales), https://datacatalog.cookcountyil.gov/resource/x54s-btds (building facts), https://datacatalog.cookcountyil.gov/resource/pabr-t5kh (coordinates and codes), all read 2026-12-22
 - Magnitude: minor
 - Applied: C-20261222-3
+
+### R-20261222-4 · 2026-12-22 · Whether a count changed at a date
+<!-- harvestwright: 2502.03012 https://arxiv.org/abs/2502.03012 tier - 2026-12-22 -->
+- Summary: Hahn, Omerovic and Waltl (arXiv 2502.03012; Journal of Housing Economics 2026, doi 10.1016/j.jhe.2026.102166; the arXiv version was read) sort a shock by three questions: prices or quantities, at once or gradual, sellers or buyers first. The answer picks the data. Austrian deeds fell to 0.73 of their level after a lending rule and listings only to 0.91. Their count model is negative binomial with a yearly wave; announcement and enactment are separate periods; the count index is this quarter over the same quarter a year before. Deeds had been falling before the rule was announced, which the single before-and-after figure hides.
+- What we did not take: the model's own standard errors treat weeks as independent. On synthetic counts whose errors carry over (300 runs per case, no change planted) a season-and-trend count regression with overdispersion flagged 3 to 35%, and on Connecticut deeds 23 to 79% of the pretend dates of 2012 to 2019. An AR(1) correction left 10 to 57%. So `shift` uses their year-on-year ratio and takes the yardstick from the file: the same ratio at every earlier date.
+- Checked with every month as a pretend event, windows of 3, 6 and 12 months. Months flagged with nothing planted, `compare` on the 24 months before against `shift`: Cook County IL deeds 28 to 38% against 0 to 15%; Chicago crime reports 26 to 55% against 17 to 25%; Connecticut deeds (used while choosing the method) 28 to 43% against 0 to 1%. With a planted 30% drop `shift` caught 63 to 66%, 97 to 100% and 26 to 44%. The floor of 8 windows of history comes from synthetic runs, where 5 windows gave 11 to 15% false alarms and 9 windows 5 to 13%.
+- Track: subject
+- Sources: https://arxiv.org/abs/2502.03012; https://data.ct.gov/d/5mzw-sjtu, https://datacatalog.cookcountyil.gov/resource/wvhk-k5uv and https://data.cityofchicago.org/d/ijzp-q8t2 (monthly counts, read 2026-12-22)
+- Magnitude: minor
+- Applied: `shift`
