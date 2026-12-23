@@ -7,7 +7,7 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
 ### C-20261222-6 · 2026-12-22 · 0.25.0: late says how much of the newest periods is in
-because: R-20261222-3, L-021
+because: R-20261222-9, L-021
 files: scripts/dw.py (late, arrivals, first_runs, to_day, day_warnings), SKILL.md (Step 1, one more trigger in the description), references/bulk-snapshots.md (The newest months are not all in), README.md, LEARNINGS.md, tests/test_dw.py (LateTests)
 Nothing here could see that the newest month was low only because its rows were still on their way. `dw.py late` says how much of each recent day, week, month, quarter or year is in, and how many rows to expect, with a range. It shows what every period held at the age the newest one has now, and how long to wait until a period is 95% in. It needs the day a row happened and the day it came in; for dated pulls the file of `index build` will do. One big load, a last day cut short and dates still to come are left out and named. Exit 1 while a finished period is not in yet.
 Measured with replays that see only what had come in by that day. Held out, 628,395 New York City deeds, signed against recorded, 95 months:
