@@ -2383,11 +2383,13 @@ def peers(rows: list[dict], by: list[str], source: str, value: str, far: float =
             for s, x in g.items() if len(g) > 1 else ():
                 gaps.setdefault(s, []).append((x - statistics.median(y for t, y in g.items() if t != s), k))
         judged = {s: statistics.median(d for d, _ in ds) for s, ds in gaps.items() if len(ds) >= min_groups}
-        bad = sorted(((-sum(abs(d) >= lim for d, _ in gaps[s]), -abs(m), s) for s, m in judged.items() if abs(m) >= lim))
+        # the source with the most disagreement in total goes first: its partners look off only because of it
+        bad = sorted((-sum(abs(d) for d, _ in gaps[s] if abs(d) >= lim), s) for s, m in judged.items() if abs(m) >= lim)
         if not bad:
             break
-        # as far off in as many groups, the other way round: two sources that only disagree with each other
-        pair = [s for n, m, s in bad if n == bad[0][0] and abs(m - bad[0][1]) < 1e-9][:2]
+        most, s = bad[0]
+        met = [table[k] for d, k in gaps[s] if abs(d) >= lim]
+        pair = [s] + [t for n, t in bad[1:] if n - most < 1e-9 and all(t in g for g in met)][:1]
         for s in pair:
             ds = sorted(gaps[s])
             named.append({"source": s, "factor": math.exp(judged[s]), "low": math.exp(ds[0][0]), "high": math.exp(ds[-1][0]),
