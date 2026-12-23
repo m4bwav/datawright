@@ -113,3 +113,7 @@ Say what was run, the counts, which checks proved the run (no-change rerun, plan
 ## While working: capture learnings
 
 Corrections, repeated errors, workarounds and environment facts go to [LEARNINGS.md](LEARNINGS.md) at once.
+
+## Maintenance
+
+Evergreen unit: state in [evergreen.json](evergreen.json), findings in [RESEARCH.md](RESEARCH.md), changes in [CHANGELOG.md](CHANGELOG.md), lessons in [LEARNINGS.md](LEARNINGS.md), test runs in [TESTS.md](TESTS.md). How to refresh: [MAINTENANCE.md](MAINTENANCE.md).

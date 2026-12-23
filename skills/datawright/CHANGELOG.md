@@ -14,7 +14,7 @@ No command or default changed.
 ### C-20261223-1 · 2026-12-23 · 0.27.0: SKILL.md is a short guide, the notes of each command sit in reference pages
 because: the file had grown to 45,413 bytes, two thirds of it one step with some forty bullets, and is loaded whole at every use; an agent that cuts a loaded skill at 24,000 bytes (R-20261223-1) lost half the commands
 files: SKILL.md, references/files.md, snapshots.md, models.md, prices.md, time-and-risk.md, paper-notes.md (new), scripts/dw.py (about), tests/test_skill_guide.py (new)
-SKILL.md is 8,986 bytes: the rules for every task and a table from task to command. The notes moved unchanged, each paragraph checked to be in exactly one page. `dw.py about NAME` prints one section, `dw.py about` lists them. A test keeps the guide under 12,000 bytes and wants a help text, a row and a section for every command.
+SKILL.md is 9,269 bytes: the rules for every task and a table from task to command. The notes moved unchanged, each paragraph checked to be in exactly one page. `dw.py about NAME` prints one section, `dw.py about` lists them. A test keeps the guide under 12,000 bytes and wants a help text, a row and a section for every command.
 
 ### C-20261222-12 · 2026-12-22 · 0.26.0: shift says whether a count changed at a date
 because: R-20261222-4
