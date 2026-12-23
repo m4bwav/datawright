@@ -90,9 +90,10 @@
       and how long to wait until --enough of a period is in. The growth still to
       come is the middle one of the last few periods, step by step (a chain
       ladder on medians); the same sum on earlier periods, as they stood then,
-      gives the range (it held 79 to 98% of the final counts on three sets of
-      public records). A row counts when it came in within --horizon days of its
-      event (default a third of the history, at most 365). --count COL for a
+      gives the range (it held 79 to 98% of the final counts by month on three
+      sets of public records, 60 to 87% by quarter on one). A row counts when it
+      came in within --horizon days of its event (default a third of the history,
+      at most 365). --count COL for a
       file already counted per pair of days, or to add up an amount. FILE may
       also come from `index build`: then leave out --arrived, and the first run
       that holds a key is its arrival.

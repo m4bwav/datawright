@@ -30,7 +30,7 @@ Then two more sets nobody had looked at, each scored with a second program that 
 | 30 | 2.4%, 0.2%, 87% | 2.9%, 0.2%, 97% |
 | 60 | 1.5%, 0.1%, 88% | 1.8%, 0.2%, 98% |
 
-So read the range as four in five or better, not as nine in ten.
+Austin by week, every fourth week: nearer in 414 of 416 tries, range held 90 to 92%. By quarter the range held only 60 to 87% of 30, since there are few quarters to learn from. So read the range as four in five by week or month, not as nine in ten, and less by quarter.
 
 ### C-20261222-5 · 2026-12-22 · 0.24.2: the description fits every agent
 because: Copilot CLI drops a skill whose description is over 1,024 characters (the limit of the Agent Skills format) and Codex cuts it there, so the skill was missing in one agent and lost its last triggers in the other (https://docs.nvidia.com/skills/skillevaluator/harness-check)
