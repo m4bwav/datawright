@@ -12,6 +12,7 @@
 # harvestwright: ssrn-7460013 https://doi.org/10.2139/ssrn.7460013 (Vochozka and Vrbka 2026, per-group and rolling conformal calibration with a publication lag) - 2026-12-22
 # harvestwright: jptaa-cod-interval https://doi.org/10.63642/1357-1419.1115 (Davis and Gold 2010, intervals for the COD; abstract read, the steps are from the IAAO standard, Appendix D.6, after Bonett and Seier 2006; dw.py ratio) tier - 2026-12-23
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
+# harvestwright: synvia-corp-awesome-ai-video-models https://github.com/synvia-corp/Awesome-AI-Video-Models (dw.py peers) tier - 2026-12-23
 # harvestwright: ishandutta2007-vishnu https://github.com/ishandutta2007/Vishnu (finding near-same names; dw.py near) tier - 2026-12-23
 # harvestwright: book elements-of-statistical-learning, islp-website, statistical-rethinking, python-for-data-analysis (Hastie et al.; James et al.; McElreath; McKinney) - 2026-12-04
 # harvestwright: paper jrefe-assessed-value-index https://doi.org/10.1007/BF00174805 (Clapp and Giaccotto 1992, assessed value method; read through de Haan, van der Wal and de Vries 2009, doi 10.3233/JEM-2009-0317, sale price appraisal ratio; dw.py spar) tier - 2026-12-22
@@ -164,6 +165,18 @@
       listed as conflicts with the differing columns. merge fills the kept
       row's blanks from later rows and lists every filled cell.
       Exit 0 = already unique, 1 = repeats or conflicts found, 2 = input error.
+
+  dw.py peers FILE --by a,b --source COL --value COL [--far 5] [--min-groups 3] [--json]
+      One thing priced or measured by many sources: which source writes its
+      numbers in another unit (cents, per thousand, a slipped decimal)? For each
+      source, the middle one of its ratios to the other sources over every group
+      (--by) they share. A source at --far times or more is named and set aside,
+      then the rest are judged again without it. It needs an honest majority: where
+      as many sources write the wrong unit as the right one, it may name an honest
+      one, and says "no majority"; where more do, it names honest ones and cannot
+      know. A single wrong row is not found.
+      Exit 0 = none, 1 = a source named, 2 = usage or input error, or no source
+      shares enough groups to be judged.
 
   dw.py normalize FILE --cols a,b [--map map.csv] --out OUT [--map-out map.csv] [--json]
       Fold spellings that differ only by case or whitespace onto the most
@@ -2356,6 +2369,87 @@ def cmd_fd(a) -> int:
         if r["violations"] > a.show:
             print(f"  ... {r['violations'] - a.show} more (--json for all)")
     return 1 if r["violations"] else 0
+
+
+def peers(rows: list[dict], by: list[str], source: str, value: str, far: float = 5.0, min_groups: int = 3) -> dict:
+    """Sources whose values stand a steady factor away from the other sources of the same groups.
+    Judged per source, not per row: one far price is mostly a real price, a far source is mostly a unit."""
+    if not (math.isfinite(far) and far > 1):
+        raise ValueError("--far must be a number above 1")
+    if min_groups < 1:
+        raise ValueError("--min-groups must be 1 or more")
+    raw: dict = {}
+    skipped, seen = 0, set()
+    for r in rows:
+        k, s, v = tuple(r.get(c) for c in by), r.get(source), num(r.get(value))
+        if not is_null(s):
+            seen.add(str(s))
+        if is_null(s) or any(is_null(x) for x in k) or v is None or not 0 < v < math.inf:
+            skipped += 1
+            continue
+        raw.setdefault(tuple(map(str, k)), {}).setdefault(str(s), []).append(math.log(v))
+    table = full = {k: {s: statistics.median(vs) for s, vs in g.items()} for k, g in raw.items()}
+    shared = sum(len(g) > 1 for g in table.values())
+    if not shared:
+        raise ValueError(f"no value of {','.join(by)} has a number from two sources: nothing to compare")
+    named, lim = [], math.log(far) - 1e-9
+    while True:
+        gaps: dict = {}
+        for k, g in table.items():
+            for s, x in g.items() if len(g) > 1 else ():
+                gaps.setdefault(s, []).append((x - statistics.median(y for t, y in g.items() if t != s), k))
+        judged = {s: statistics.median(d for d, _ in ds) for s, ds in gaps.items() if len(ds) >= min_groups}
+        if not judged and not named:
+            raise ValueError(f"no source shares {min_groups} groups with another (--min-groups): nothing was judged")
+        # the source with the most disagreement in total goes first: its partners look off only because of it
+        bad = sorted((-sum(abs(d) for d, _ in gaps[s] if abs(d) >= lim), s) for s, m in judged.items() if abs(m) >= lim)
+        if not bad:
+            break
+        most, s = bad[0]
+        met = [table[k] for d, k in gaps[s] if abs(d) >= lim]
+        pair = [s] + [t for n, t in bad[1:] if n - most < 1e-9 and all(t in g and len(g) == 2 for g in met)][:1]
+        for s in pair:
+            ds = sorted(gaps[s])
+            votes: Counter = Counter()  # over the whole table: who stands with s, who with the middle of the others
+            for d, k in ds:
+                rest = {t: y for t, y in full[k].items() if t != s}
+                mid = statistics.median(rest.values())
+                if abs(d) >= lim:
+                    votes.update({t: (abs(y - full[k][s]) < lim) - (abs(y - mid) < lim) for t, y in rest.items()})
+            against = sorted(t for t, n in votes.items() if n < 0)
+            most_say = len(against) > 1 + sum(n > 0 for n in votes.values())
+            named.append({"source": s, "factor": math.exp(judged[s]), "low": math.exp(ds[0][0]), "high": math.exp(ds[-1][0]),
+                          "groups": len(ds), "example": list(ds[len(ds) // 2][1]), "majority": most_say, "or": [] if most_say else against})
+        table = {k: {s: x for s, x in g.items() if s not in pair} for k, g in table.items()}
+    return {"rows": len(rows), "skipped": skipped, "groups": len(raw), "shared": shared, "sources": len(seen),
+            "thin": sorted(seen - set(judged) - {n["source"] for n in named}),
+            "unread": sorted(seen - {s for g in raw.values() for s in g}), "named": named}
+
+
+def cmd_peers(a) -> int:
+    rows = load(a.file)
+    by = [c.strip() for c in a.by.split(",") if c.strip()]
+    cols = list(rows[0]) if rows else []
+    if missing := [c for c in by + [a.source, a.value] if c not in cols]:
+        raise ValueError(f"column {missing[0]!r} not in {a.file} columns {cols}")
+    if not by or a.source in by:
+        raise ValueError("--by names what the sources have in common, so it needs a column and not the --source one")
+    r = peers(rows, by, a.source, a.value, a.far, a.min_groups)
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 1 if r["named"] else 0
+    print(f"{r['rows']} rows ({r['skipped']} without a positive {a.value}, a source or a key), {r['groups']} groups, "
+          f"{r['shared']} with two or more of the {r['sources']} sources; {len(r['thin'])} sources share too few to judge")
+    if r["unread"]:
+        print(f"  no usable {a.value} at all from {len(r['unread'])}: {', '.join(r['unread'][:5])}{' ...' if len(r['unread']) > 5 else ''}")
+    for n in r["named"]:
+        other = "" if n["majority"] else "; the others do not agree either, no majority" if not n["or"] else (
+            f"; or {', '.join(n['or'][:3])}{' ...' if len(n['or']) > 3 else ''} off instead, no majority says which")
+        print(f"  {n['source']}: x{n['factor']:.4g} the others over {n['groups']} groups (x{n['low']:.4g} to x{n['high']:.4g}), "
+              f"e.g. {','.join(n['example'])}{other}")
+    if not r["named"]:
+        print(f"  no source is {a.far:g} times or more off")
+    return 1 if r["named"] else 0
 
 
 def fold(v: str) -> str:
@@ -5168,6 +5262,16 @@ def main(argv=None) -> int:
     w.add_argument("--scan", action="store_true", help="list single-column dependencies that hold")
     w.add_argument("--show", type=int, default=5, help="keys with more than one value to print (default 5)")
     w.add_argument("--json", action="store_true", help="print the result as JSON")
+    pe = sub.add_parser("peers", help="which source writes its numbers in another unit than the other sources",
+                        description="Name the source whose numbers stand a steady factor from the others. Needs an honest majority: "
+                        "with as many wrong sources as right ones, or more, it names right ones too.")
+    pe.add_argument("file", help="CSV file, or JSON holding a list of objects")
+    pe.add_argument("--by", required=True, help="column(s) that say what is measured, comma separated (model,size)")
+    pe.add_argument("--source", required=True, help="column that says who gave the number (shop, station, feed)")
+    pe.add_argument("--value", required=True, help="the number to compare, above 0")
+    pe.add_argument("--far", type=float, default=5.0, help="name a source at this factor or more from the others (default 5)")
+    pe.add_argument("--min-groups", type=int, default=3, help="groups a source must share with others to be judged (default 3)")
+    pe.add_argument("--json", action="store_true", help="print the result as JSON")
     z = sub.add_parser("normalize", help="fold case and whitespace spellings with a saved, reapplied map")
     z.add_argument("file", help="CSV file, or JSON holding a list of objects")
     z.add_argument("--cols", required=True, help="text columns to fold, comma separated")
@@ -5345,7 +5449,7 @@ def main(argv=None) -> int:
                 "series": cmd_series, "late": cmd_late, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
-                "dedupe": cmd_dedupe, "spar": cmd_spar, "normalize": cmd_normalize, "near": cmd_near, "fd": cmd_fd,
+                "dedupe": cmd_dedupe, "spar": cmd_spar, "normalize": cmd_normalize, "near": cmd_near, "fd": cmd_fd, "peers": cmd_peers,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
                 "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "shift": cmd_shift, "index": cmd_index, "find": cmd_find, "about": cmd_about}[a.cmd](a)
     except (OSError, ValueError, OverflowError, csv.Error, sqlite3.Error) as e:

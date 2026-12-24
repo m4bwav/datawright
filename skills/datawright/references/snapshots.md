@@ -2,7 +2,7 @@
 
 For a source that is pulled again and again: a county export, an API dump, a scrape, a folder of runs. `DW` is `python "<the skill's folder>/scripts/dw.py"`; `DW about NAME` prints one section of this page.
 
-Contents: [diff](#diff) · [The same thing from several sources](#the-same-thing-from-several-sources) · [Rows filled in from a service](#rows-filled-in-from-a-service) · [join](#join) · [upsert](#upsert) · [index](#index) · [find](#find)
+Contents: [diff](#diff) · [The same thing from several sources](#the-same-thing-from-several-sources) · [Rows filled in from a service](#rows-filled-in-from-a-service) · [peers](#peers) · [join](#join) · [upsert](#upsert) · [index](#index) · [find](#find)
 
 ## diff
 
@@ -21,6 +21,18 @@ When the same thing arrives from several sources (one property on three listing 
 ## Rows filled in from a service
 
 When enriching rows from an outside service (geocoding, an API per row): keep values a source already gave (its coordinates beat a geocode of its address text), take a coordinate pair both or neither, store a miss with its date and retry it later rather than caching it forever, and pace requests one queue per host with a capped `Retry-After` wait.
+
+## peers
+
+Many sources price or measure the same things, and one of them writes cents, a price per thousand, or a decimal in the wrong place: `DW peers FILE --by model,size --source shop --value price`. For each source it takes the middle one of its ratios to the other sources, over every group they share, and names those at `--far` (5) times or more. Exit 1 when it names one. Then read that source's own page before you change a number.
+
+Run it before you print the cheapest, the dearest or the biggest gap: wrong numbers gather at the ends of such lists. In a public price index 5 of 796 prices stood ten times too high, all from one shop, and they gave the two biggest savings in its headline table. `profile` said "outliers:77" there.
+
+It judges sources, not rows. A single price far from its peers was a real price in most cases tried, so a lone wrong row is not named. A named source can also be a very cheap or a very dear one: a factor close to 10, 60, 100 or 1000 speaks for a unit. Units less than 5 times apart (pounds and kilos, kilocalories and kilojoules) need `--far 2`, which names more real differences too. Values of 0 or less and text such as `€30.00` are left out and counted, and a source with no usable number at all is listed.
+
+**It needs an honest majority.** With as many wrong sources as right ones it names a right one in about half of all tables. The finding then mostly ends in "no majority says which" and lists the other side; two sources that only disagree with each other are such a case, and both are named. When most sources are wrong it names the right ones, and nothing in the file shows that.
+
+More that it cannot see: sources with different price levels, such as regions, get an honest one named in 5 to 12% of tables, and in far more when the levels lie very far apart. With only 3 shared groups it found a tenfold error in 37 to 68% of tables, with 6 in 85 to 100%. `Shop`, `shop` and `shop ` count as three sources, so run [normalize](files.md#normalize) first. The time grows with the square of the sources per group. When no source shares enough groups it stops with exit 2, as nothing was judged.
 
 ## join
 
