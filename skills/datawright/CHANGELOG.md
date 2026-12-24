@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261223-16 · 2026-12-23 · peers names a source whose numbers are in another unit (0.30.0)
+because: R-20261223-12
+files: scripts/dw.py (peers), SKILL.md (Compare, join and store pulls), references/snapshots.md (peers), RESEARCH.md, README.md, tests/test_peers.py
+One source that writes cents or a price per thousand spoils every "cheapest" list, and `profile`, `groups` and `fd` did not point to it. `peers` takes each source's middle ratio to the others over all groups they share and names those 5 times or more off. In a public price index it named the one shop whose prices stood ten times too high. On models.dev, with one of 240 providers at a time multiplied by ten, it named 225. It needs an honest majority and says so where none decides; it does not find a single wrong row. Seen in the price index by synvia-corp, https://github.com/synvia-corp/Awesome-AI-Video-Models.
+
 ### C-20261223-15 · 2026-12-23 · `find` tells C# from C++ (0.29.0)
 because: sqlite's word index drops the sign, so C# and C++ both became "c" and gave the same list, topped by plain C. github.com/sickn33/agentic-awesome-skills had lost the same names in its own search. On its 3,913 skill descriptions each query now returns the 9 rows that name it and no other; before, 24 for either
 files: scripts/dw.py (`sign_words`, `find_index`, `word_rank`), tests/test_text.py
