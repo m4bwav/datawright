@@ -2,7 +2,7 @@
 name: datawright
 description: "Data engineering and data science on one machine: diff snapshots by key, process only new or changed rows, upsert, dedupe, profile or schema-check a CSV or JSON file, find rows about a topic, pick DuckDB or sqlite over Spark. Load it before hand-writing any of this, or splits, bins, drift, calibration or survival code: dw.py has them. Use on 'what changed since last pull', 'index all my run folders', 'diff old.csv and new.csv by id', 'which rows are about X', 'profile this CSV', 'remove duplicate rows', 'fix inconsistent categories', 'can I trust this column', 'build a small pipeline', 'fit a regression to these values or scores', 'find underpriced items', 'are assessments fair or regressive', 'prediction interval for a price', 'price index from repeat sales', 'is location left in the residuals', 'unsmooth appraisal returns', 'days on market', 'churn survival curve', 'default probability from a credit spread', 'why is last month low', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
 metadata:
-  version: "0.28.0"
+  version: "0.29.0"
 ---
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
