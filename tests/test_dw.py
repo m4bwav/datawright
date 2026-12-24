@@ -805,15 +805,109 @@ class RatioConformalTests(unittest.TestCase):
         self.assertAlmostEqual(s["vei"], 48.53, places=2)
         self.assertAlmostEqual(s["vei_ci"][0], 29.52, places=2)
         self.assertAlmostEqual(s["vei_ci"][1], 67.54, places=2)
+        # harvestwright: jptaa-cod-interval https://doi.org/10.63642/1357-1419.1115 - 2026-12-23
+        for got, want, places in ((s["median_ci"], (0.7867, 0.9840), 4), (s["cod_ci"], (21.878, 28.618), 3), (s["prb_ci_plain"], (0.0864, 0.2878), 3)):
+            self.assertAlmostEqual(got[0], want[0], places=places)
+            self.assertAlmostEqual(got[1], want[1], places=places)
+        missed, unsure = dw.ratio_verdict(s)
+        self.assertEqual([m.split(" ")[0] for m in missed], ["uniformity:", "vertical:", "vertical:"])
+        self.assertIn("level: median ratio 0.868", unsure[0])  # 0.787 to 0.984 reaches 0.90: an indicator, not proof
+        self.assertIn("not proven on 54 sales", unsure[0])
+
+    def test_ratio_fails_a_range_only_when_the_interval_is_outside(self):
+        rnd = random.Random(2)
+
+        def homes(n, noise):  # as much random error in the assessed value as in the price: uneven, fair to cheap and dear
+            worth = [100_000 * math.exp(rnd.gauss(0, 0.5)) for _ in range(n)]
+            return [(w * math.exp(rnd.gauss(0, noise)), w * math.exp(rnd.gauss(0, noise))) for w in worth]
+        few, many = homes(25, 0.14), homes(900, 0.21)
+        s = dw.ratio_study(few)
+        self.assertGreater(s["cod"], 15)
+        self.assertLess(s["cod_ci"][0], 15)
+        self.assertEqual(dw.ratio_verdict({k: s[k] for k in ("n", "median", "cod", "cod_ci", "conf")})[0], [])
+        self.assertIn("COD", " ".join(dw.ratio_verdict(s)[1]))
+        self.assertIn("uneven; 90% interval", " ".join(dw.ratio_flags(dw.ratio_study(many))))
+        self.assertIn("4 sales are too few", " ".join(dw.ratio_verdict(dw.ratio_study([(50, 100), (60, 100), (90, 100), (70, 100)], trim=0))[1]))
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "s.csv")
+            f.write_text("g,av,sp\n" + "".join(f"few,{a},{b}\n" for a, b in few) + "".join(f"many,{a},{b}\n" for a, b in many), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(dw.main(["ratio", str(f), "--value", "av", "--price", "sp", "--by", "g"]), 1)
+            self.assertIn("  ? uniformity: COD", out.getvalue())
+            self.assertIn("2 groups: 1 miss a range, 1 not settled, 0 meet all", out.getvalue())
+            g = Path(d, "few.csv")
+            g.write_text("av,sp\n" + "".join(f"{a},{b}\n" for a, b in few), encoding="utf-8")
+            self.assertEqual(dw.main(["ratio", str(g), "--value", "av", "--price", "sp"]), 0)
+            self.assertEqual(dw.main(["ratio", str(g), "--value", "av", "--price", "sp", "--conf", "1"]), 2)
+
+    def ratio_run(self, text, *more):
+        with tempfile.TemporaryDirectory() as d:
+            f, out = Path(d, "s.csv"), io.StringIO()
+            f.write_text("g,av,sp\n" + text, encoding="utf-8")
+            with contextlib.redirect_stdout(out):
+                code = dw.main(["ratio", str(f), "--value", "av", "--price", "sp", *more])
+        return code, out.getvalue()
+
+    def test_a_group_with_one_sale_misses_nothing(self):
+        fair = "".join(f"fair,{(0.86 + i * 11 % 30 / 100) * 1.03 ** i},{1.03 ** i}\n" for i in range(120))
+        code, text = self.ratio_run(fair + "one,90,100\nnone,90,0\n", "--by", "g")
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("!", text)
+        self.assertEqual(text.count("  ? too few sales for a ratio study"), 2)
+        self.assertIn("3 groups: 0 miss a range, 0 not settled, 1 meet all, 2 have too few sales", text)
+        for rows in ("one,90,100\n", "none,90,0\n"):  # nothing in the file can be judged: neither a pass nor a miss
+            code, text = self.ratio_run(rows)
+            self.assertEqual(code, 2)
+            self.assertIn("nothing to judge", text)
+            self.assertEqual(self.ratio_run(rows, "--json")[0], 2)
+
+    def test_no_interval_at_a_high_confidence_is_not_a_miss(self):
+        for n, conf in ((6, 0.99), (8, 0.999)):
+            s = dw.ratio_study([(p * (1.5 + i / 100), p) for i, p in enumerate(range(100, 100 + 7 * n, 7))], conf=conf)
+            self.assertIsNone(s["median_ci"])
+            missed, unsure = dw.ratio_verdict(s)
+            self.assertNotIn("level", " ".join(missed))
+            self.assertIn(f"but {n} sales are too few for a {100 * conf:g}% interval", " ".join(unsure))
+        self.assertIn("COD 0.0", " ".join(dw.ratio_flags(dw.ratio_study([(p, p) for p in range(100, 107)]))))  # all alike: a miss
+
+    def test_prb_and_prd_intervals_hold_when_the_spread_changes_with_price(self):
+        rnd = random.Random(4)
+
+        def sample(n):  # fair to cheap and dear, but the farther from the middle price the wilder the ratio
+            x = [rnd.gauss(0, 0.6) for _ in range(n)]
+            return [(2e5 * math.exp(v + (0.03 + 0.5 * v * v) * rnd.gauss(0, 1)), 2e5 * math.exp(v)) for v in x]
+        true = dw.ratio_study(sample(40_000), redraws=0)
+        held = dict.fromkeys(("prb_ci_plain", "prb_ci", "prd_ci"), 0)
+        for _ in range(60):
+            s = dw.ratio_study(sample(40))
+            for k in held:
+                held[k] += s[k][0] <= true[k[:3]] <= s[k][1]
+        self.assertLess(held["prb_ci_plain"], 46)
+        self.assertGreaterEqual(min(held["prb_ci"], held["prd_ci"]), 50, held)
+        few = sample(50)
+        self.assertEqual(dw.ratio_study(few)["prb_ci"], dw.ratio_study(few[::-1])["prb_ci"])  # the order of the rows is no matter
+
+    def test_cod_interval_counts_trimmed_sales_but_not_a_dollar_deed(self):
+        rnd = random.Random(8)
+        clean = [(100 * math.exp(rnd.gauss(0, 0.2)), 100) for _ in range(196)]
+        wide = dw.ratio_study(clean + [(260, 100)] * 4)
+        self.assertEqual((dw.ratio_study(clean)["trimmed"], wide["trimmed"]), (3, 7))
+        kept = sorted(av / sp for av, sp in clean)[:-3]
+        self.assertGreater(wide["cod_ci"][1] - wide["cod_ci"][0], 1.1 * (dw.cod_ci(kept)[1] - dw.cod_ci(kept)[0]))
+        dollar = dw.ratio_study(clean + [(100, 1)] * 4)
+        self.assertLess(dollar["cod_ci"][1] / dollar["cod_ci"][0], 1.5)  # without the cap the width is a factor of 4
+        self.assertIsNone(dw.cod_ci([1.0] * 9))
+        self.assertIsNone(dw.cod_ci([1.0, 1.1, 0.9]))
 
     def test_ratio_trim_and_edge_inputs(self):
         pairs = [(100, 100)] * 30 + [(1000, 100), (0, 100), (None, 5), (50, -1)]
         s = dw.ratio_study(pairs, trim=1.5)
         self.assertEqual((s["n_in"], s["trimmed"], s["n"]), (31, 1, 30))
         self.assertEqual(s["cod"], 0)
-        self.assertIn("COD 0.0 below 5", " ".join(dw.ratio_flags(s)))
+        self.assertIn("COD 0.0 outside 5 to 15 (suspect sales chasing", " ".join(dw.ratio_flags(s)))
         self.assertEqual(dw.ratio_study([(1, 1)], trim=0)["n"], 1)
-        self.assertEqual(dw.ratio_flags({"n": 1}), ["too few sales for a ratio study"])
+        self.assertEqual(dw.ratio_verdict({"n": 1}), ([], ["too few sales for a ratio study"]))
 
     def test_conformal_quantile_and_small_n(self):
         self.assertEqual(dw.conformal_q([1, 2, 3, 4, 5, 6, 7, 8, 9], 0.1), 9)
@@ -832,7 +926,12 @@ class RatioConformalTests(unittest.TestCase):
 
     def test_median_ci_order_statistics(self):
         self.assertIsNone(dw.median_ci([1, 2, 3, 4, 5]))
-        self.assertEqual(dw.median_ci(list(range(1, 101))), [40, 60])  # n=100: ranks 40 and 60
+        self.assertEqual(dw.median_ci(list(range(1, 101))), [40, 61])  # n=100: rank 40 from either end
+        for n, conf, low in ((10, 0.90, 0.1067 * 2 + 0.8933 * 3), (17, 0.95, 0.9899 * 5 + 0.0101 * 6), (30, 0.90, 0.9876 * 11 + 0.0124 * 12)):
+            got = dw.median_ci(list(range(1, n + 1)), conf)  # rows of the standard's tables D.4.1 and D.4.2
+            self.assertAlmostEqual(got[0], low, places=3)
+            self.assertAlmostEqual(got[1], n + 1 - low, places=3)
+        self.assertIsNone(dw.median_ci([1, 2, 3, 4, 5, 6], 0.99))
 
     def test_tier_relative_separates_regressivity_from_a_local_gap(self):
         # county: ratio falls with price (regressive); "dear" sits on that line, "gap" sits 20% under it
