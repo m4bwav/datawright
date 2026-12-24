@@ -6,6 +6,16 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261223-15 · 2026-12-23 · `find` tells C# from C++ (0.29.0)
+because: sqlite's word index drops the sign, so C# and C++ both became "c" and gave the same list, topped by plain C. github.com/sickn33/agentic-awesome-skills had lost the same names in its own search. On its 3,913 skill descriptions each query now returns the 9 rows that name it and no other; before, 24 for either
+files: scripts/dw.py (`sign_words`, `find_index`, `word_rank`), tests/test_text.py
+C#, F# and C++ are words of their own in the index and in the query, also in C++17. An index kept with `--db` is rebuilt once.
+
+### C-20261223-13 · 2026-12-23 · ratio: a range is missed only when its whole interval is outside (0.29.0)
+because: R-20261223-10
+files: scripts/dw.py (cod_ci, t_crit, median_ci, redraw_errors, ratio_study, ratio_verdict, cmd_ratio), references/prices.md (ratio), RESEARCH.md, tests/test_dw.py
+The median, COD, PRB and PRD of a sample were judged on the bare number, so small groups failed by luck: on samples from Philadelphia tracts 17.9% of the ranges a tract keeps were called missed, now 1.3%. The price: 41.3% of the clearly missed ranges are not proven at 10 to 200 sales, 18.1% before. A number outside its range whose interval still reaches it, or that has too few sales for an interval at `--conf`, prints as `?` (JSON: `unsettled`) and no longer gives exit 1; neither does a group under 20 sales by itself. Groups with 0 or 1 usable sales are counted apart, and a file with no group of 2 gives exit 2 instead of 1. The COD interval is Bonett and Seier's as printed in the IAAO standard of 2026 (Appendix D.6), after Davis and Gold 2010, https://doi.org/10.63642/1357-1419.1115. The PRB and PRD intervals take their error from 100 redraws of the sales; the standard's plain PRB interval held only 75 to 79% and is kept as `prb_ci_plain` in the JSON. The median interval now takes the standard's ranks (D.2, D.4); it sat one rank off at one end.
+
 ### C-20261223-3 · 2026-12-23 · near lists spellings that may name one thing, and normalize applies the ones you confirm (0.28.0)
 because: R-20261223-9
 files: scripts/dw.py (near, confirmed, normalize), SKILL.md (Look at a file), references/files.md (near), RESEARCH.md, README.md, tests/test_near.py
