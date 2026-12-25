@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261225-4 · 2026-12-25 · top says how sure a place on a top list is when the values carry a published error (0.32.0)
+because: R-20261225-3
+files: scripts/dw.py (top_chance, cmd_top, _beside, cmd_order), SKILL.md (Fit and judge a model), references/models.md (top), README.md, tests/test_dw.py
+`order` needs past rows whose real value is known; survey and rate estimates have none, but they carry a margin of error. `top` turns it into each row's chance to be among the real top N, says how many of the list belong there, and warns where the highest values carry the largest errors. The files of `top` and `order` keep a `rank` column of the input as `rank_in`; `order` used to write over it.
+
 ### C-20261225-3 · 2026-12-25 · notes: a pretrained table model, trends and trees, a yardstick for hedonic coefficients (0.31.0)
 because: R-20261225-2; Boucher, https://zenodo.org/records/23933423
 files: references/paper-notes.md (Round 7), references/models.md (Before fitting), references/prices.md (hedonic)

@@ -986,6 +986,70 @@ class RatioConformalTests(unittest.TestCase):
         self.assertEqual(table[-1][1], 0.0)
         self.assertEqual(len(dw.lead_table([1.0], [0.5])), 1)
 
+    def test_top_counts_who_belongs(self):
+        rng = random.Random(5)
+        def run(rows, *more, js=True):
+            with tempfile.TemporaryDirectory() as d:
+                f, out = Path(d, "t.csv"), Path(d, "o.csv")
+                f.write_text("id,v,se,moe,lo,hi\n" + "\n".join(",".join(map(str, r)) for r in rows) + "\n", encoding="utf-8")
+                buf, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+                    code = dw.main(["top", str(f), "--value", "v", *(["--json"] if js else []), "--out", str(out), *more])
+                got = list(csv.DictReader(out.open(encoding="utf-8"))) if out.exists() else []
+                return code, json.loads(buf.getvalue()) if js and code < 2 else buf.getvalue() + err.getvalue(), got
+        said, true = [], []
+        def body(n, spread):
+            real, rows = [rng.gauss(0, spread) for _ in range(n)], []
+            for i, t in enumerate(real):
+                e = math.exp(rng.gauss(0, 0.6)); v = t + rng.gauss(0, e)
+                rows.append((i, v, e, e * 1.6448536, v - 1.959964 * e, v + 1.959964 * e))
+            return real, rows
+        for _ in range(12):  # what it says is what is so
+            real, rows = body(300, 1)
+            code, res, out = run(rows, "--se", "se", "--size", "30")
+            best = set(sorted(range(300), key=lambda i: -real[i])[:30])
+            said.append(res["expected_right"] / 30); true.append(sum(int(r["id"]) in best for r in out[:30]) / 30)
+            self.assertAlmostEqual(sum(float(r["chance"]) for r in out), 30, delta=0.3)
+        self.assertAlmostEqual(sum(said) / 12, sum(true) / 12, delta=0.06)
+        self.assertEqual([r["rank"] for r in out[:3]], ["1", "2", "3"]); self.assertEqual(sum(r["on_list"] == "1" for r in out), 30)
+        chances = [r["chance"] for r in out]
+        for more in (["--margin", "moe", "--level", "90"], ["--low", "lo", "--high", "hi"]):  # the same error, printed another way
+            again = [r["chance"] for r in run(rows, *more, "--size", "30")[2]]
+            self.assertLess(max(abs(float(a) - float(b)) for a, b in zip(chances, again)), 0.002)
+        turned = [(i, -v, e, m, lo, hi) for i, v, e, m, lo, hi in rows]
+        self.assertEqual([r["id"] for r in run(turned, "--se", "se", "--size", "30", "--lowest")[2]], [r["id"] for r in out])
+        big = [(i, v * 1e6 + 1e9, e * 1e6, m, lo, hi) for i, v, e, m, lo, hi in rows]  # units do not matter
+        self.assertEqual([r["chance"] for r in run(big, "--se", "se", "--size", "30")[2]], chances)
+
+        same = [(i, 5, 1, 1, 4, 6) for i in range(20)]
+        code, res, _ = run(same, "--se", "se"); self.assertEqual((code, res["told_apart"], res["expected_right"]), (1, False, 0.2))
+        self.assertIn("this list says nothing", run(same, "--se", "se", js=False)[1])
+        swing = [(i, 3 * (1 if i % 2 else -1) * (1 + i / 40), 10, 0, 0, 0) for i in range(40)]  # they vary less than their errors
+        self.assertEqual(run(swing, "--se", "se")[0], 1)
+        lean = [(i, i + rng.gauss(0, 1), 1 + i / 10, 0, 0, 0) for i in range(60)]
+        self.assertIn("carry the largest errors", run(lean, "--se", "se", js=False)[1])
+        self.assertNotIn("carry the largest errors", run(lean, "--se", "se", "--lowest", js=False)[1])
+        code, res, _ = run([*rows[:20], ("x", "", 1, 1, 1, 1), ("y", 3, 0, 0, 3, 3), ("z", 3, "", "", "", "")], "--se", "se", "--size", "0.25")
+        self.assertEqual((code, res["rows"], res["left_out"], res["list"]), (0, 20, 3, 5))
+        for bad, says in ((["--se", "se", "--margin", "moe"], "one way"), ([], "one way"), (["--low", "lo"], "one way"), (["--se", "nope"], "no column"),
+                          (["--se", "se", "--size", "300"], "whole list"), (["--se", "se", "--size", "2.5"], "--size"), (["--se", "se", "--size", "0"], "--size"),
+                          (["--se", "se", "--size", "nan"], "--size"), (["--margin", "moe", "--level", "0.9"], "--level")):
+            code, text, _ = run(rows, *bad); self.assertEqual(code, 2, bad); self.assertIn(says, text)
+        code, text, _ = run(rows[:9], "--se", "se"); self.assertEqual(code, 2); self.assertIn("needs 10 rows", text)
+
+    def test_a_rank_column_of_the_file_is_not_lost(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, cal, out = Path(d, "t.csv"), Path(d, "cal.csv"), Path(d, "o.csv")
+            f.write_text("chance,rank,se\n" + "\n".join(f"n{i},{i * 7 + .5},1" for i in range(12)) + "\n", encoding="utf-8")
+            cal.write_text("rank,y\n" + "\n".join(f"{i},{i}" for i in range(120)) + "\n", encoding="utf-8")
+            for args in (["top", str(f), "--value", "rank", "--se", "se"], ["order", str(cal), "--new", str(f), "--target", "y", "--pred", "rank"]):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    self.assertEqual(dw.main([*args, "--key", "chance", "--out", str(out)]), 0)
+                first = next(csv.DictReader(out.open(encoding="utf-8")))
+                self.assertEqual((first["rank"], first["rank_in"]), ("1", "77.5")); self.assertIn("n11", list(first.values()))
+                self.assertRegex(buf.getvalue(), r"\n +1 .*77\.5  n11")
+
     def test_order_settles_far_pairs_only(self):
         rng = random.Random(2)
         def body(preds):

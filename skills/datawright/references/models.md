@@ -2,7 +2,7 @@
 
 What to settle before a fit, how to score one honestly, and how to compare groups. `DW` is `python "<the skill's folder>/scripts/dw.py"`; `DW about NAME` prints one section of this page.
 
-Contents: [Before fitting](#before-fitting) · [Score a model](#score-a-model) · [split](#split) · [corr](#corr) · [bins](#bins) · [range](#range) · [drift](#drift) · [lift](#lift) · [compare](#compare) · [groups](#groups) · [level](#level) · [conformal](#conformal) · [order](#order)
+Contents: [Before fitting](#before-fitting) · [Score a model](#score-a-model) · [split](#split) · [corr](#corr) · [bins](#bins) · [range](#range) · [drift](#drift) · [lift](#lift) · [compare](#compare) · [groups](#groups) · [level](#level) · [conformal](#conformal) · [order](#order) · [top](#top)
 
 ## Before fitting
 
@@ -131,3 +131,13 @@ Do not compare ranges instead. Two 80% ranges that do not overlap are a much har
 The method follows Conformal ordering (arXiv:2610.40340) but for one thing. The paper holds the share of wrong pairs over all it settles; far pairs are so safe that the close ones it lets through were wrong in 21 to 39% of cases. Here every lead has to pass by itself; the closest tenth of the settled pairs was wrong in 18%, in 22% on top-20 lists. In single cases it was 40% (one model without location), so leave some slack.
 
 It needs calibration rows like the list: 200 or more, from the same months, and `--relative` for prices. A list picked by something else than the prediction (only homes a seller cut in price) breaks it. `--wrong` is per pair: across 190 pairs some will be wrong.
+
+## top
+
+Who belongs on a list of the highest (or `--lowest`) rates, scores or medians when each is an estimate with a published error: `DW top FILE --value rate --se se` (or `--margin moe`, or `--low ci_low --high ci_high`) `[--level 90] [--size 25] [--key county] [--out OUT.csv]`. `--size` is a share or a number of rows. `--level` is what the margin or interval was printed at: 95 by default, but the American Community Survey prints 90. `order` needs past rows with the real value; this needs only the error.
+
+The top of such a list fills up with the rows known least, because they swing most. Each estimate is pulled to the mean by its own error, and `chance` says how likely the row is among the real top `--size`. Of the 50 US counties with the most low-weight births it left about 30, with 5% for the one in first place; seven years later 10 of the 16 rows it had at 80% or more were still on the list, and 5 of the 17 under 50%. Say how many of a list hold ("about 30 of the 50"), and name rows at 80% or more. The order stays that of the estimate: picking the same number by chance gave no better list.
+
+Tested against the later value of the same places, on 17 lists of US counties and census tracts (survey years that do not overlap), a third and a tenth of each, highest and lowest: listed rows at 50% or more were on the later list in 64 to 76% of cases, those under 50% in 34 to 47%. The mean chance read 9 to 17 points above the share that was still there: places change in five to eight years, and the later figure has an error too. So it says who is on the list now, not who stays.
+
+It assumes one bell curve of real values. Where the highest values also carry the largest errors, the command says so: small rural counties do have more fatal crashes and child deaths, and there rows under 50% stayed on the list as often as the others or more often. Do not use the chances then. Two kinds in one file (pitchers among batters) break it too: run them apart. Exit 1 means that the values differ no more than their errors would make them, and the list says nothing.

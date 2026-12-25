@@ -12,6 +12,7 @@
 # harvestwright: ssrn-7460013 https://doi.org/10.2139/ssrn.7460013 (Vochozka and Vrbka 2026, per-group and rolling conformal calibration with a publication lag) - 2026-12-22
 # harvestwright: paper 2610.10168 https://arxiv.org/abs/2610.10168 (Sen and Saha 2026, ranges from the neighbours' calibration errors, conformal --near) tier - 2026-12-24
 # harvestwright: paper 2610.40340 https://arxiv.org/abs/2610.40340 (Conformal ordering, calibration pairs for the order of a ranked list, dw.py order) tier - 2026-12-24
+# harvestwright: paper 2610.15672 https://arxiv.org/abs/2610.15672 (published margins of error decide who is on a top list; with W7221723494, dw.py top) tier - 2026-12-25
 # harvestwright: jptaa-cod-interval https://doi.org/10.63642/1357-1419.1115 (Davis and Gold 2010, intervals for the COD; abstract read, the steps are from the IAAO standard, Appendix D.6, after Bonett and Seier 2006; dw.py ratio) tier - 2026-12-23
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 # harvestwright: synvia-corp-awesome-ai-video-models https://github.com/synvia-corp/Awesome-AI-Video-Models (dw.py peers) tier - 2026-12-23
@@ -3643,8 +3644,8 @@ def cmd_order(a) -> int:
         above = bisect.bisect_right(preds, -p - need) if need is not None else 0
         below = m - bisect.bisect_left(preds, -p + need) if need is not None else 0
         settled += below
-        out.append({**rows[i], "rank": n + 1, "rank_best": 1 + above, "rank_worst": m - below,
-                    "ahead_of_next": round(1 - share(p - new[n + 1][1]), 3) if n + 1 < m else ""})
+        out.append(_beside(rows[i], rank=n + 1, rank_best=1 + above, rank_worst=m - below,
+                           ahead_of_next=round(1 - share(p - new[n + 1][1]), 3) if n + 1 < m else ""))
     pairs = m * (m - 1) // 2
     res = {"rows": m, "left_out": len(rows) - m, "calibration_rows": len(like), "calibration_rows_in_range": inside, "wrong": a.wrong, "lead_needed": need, "relative": a.relative,
            "pairs": pairs, "pairs_settled": settled, "leads": [{"lead": g, "wrong": w} for g, w in table]}
@@ -3664,8 +3665,8 @@ def cmd_order(a) -> int:
         print(f"  wrong order in at most {goal:.0%} of such pairs: " + ("no lead is enough" if g is None else f"a lead of {size(g)}" if g > min(gaps) else "any lead"))
     print(f"  {settled} of {pairs} pairs settled at {a.wrong:.0%}" + ("" if settled else ": this list has no order the predictions can vouch for"))
     print("  rank  could be   ahead of the next   " + a.pred + ("  " + a.key if a.key else ""))
-    for r in out[:a.top]:
-        print(f"  {r['rank']:4d}  {r['rank_best']:3d} to {r['rank_worst']:<3d}  " + (f"{r['ahead_of_next']:8.0%}           " if r["ahead_of_next"] != "" else " " * 19) + f"{num(r[a.pred]):.10g}" + (f"  {r.get(a.key, '')}" if a.key else ""))
+    for r, (i, *_) in zip(out[:a.top], new):
+        print(f"  {r['rank']:4d}  {r['rank_best']:3d} to {r['rank_worst']:<3d}  " + (f"{r['ahead_of_next']:8.0%}           " if r["ahead_of_next"] != "" else " " * 19) + f"{num(rows[i][a.pred]):.10g}" + (f"  {rows[i].get(a.key, '')}" if a.key else ""))
     if m > a.top:
         print(f"  ... {m - a.top} more (--top, or --out FILE)")
     return 0 if settled else 1
@@ -4010,6 +4011,103 @@ def _repeat_by_area(a, rows, sales) -> int:
     if r["thin"]:
         print(f"  ! under {a.min_half} pairs in the whole market: {', '.join(r['thin'])}")
     return int(bad)
+
+
+def _beside(row, **new):
+    """The row with our columns added. A column of the file by the same name (a `rank` of its own) stays as NAME_in instead of being lost."""
+    return {**{(c + "_in" if c in new else c): v for c, v in row.items()}, **new}
+
+
+def top_chance(x, se, k):
+    """For estimates x with standard errors se, the chance of each to be among the k highest true values: every estimate is pulled to the
+    mean by its own error (normal shrinkage; the real spread is what x varies by beyond the errors). None when there is no such spread.
+    A mean that follows the size of the error instead of one for all was no better on 17 held-out lists (R-20261225-3)."""
+    n, mid = len(x), sum(x) / len(x)
+    unit = math.sqrt(sum((v - mid) ** 2 for v in x) / n)
+    if unit == 0:
+        return None
+    x, se = [(v - mid) / unit for v in x], [v / unit for v in se]
+    real = max(1 - sum(e * e for e in se) / n, 0.0)
+    for _ in range(500):
+        w = [1 / (e * e + real) for e in se]
+        mean = sum(p * v for p, v in zip(w, x)) / sum(w)
+        new = max(sum(p * p * ((v - mean) ** 2 * n / (n - 1) - e * e) for p, v, e in zip(w, x, se)) / sum(p * p for p in w), 0.0)
+        done, real = abs(new - real) < 1e-10, new
+        if done:
+            break
+    if real < 1e-6:
+        return None
+    post = [(mean + (v - mean) * real / (real + e * e), e * math.sqrt(real / (real + e * e))) for v, e in zip(x, se)]
+    above = lambda cut: [0.5 * math.erfc((cut - m) / (sd * math.sqrt(2))) for m, sd in post]
+    lo, hi = min(m - 9 * sd for m, sd in post), max(m + 9 * sd for m, sd in post)
+    for _ in range(60):
+        cut = (lo + hi) / 2
+        lo, hi = (cut, hi) if sum(above(cut)) > k else (lo, cut)
+    return above((lo + hi) / 2)
+
+
+def cmd_top(a) -> int:
+    """How sure a place on a top list is when every value is an estimate with a published error."""
+    from statistics import NormalDist
+    given = [a.se is not None, a.margin is not None, a.low is not None or a.high is not None]
+    if sum(given) != 1 or (a.low is None) != (a.high is None):
+        raise ValueError("give the error one way: --se COL, or --margin COL, or --low COL with --high COL")
+    if not 50 <= a.level < 100:
+        raise ValueError("--level must be from 50 to below 100, as in 95")
+    if not (0 < a.size < 1 or a.size >= 1 and a.size == int(a.size)):
+        raise ValueError("--size must be a share (0.1) or a whole number of rows (25)")
+    z = NormalDist().inv_cdf(0.5 + a.level / 200)
+    rows, use = load(a.file), []
+    for c in filter(None, (a.value, a.se, a.margin, a.low, a.high, a.key)):
+        if rows and not any(c in r for r in rows):
+            raise ValueError(f"no column {c!r}")
+    for i, r in enumerate(rows):
+        v = num(r.get(a.value))
+        if a.low is None:
+            e = num(r.get(a.se or a.margin))
+            e = e if e is None or a.se else e / z
+        else:
+            lo, hi = num(r.get(a.low)), num(r.get(a.high))
+            e = None if None in (lo, hi) else (hi - lo) / 2 / z
+        if v is not None and e is not None and math.isfinite(v) and 0 < e < math.inf:
+            use.append((i, v, e))
+    n = len(use)
+    if n < 10:
+        raise ValueError(f"needs 10 rows with a value and an error above 0; found {n} of {len(rows)}")
+    k = int(a.size) if a.size >= 1 else max(1, round(a.size * n))
+    if k >= n:
+        raise ValueError(f"--size {k} is the whole list of {n}")
+    sign = -1 if a.lowest else 1
+    chance = top_chance([sign * v for _, v, _ in use], [e for *_, e in use], k)
+    told = chance is not None
+    chance = chance or [k / n] * n
+    order = sorted(range(n), key=lambda j: -sign * use[j][1])
+    lean = pearson(ranks([sign * v for _, v, _ in use]), ranks([e for *_, e in use])) or 0.0
+    out = [_beside(rows[use[j][0]], rank=r + 1, on_list=int(r < k), chance=round(chance[j], 3)) for r, j in enumerate(order)]
+    on, off = out[:k], out[k:]
+    res = {"rows": n, "left_out": len(rows) - n, "list": k, "expected_right": round(sum(chance[j] for j in order[:k]), 1), "told_apart": told, "error_follows_value": round(lean, 2),
+           "sure_80": sum(r["chance"] >= 0.8 for r in on), "under_50": sum(r["chance"] < 0.5 for r in on), "off_list_50": sum(r["chance"] >= 0.5 for r in off)}
+    if a.out:
+        with open(a.out, "w", newline="", encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(dict.fromkeys(c for r in out for c in r)))
+            w.writeheader(); w.writerows(out)
+    if a.json:
+        print(json.dumps({**res, "top": out[:k]}, indent=2))
+        return 0 if told else 1
+    print(f"the {k} {'lowest' if a.lowest else 'highest'} of {n} by {a.value}" + (f"; {len(rows) - n} rows without a value or an error left out" if len(rows) > n else ""))
+    if not told:
+        print(f"  the values differ no more than their errors would make them: this list says nothing, any row has {k / n:.0%}")
+        return 1
+    print(f"  about {res['expected_right']:.0f} of the {k} belong there; {res['sure_80']} at 80% or more, {res['under_50']} under 50%"
+          + (f"; {res['off_list_50']} below the cut have 50% or more" if res["off_list_50"] else ""))
+    if lean > 0.4:
+        print(f"  ! the {'lowest' if a.lowest else 'highest'} values also carry the largest errors (rank correlation {lean:.2f}): rows known less well may really differ, and then their chances here are too low")
+    print("  rank  chance  " + a.value + ("  " + a.key if a.key else ""))
+    for r, j in zip(out[:a.top], order):
+        print(f"  {r['rank']:4d}  {r['chance']:6.0%}  {use[j][1]:.10g}" + (f"  {rows[use[j][0]].get(a.key, '')}" if a.key else "") + ("" if r["on_list"] else "  (not on the list)"))
+    if n > a.top:
+        print(f"  ... {n - a.top} more (--top, or --out FILE)")
+    return 0
 
 
 def cmd_repeat(a) -> int:
@@ -5481,6 +5579,20 @@ def main(argv=None) -> int:
     od.add_argument("--top", type=int, default=20, help="rows to print (default 20)")
     od.add_argument("--out", help="file for all rows, best first, with rank, rank_best, rank_worst and ahead_of_next")
     od.add_argument("--json", action="store_true", help="print the result as JSON")
+    tp = sub.add_parser("top", help="how sure a place on a top list is when the values are estimates with a published error")
+    tp.add_argument("file", help="CSV file, or JSON holding a list of objects: one row per place, school, hospital")
+    tp.add_argument("--value", required=True, help="column with the estimate")
+    tp.add_argument("--se", help="column with its standard error")
+    tp.add_argument("--margin", help="column with its margin of error (plus or minus), at --level")
+    tp.add_argument("--low", help="column with the lower end of its interval, at --level")
+    tp.add_argument("--high", help="column with the upper end")
+    tp.add_argument("--level", type=float, default=95, help="confidence of the margin or interval in percent (default 95; the American Community Survey prints 90)")
+    tp.add_argument("--size", type=float, default=0.1, help="how many make the list: a share (0.1, the default) or a number (25)")
+    tp.add_argument("--lowest", action="store_true", help="the list is of the lowest values, not the highest")
+    tp.add_argument("--key", help="column to print beside each row")
+    tp.add_argument("--top", type=int, default=20, help="rows to print (default 20)")
+    tp.add_argument("--out", help="file for all rows, in order, with rank, on_list and chance")
+    tp.add_argument("--json", action="store_true", help="print the result as JSON")
     rs = sub.add_parser("repeat", help="repeat-sales price index (BMN / Case-Shiller) from sales of the same homes")
     rs.add_argument("file", help="CSV file, or JSON holding a list of objects")
     rs.add_argument("--id", required=True, help="home / parcel id column")
@@ -5605,7 +5717,7 @@ def main(argv=None) -> int:
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "spar": cmd_spar, "normalize": cmd_normalize, "near": cmd_near, "fd": cmd_fd, "peers": cmd_peers,
-                "ratio": cmd_ratio, "conformal": cmd_conformal, "order": cmd_order, "repeat": cmd_repeat,
+                "ratio": cmd_ratio, "conformal": cmd_conformal, "order": cmd_order, "top": cmd_top, "repeat": cmd_repeat,
                 "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "shift": cmd_shift, "index": cmd_index, "find": cmd_find, "about": cmd_about}[a.cmd](a)
     except (OSError, ValueError, OverflowError, csv.Error, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
