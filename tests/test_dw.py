@@ -2,6 +2,7 @@
 # harvestwright: book joe-reis-matt-housley-fundamentals-of (Fundamentals of Data Engineering, Reis and Housley; dw.py late) - 2026-12-22
 # harvestwright: paper atl-fha-race-nn https://doi.org/10.1108/03074350010766503 (Non-linearity in race and FHA mortgage lending, dw.py bins) - 2026-12-20
 import contextlib
+import csv
 import datetime
 import io
 import random
@@ -923,6 +924,101 @@ class RatioConformalTests(unittest.TestCase):
             self.assertEqual(dw.main(["conformal", str(cal), "--new", str(new), "--target", "price",
                                       "--pred", "pred", "--by", "g"]), 1)
             self.assertEqual(dw.main(["conformal", str(cal), "--target", "price", "--pred", "pred"]), 0)
+
+    def test_conformal_near_moves_and_sizes_by_the_neighbours(self):
+        rng = random.Random(1)
+        def rows(n):
+            for _ in range(n):
+                x, y = rng.random() * 0.2, rng.random() * 0.2
+                east = x > 0.1
+                yield f"{math.exp(12 + (0.3 if east else -0.3) + rng.gauss(0, 0.2 if y > 0.1 else 0.05)):.0f},{math.exp(12):.0f},{40 + y:.5f},{-90 + x:.5f},{'loud' if y > 0.1 else 'calm'}"
+        head = "price,pred,lat,lon,part\n"
+        with tempfile.TemporaryDirectory() as d:
+            cal, new, out = Path(d, "c.csv"), Path(d, "n.csv"), Path(d, "o.csv")
+            cal.write_text(head + "\n".join(rows(600)) + "\n", encoding="utf-8")
+            new.write_text(head + "\n".join(rows(600)) + "\n,,40.1,-89.9,calm\n1,2,,,calm\n", encoding="utf-8")
+            args = ["conformal", str(cal), "--new", str(new), "--target", "price", "--pred", "pred", "--relative", "--alpha", "0.2",
+                    "--lat", "lat", "--lon", "lon", "--by", "part", "--out", str(out), "--json"]
+            def run(*more):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = dw.main(args + list(more))
+                return code, json.loads(buf.getvalue()), list(csv.DictReader(out.open(encoding="utf-8")))
+            code, res, got = run("--near")
+            self.assertEqual((res["near"], res["n_test"]), (30, 600))
+            self.assertLess(res["median_miss_near"], res["median_miss"] / 2)
+            self.assertLess(res["q_near_mean"], res["q"])
+            size = {p: statistics.median(math.log(float(r["hi"]) / float(r["lo"])) for r in got[:600] if r["part"] == p) for p in ("loud", "calm")}
+            self.assertGreater(size["loud"], 1.8 * size["calm"])
+            self.assertAlmostEqual(res["coverage"], 0.8, delta=0.07)
+            r = got[0]
+            self.assertAlmostEqual(float(r["moved"]) ** 2, float(r["lo"]) * float(r["hi"]), delta=1e-6 * float(r["moved"]) ** 2)
+            self.assertEqual([(q["lo"], q["moved"]) for q in got[600:]], [("", ""), ("", "")])
+            self.assertEqual(run("--near", "5000")[1]["near"], 599)  # more than there are: all the others
+            for bad in (["--near", "1"], ["--near", "--date", "part"]):
+                self.assertEqual(dw.main(args + bad), 2)
+            self.assertEqual(dw.main(["conformal", str(cal), "--target", "price", "--pred", "pred", "--near"]), 2)
+
+    def test_near_errors_never_uses_the_rows_own_error(self):
+        pts = [(float(i), 0.0) for i in range(5)]
+        left, spread, places = dw.near_errors([0, 0, 100, 0, 0], pts, [(2.0, 0.0)], 4, prior=0)
+        self.assertEqual((left[2], places[0][0]), (100, 0))
+        self.assertEqual(dw.near_errors([0, 0, 0], pts[:3], [(9.0, 9.0)], 2)[0], [0, 0, 0])  # no spread at all: no division by zero
+
+    def test_conformal_names_a_package_price(self):
+        ok, bulk = [f"{100 + i % 7},{100 + i % 5}" for i in range(200)], ["9000,100"] * 12
+        def warned(rows):
+            with tempfile.TemporaryDirectory() as d:
+                Path(d, "c.csv").write_text("price,pred\n" + "\n".join(rows) + "\n", encoding="utf-8")
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    dw.main(["conformal", str(Path(d, "c.csv")), "--target", "price", "--pred", "pred", "--relative"])
+                return "12 calibration rows share the value 9000" in buf.getvalue()
+        self.assertTrue(warned(ok + bulk))
+        self.assertFalse(warned(ok + bulk[:9]) or warned(ok))  # a round price many homes sell for is no deal
+
+    def test_lead_table_only_falls(self):
+        gaps = [i / 100 for i in range(1000)]
+        table = dw.lead_table(gaps, [float(i % 2 == 0 and i < 400) for i in range(1000)])
+        self.assertEqual(table[0][0], 0.0)
+        self.assertEqual([w for _, w in table], sorted((w for _, w in table), reverse=True))
+        self.assertAlmostEqual(table[0][1], 0.5, delta=0.05)
+        self.assertEqual(table[-1][1], 0.0)
+        self.assertEqual(len(dw.lead_table([1.0], [0.5])), 1)
+
+    def test_order_settles_far_pairs_only(self):
+        rng = random.Random(2)
+        def body(preds):
+            return "\n".join(f"{i},{p:.4f},{p + rng.gauss(0, 10):.4f}" for i, p in enumerate(preds)) + "\n"
+        with tempfile.TemporaryDirectory() as d:
+            cal, new, out = Path(d, "c.csv"), Path(d, "n.csv"), Path(d, "o.csv")
+            cal.write_text("id,p,y\n" + body([rng.uniform(0, 200) for _ in range(400)]), encoding="utf-8")
+            def run(preds, *more, js=True):
+                new.write_text("id,p\n" + "\n".join(f"{i},{p}" for i, p in enumerate(preds)) + "\n", encoding="utf-8")
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = dw.main(["order", str(cal), "--new", str(new), "--target", "y", "--pred", "p", *(["--json"] if js else []), *more])
+                return code, json.loads(buf.getvalue()) if js else buf.getvalue()
+            code, res = run([50, 150, 100, 101, "", 20], "--out", str(out))
+            self.assertEqual((code, res["rows"], res["left_out"], res["pairs"], res["pairs_settled"]), (0, 5, 1, 10, 9))
+            self.assertAlmostEqual(res["lead_needed"], 0.84 * math.sqrt(200), delta=5)  # one in five pairs of normal errors is the other way round about that lead
+            self.assertEqual([(r["id"], r["rank_best"], r["rank_worst"]) for r in res["order"]], [("1", 1, 1), ("3", 2, 3), ("2", 2, 3), ("0", 4, 4), ("5", 5, 5)])
+            got = list(csv.DictReader(out.open(encoding="utf-8")))
+            self.assertEqual((got[0]["id"], got[-1]["ahead_of_next"]), ("1", ""))
+            self.assertLess(abs(res["order"][1]["ahead_of_next"] - 0.5), 0.15)
+            code, res = run([100, 100, 100.5])
+            self.assertEqual((code, res["pairs_settled"], res["order"][0]["rank_worst"]), (1, 0, 3))
+            self.assertEqual(res["order"][1]["ahead_of_next"], 0.5)
+            self.assertIn("no order the predictions can vouch for", run([100, 100, 100.5], js=False)[1])
+            self.assertGreater(run([50, 150], "--wrong", "0.05")[1]["lead_needed"], run([50, 150], "--wrong", "0.3")[1]["lead_needed"])
+            self.assertIn("at most 5% of such pairs: a lead of", run([50, 150], "--key", "id", js=False)[1])
+            self.assertEqual(run([500, 600])[1]["calibration_rows_in_range"], 0)
+            self.assertIn("only 0 calibration rows", run([500, 600], js=False)[1])
+            for bad in (["--wrong", "0.5"], ["--wrong", "0"]):
+                self.assertEqual(dw.main(["order", str(cal), "--new", str(new), "--target", "y", "--pred", "p", *bad]), 2)
+            self.assertEqual(dw.main(["order", str(new), "--new", str(new), "--target", "p", "--pred", "p"]), 2)  # two calibration rows
+            cal.write_text("id,p,y\n" + "\n".join(f"{i},5,{i}" for i in range(50)) + "\n", encoding="utf-8")
+            self.assertEqual(dw.main(["order", str(cal), "--new", str(new), "--target", "y", "--pred", "p"]), 2)  # one prediction for all
 
     def test_median_ci_order_statistics(self):
         self.assertIsNone(dw.median_ci([1, 2, 3, 4, 5]))

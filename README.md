@@ -62,6 +62,7 @@ python skills/datawright/scripts/dw.py late deeds.csv --event signed --arrived r
 python skills/datawright/scripts/dw.py corr features.csv [--min 0.9] [--perm 999]
 python skills/datawright/scripts/dw.py bins loans.csv --x black_share --y approved --by loan_type
 python skills/datawright/scripts/dw.py find reviews.csv --text title,body "the zipper broke after a few weeks of use"
+python skills/datawright/scripts/dw.py order past-sales.csv --new shortlist.csv --target price --pred yhat --relative --key id
 python skills/datawright/scripts/dw.py range train.csv new.csv [--key id]
 python skills/datawright/scripts/dw.py lift scored.csv --score p --label bought [--benefit 10,-2,0,0] [--budget 500]
 python skills/datawright/scripts/dw.py drift old.csv new.csv [--cols a,b]

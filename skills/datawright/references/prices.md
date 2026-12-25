@@ -66,6 +66,8 @@ Add such a code with `--cat` if there is one; the step then helps less often. Us
 
 A home on the cheap side of a sharp border still looks like a bargain, and so does a sale between relatives: of the sales 30% or more under, 39% were warranty deeds, against 76% near the fitted price.
 
+A yardstick for the coefficients, from the means of 242 studies (Boucher, Zenodo 23933423, a working paper): with size and price in logs 0.65 for living area (a next study between 0.09 and 1.21) and 0.09 for the lot (-0.30 to 0.47); a bath 5.9%, a bed at the same area 3.0%, a year of age -0.24%, any of which can have the other sign in one market. A number far outside points at the file (units, a mix of types, a lot in acres) before it points at the market.
+
 ## unsmooth
 
 Appraisal-based return series (assessed values or appraised indexes over time) are smoothed: they understate volatility and lag turns. `DW unsmooth FILE --col ret [--a 0.6]` applies Geltner's (1993) reverse filter, r = (r* - a r*_prev)/(1 - a), with a estimated from lag-1 autocorrelation unless given.

@@ -10,6 +10,8 @@
 # harvestwright: paper iaao-ratio-2013 https://www.iaao.org/media/standards/Standard_on_Ratio_Studies.pdf (IAAO Standard on Ratio Studies, 2026 edition) - 2026-12-12
 # harvestwright: paper 2107.07511 https://arxiv.org/abs/2107.07511 (Angelopoulos and Bates, A Gentle Introduction to Conformal Prediction) - 2026-12-12
 # harvestwright: ssrn-7460013 https://doi.org/10.2139/ssrn.7460013 (Vochozka and Vrbka 2026, per-group and rolling conformal calibration with a publication lag) - 2026-12-22
+# harvestwright: paper 2610.10168 https://arxiv.org/abs/2610.10168 (Sen and Saha 2026, ranges from the neighbours' calibration errors, conformal --near) tier - 2026-12-24
+# harvestwright: paper 2610.40340 https://arxiv.org/abs/2610.40340 (Conformal ordering, calibration pairs for the order of a ranked list, dw.py order) tier - 2026-12-24
 # harvestwright: jptaa-cod-interval https://doi.org/10.63642/1357-1419.1115 (Davis and Gold 2010, intervals for the COD; abstract read, the steps are from the IAAO standard, Appendix D.6, after Bonett and Seier 2006; dw.py ratio) tier - 2026-12-23
 # harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04
 # harvestwright: synvia-corp-awesome-ai-video-models https://github.com/synvia-corp/Awesome-AI-Video-Models (dw.py peers) tier - 2026-12-23
@@ -3355,6 +3357,32 @@ def _day(v):
         return None
 
 
+def near_errors(errs, pts, new_pts, k, prior=10):
+    """Where each row's neighbours were off, and by how much they disagree (idea: Sen and Saha, arXiv:2610.10168, who krige the
+    calibration errors in turn; a median needs no covariance and did as well on house prices).
+    errs and pts are the calibration rows' errors and places in km. Returns (errors left, spread) of the calibration rows and [(shift, spread)] of the new ones:
+    a calibration row's own error is never among its neighbours'; spread is their mean miss from their median, joined by
+    `prior` misses of the average size."""
+    n = len(errs)
+    near = knn(list(pts) + list(new_pts), min(k, n - 1), keep=[True] * n + [False] * len(new_pts))
+    mid = [statistics.median(errs[j] for j in nn) for nn in near]
+    left = [e - m for e, m in zip(errs, mid)]
+    usual = max(sum(map(abs, left)) / n, 1e-12)
+    spread = [(sum(abs(errs[j] - m) for j in nn) + prior * usual) / (len(nn) + prior) for nn, m in zip(near, mid)]
+    return left, spread[:n], list(zip(mid[n:], spread[n:]))
+
+
+def one_deal(ys, misses):
+    """(value, rows) when ten or more rows, 1% of all, carry the same value and are missed by five times the usual miss: one price written
+    on every house of a package, a cap, a filler. A run of them bends the ranges of a whole area."""
+    usual = statistics.median(misses)
+    for v, n in Counter(ys).most_common():
+        if n < max(10, len(ys) / 100):
+            return None
+        if statistics.median(m for y, m in zip(ys, misses) if y == v) > 5 * usual:
+            return v, n
+
+
 def cmd_conformal(a) -> int:
     if not 0 < a.alpha < 1:
         raise ValueError("--alpha must be between 0 and 1")
@@ -3363,6 +3391,8 @@ def cmd_conformal(a) -> int:
     if not (a.pred or a.lo):
         raise ValueError("give --pred, or --lo and --hi")
     local = a.per_group or a.date
+    if a.near is not None and (a.near < 2 or not (a.lat and a.lon and a.pred) or a.lo):
+        raise ValueError("--near needs --lat, --lon and --pred, and 2 or more neighbours")
     if local and (a.lat or a.lon):
         raise ValueError("--per-group and --date do not combine with --lat/--lon")
     if local and not a.new:
@@ -3396,7 +3426,7 @@ def cmd_conformal(a) -> int:
     def dated(r, s):
         d = _day(r.get(a.date)) if a.date else None
         return None if a.date and d is None else (d, r.get(a.by, "") if a.per_group else "all", s)
-    sc, sxy, past = [], [], []
+    sc, sxy, past, errs, ys = [], [], [], [], []
     for r in cal:
         y, p = num(r.get(a.target)), pred_of(r)
         if y is None or p is None or (a.lat and xy(r) is None):
@@ -3406,12 +3436,27 @@ def cmd_conformal(a) -> int:
         if a.relative and (y <= 0 or p[0] <= 0):
             raise ValueError("--relative needs positive target and prediction")
         sc.append(score(y, p))
+        errs.append(tf(y) - tf(p[0])); ys.append(y)
         past.append(dated(r, sc[-1]))
     if len(sc) < 2:
         raise ValueError("calibration file has fewer than 2 usable rows")
     q = conformal_q(sc, a.alpha)
+    rows, moved = load(a.new) if a.new else [], {}
+    if a.near:
+        at = [i for i, r in enumerate(rows) if pred_of(r) is not None and xy(r) is not None]
+        if a.relative and any(pred_of(rows[i])[0] <= 0 for i in at):
+            raise ValueError("--relative needs positive target and prediction")
+        left, spread, places = near_errors(errs, sxy, [xy(rows[i]) for i in at], a.near)
+        q_near = conformal_q([abs(e) / s for e, s in zip(left, spread)], a.alpha)
+        moved = {i: (m, q_near * s) for i, (m, s) in zip(at, places)}
     res = {"n_calib": len(sc), "alpha": a.alpha, "q": q, "relative": a.relative, "cqr": bool(a.lo),
            "coverage_bounds": [1 - a.alpha, min(1.0, 1 - a.alpha + 1 / (len(sc) + 1))]}
+    deal = one_deal(ys, sc)
+    if deal:
+        res["warning_same_value"] = f"{deal[1]} calibration rows share the value {deal[0]:.12g} and are missed by far: if that is one deal or a filler, take them out"
+    if a.near:
+        res["near"], res["q_near_mean"] = min(a.near, len(sc) - 1), q_near * sum(spread) / len(spread)
+        res["median_miss"], res["median_miss_near"] = statistics.median(map(abs, errs)), statistics.median(map(abs, left))
     if math.isinf(q):
         res["warning"] = f"need at least {math.ceil(1 / a.alpha) - 1} calibration rows for alpha {a.alpha}"
     def local_q(pt):
@@ -3429,7 +3474,6 @@ def cmd_conformal(a) -> int:
         qq = q if qq is None else qq
         return (p[0] * math.exp(-qq), p[1] * math.exp(qq)) if a.relative else (p[0] - qq, p[1] + qq)
     if a.new:
-        rows = load(a.new)
         hits, tot, groups = 0, 0, {}
         out = []
         thin_eff = 0
@@ -3457,7 +3501,11 @@ def cmd_conformal(a) -> int:
         for i, r in enumerate(rows):
             p = pred_of(r) if not local or i in widths else None
             qq = widths.get(i)
-            if a.lat and p is not None:
+            if a.near:
+                shift, qq = moved.get(i, (None, None))
+                p = None if shift is None else (p[0] * math.exp(shift),) * 2 if a.relative else (p[0] + shift,) * 2
+                r = {**r, "moved": p and p[0]}
+            elif a.lat and p is not None:
                 pt = xy(r)
                 if pt is None:
                     p = None
@@ -3480,7 +3528,7 @@ def cmd_conformal(a) -> int:
         if months:
             k = min(months, key=months.get)
             res["worst_month"] = {"month": k, "coverage": months[k], "of": len(months)}
-        if a.lat:
+        if a.lat and not a.near:
             res["spatial_bandwidth_km"] = a.bandwidth
             res["rows_thin_neighbourhood"] = thin_eff
             if thin_eff:
@@ -3503,7 +3551,13 @@ def cmd_conformal(a) -> int:
               f"if new rows are exchangeable with calibration rows (no drift, same time span)")
         if "warning" in res:
             print(f"  ! {res['warning']}")
-        if a.lat:
+        if deal:
+            print(f"  ! {res['warning_same_value']}")
+        if a.near:
+            print(f"  each prediction moved by the median error of its {res['near']} nearest calibration rows, half-width from their spread: {res['q_near_mean']:.4g} on average"
+                  + (f", {abs(res['q_near_mean'] / q - 1):.0%} {'narrower' if res['q_near_mean'] < q else 'wider'} than without" if 0 < q < math.inf else ""))
+            print(f"  half of the calibration rows are missed by {res['median_miss']:.4g} or more, by {res['median_miss_near']:.4g} once moved; coverage is then close to {1 - a.alpha:.0%}, no longer guaranteed")
+        elif a.lat:
             print(f"  spatial weighting: Gaussian kernel, bandwidth {a.bandwidth} km; band width now varies by area"
                   " (half-width above is the global one)")
             if "warning_thin" in res:
@@ -3527,6 +3581,94 @@ def cmd_conformal(a) -> int:
                 print(f"    {k}: {g['coverage']:.1%} (n={g['n']}){mark}")
     under = any(g["coverage"] < 1 - a.alpha - 0.05 and g["n"] >= 20 for g in res.get("by_group", {}).values())
     return 1 if under or "warning" in res else 0
+
+
+def lead_table(gaps, wrong, bins=40):
+    """[(smallest lead, share of pairs in the wrong order)] by rising lead: pairs sorted by the gap between their predictions, cut into
+    equal bins, neighbours pooled until the share only falls."""
+    o = sorted(range(len(gaps)), key=gaps.__getitem__)
+    bins = max(1, min(bins, len(o) // 25))
+    steps = []
+    for b in range(bins):
+        part = o[len(o) * b // bins:len(o) * (b + 1) // bins]
+        if part:
+            steps.append([gaps[part[0]], sum(wrong[i] for i in part), len(part)])
+        while len(steps) > 1 and steps[-2][1] * steps[-1][2] <= steps[-1][1] * steps[-2][2]:
+            _, w, n = steps.pop()
+            steps[-1][1] += w; steps[-1][2] += n
+    return [(g, w / n) for g, w, n in steps]
+
+
+def cmd_order(a) -> int:
+    """Calibration pairs instead of overlapping ranges: idea from Conformal ordering (arXiv:2610.40340). The paper holds the wrong share
+    over all pairs it certifies; the closest of those pairs are then near a coin flip, so here each lead gets its own share."""
+    if not 0 < a.wrong < 0.5:
+        raise ValueError("--wrong must be between 0 and 0.5")
+    tf = (lambda v: math.log(v)) if a.relative else (lambda v: v)
+    def read(rows, cols):
+        out = []
+        for i, r in enumerate(rows):
+            v = [num(r.get(c)) for c in cols]
+            if None in v:
+                continue
+            if a.relative and min(v) <= 0:
+                raise ValueError("--relative needs positive target and prediction")
+            out.append((i, *map(tf, v)))
+        return out
+    rows = load(a.new)
+    new = sorted(read(rows, [a.pred]), key=lambda r: -r[1])
+    cal = read(load(a.calib), [a.pred, a.target])
+    if len(new) < 2 or len(cal) < 20:
+        raise ValueError(f"needs 2 rows to order and 20 calibration rows with {a.pred} and {a.target}; found {len(new)} and {len(cal)}")
+    top, end = new[0][1], new[-1][1]
+    off = lambda p: max(end - p, p - top, 0.0)
+    cal.sort(key=lambda r: off(r[1]))  # a list of like rows is judged by calibration rows like them
+    inside = sum(off(r[1]) == 0 for r in cal)
+    like = cal[:max(100, inside)]
+    if len(like) > 700:
+        like = random.Random(0).sample(like, 700)
+    gaps, wrong = [], []
+    for (_, p, y), (_, p2, y2) in itertools.combinations(like, 2):
+        if p != p2:
+            gaps.append(abs(p - p2)); wrong.append(0.5 if y == y2 else float((p - p2) * (y - y2) < 0))
+    if not gaps:
+        raise ValueError(f"every calibration row has the same {a.pred}")
+    table = lead_table(gaps, wrong)
+    starts = [g for g, _ in table]
+    share = lambda gap: table[max(bisect.bisect_right(starts, gap) - 1, 0)][1] if gap else 0.5
+    need = next((g for g, w in table if w <= a.wrong), None)
+    preds = [-r[1] for r in new]  # rising, for bisect
+    out, settled, m = [], 0, len(new)
+    for n, (i, p, *_) in enumerate(new):
+        above = bisect.bisect_right(preds, -p - need) if need is not None else 0
+        below = m - bisect.bisect_left(preds, -p + need) if need is not None else 0
+        settled += below
+        out.append({**rows[i], "rank": n + 1, "rank_best": 1 + above, "rank_worst": m - below,
+                    "ahead_of_next": round(1 - share(p - new[n + 1][1]), 3) if n + 1 < m else ""})
+    pairs = m * (m - 1) // 2
+    res = {"rows": m, "left_out": len(rows) - m, "calibration_rows": len(like), "calibration_rows_in_range": inside, "wrong": a.wrong, "lead_needed": need, "relative": a.relative,
+           "pairs": pairs, "pairs_settled": settled, "leads": [{"lead": g, "wrong": w} for g, w in table]}
+    if a.out:
+        with open(a.out, "w", newline="", encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(dict.fromkeys(k for r in out for k in r)))
+            w.writeheader(); w.writerows(out)
+    if a.json:
+        print(json.dumps({**res, "order": out}, indent=2))
+        return 0 if settled else 1
+    size = (lambda v: f"{math.exp(v) - 1:.1%}") if a.relative else (lambda v: f"{v:.4g}")
+    print(f"{m} rows by {a.pred}, judged by the pairs among {len(like)} calibration rows with predictions like theirs" + (f"; {len(rows) - m} rows without a prediction left out" if len(rows) > m else ""))
+    if inside < 100:
+        print(f"  ! only {inside} calibration rows have a prediction between the list's lowest and highest; the {len(like)} nearest are used, so take the shares as rough")
+    for goal in sorted({0.4, 0.3, 0.2, 0.1, 0.05} | {a.wrong}, reverse=True):
+        g = next((g for g, w in table if w <= goal), None)
+        print(f"  wrong order in at most {goal:.0%} of such pairs: " + ("no lead is enough" if g is None else f"a lead of {size(g)}" if g > min(gaps) else "any lead"))
+    print(f"  {settled} of {pairs} pairs settled at {a.wrong:.0%}" + ("" if settled else ": this list has no order the predictions can vouch for"))
+    print("  rank  could be   ahead of the next   " + a.pred + ("  " + a.key if a.key else ""))
+    for r in out[:a.top]:
+        print(f"  {r['rank']:4d}  {r['rank_best']:3d} to {r['rank_worst']:<3d}  " + (f"{r['ahead_of_next']:8.0%}           " if r["ahead_of_next"] != "" else " " * 19) + f"{num(r[a.pred]):.10g}" + (f"  {r.get(a.key, '')}" if a.key else ""))
+    if m > a.top:
+        print(f"  ... {m - a.top} more (--top, or --out FILE)")
+    return 0 if settled else 1
 
 
 def _year_month(d):
@@ -5323,9 +5465,22 @@ def main(argv=None) -> int:
                     "this times its latest coverage error (adaptive conformal inference; 0.1 is a fair start)")
     cf.add_argument("--lat", help="with --lon: weight calibration rows by distance (spatial conformal)")
     cf.add_argument("--lon", help="longitude column, goes with --lat")
+    cf.add_argument("--near", type=int, nargs="?", const=30, help="with --lat/--lon/--pred: move each prediction by the median error of its "
+                    "K nearest calibration rows and size its range by their spread (default 30; 10 for a few hundred measuring stations)")
     cf.add_argument("--bandwidth", type=float, default=2.0, help="kernel bandwidth in km for --lat/--lon")
     cf.add_argument("--out", help="file for the --new rows with their ranges")
     cf.add_argument("--json", action="store_true", help="print the result as JSON")
+    od = sub.add_parser("order", help="which rows of a ranked list are really ahead, from pairs of calibration rows")
+    od.add_argument("calib", help="held-out rows with target and prediction, never used in fitting")
+    od.add_argument("--new", required=True, help="the rows to rank by their prediction")
+    od.add_argument("--target", required=True, help="column with the real value in the calibration rows")
+    od.add_argument("--pred", required=True, help="prediction column, in both files")
+    od.add_argument("--wrong", type=float, default=0.2, help="how often a pair with the lead asked for may turn out the other way round (default 0.2)")
+    od.add_argument("--relative", action="store_true", help="measure leads in percent, not in units (prices)")
+    od.add_argument("--key", help="column to print beside each row")
+    od.add_argument("--top", type=int, default=20, help="rows to print (default 20)")
+    od.add_argument("--out", help="file for all rows, best first, with rank, rank_best, rank_worst and ahead_of_next")
+    od.add_argument("--json", action="store_true", help="print the result as JSON")
     rs = sub.add_parser("repeat", help="repeat-sales price index (BMN / Case-Shiller) from sales of the same homes")
     rs.add_argument("file", help="CSV file, or JSON holding a list of objects")
     rs.add_argument("--id", required=True, help="home / parcel id column")
@@ -5450,7 +5605,7 @@ def main(argv=None) -> int:
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "spar": cmd_spar, "normalize": cmd_normalize, "near": cmd_near, "fd": cmd_fd, "peers": cmd_peers,
-                "ratio": cmd_ratio, "conformal": cmd_conformal, "repeat": cmd_repeat,
+                "ratio": cmd_ratio, "conformal": cmd_conformal, "order": cmd_order, "repeat": cmd_repeat,
                 "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "shift": cmd_shift, "index": cmd_index, "find": cmd_find, "about": cmd_about}[a.cmd](a)
     except (OSError, ValueError, OverflowError, csv.Error, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)

@@ -2,7 +2,7 @@
 
 What papers say about price models, with the check made on each. Read this page when you choose a method or defend one; no command needs it. The commands they led to are in [models.md](models.md) and [prices.md](prices.md).
 
-Contents: [Round 3](#round-3) · [Round 4](#round-4) · [Round 5](#round-5) · [Round 6](#round-6)
+Contents: [Round 3](#round-3) · [Round 4](#round-4) · [Round 5](#round-5) · [Round 6](#round-6) · [Round 7](#round-7)
 
 ## Round 3
 
@@ -63,3 +63,11 @@ Few sales, many model values: prediction-powered inference estimates a ratio-stu
 To test whether two models fitted on the same data really differ, the infinitesimal jackknife gives their covariance (Statistical Science, doi 10.1214/24-sts959).
 
 Views priced from synthetic 3D-tile window images raised Tokyo rent R2 0.62 to 0.71 under building-level holdout (Applied Geography, doi 10.1016/j.apgeog.2026.104110).
+
+## Round 7
+
+Round 7 paper notes (read in full 2026-12-24):
+
+A pretrained model for tables beats a model made by hand on a few thousand sales, with latitude and longitude as plain columns (Location, location, location, Zenodo 23474127; TabPFN-3.5, whose weights are not free for commercial use). In the paper's later-year test it missed by 19.5% on average, others by 20.9 to 25.0%, and engineered location features added nothing; all were too low in a rising market. Tried with TabICLv2, which is open (code and weights BSD-3, `pip install tabicl`, `TabICLRegressor`): fitted on the latest 4,000 sales of eight places, it missed by less than boosted trees on the same rows in all eight once the trend was taken out ([models.md](models.md#before-fitting)): 7.1 to 23.5% against 8.2 to 26.9%, 1.5 points on average. Ten seconds on a processor, no tuning. Without the coordinates it was no better than a straight line in two of the six places tried. Use it as the model to beat before you build features; for districts with no sales at all it was no better than boosting in the paper.
+
+Moran eigenvector filtering against `hedonic --area` (Real Estate 3(4):19, doi 10.3390/realestate3040019): it clears location out of the errors as promised, but on later sales of five places it missed by more in four (11.7 and 11.7, 9.5 and 8.9, 16.5 and 15.9, 18.5 and 16.6, 25.9 and 25.5%, `--area` second). The paper tested on random fifths of the same 2,635 lots, among their neighbours. Not built.

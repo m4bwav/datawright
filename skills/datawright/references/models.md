@@ -2,7 +2,7 @@
 
 What to settle before a fit, how to score one honestly, and how to compare groups. `DW` is `python "<the skill's folder>/scripts/dw.py"`; `DW about NAME` prints one section of this page.
 
-Contents: [Before fitting](#before-fitting) · [Score a model](#score-a-model) · [split](#split) · [corr](#corr) · [bins](#bins) · [range](#range) · [drift](#drift) · [lift](#lift) · [compare](#compare) · [groups](#groups) · [level](#level) · [conformal](#conformal)
+Contents: [Before fitting](#before-fitting) · [Score a model](#score-a-model) · [split](#split) · [corr](#corr) · [bins](#bins) · [range](#range) · [drift](#drift) · [lift](#lift) · [compare](#compare) · [groups](#groups) · [level](#level) · [conformal](#conformal) · [order](#order)
 
 ## Before fitting
 
@@ -25,6 +25,8 @@ Write a short datasheet for each new dataset: source, who is in and out, how lab
 - Filled-in rows know the future: a yearly figure spread over months by a straight line (or a forecast appended to history) was drawn with the next real point in hand. Repeating the last step explains 0.84 of the step variance on random walks filled that way, and nothing (-0.99) on the same walks as measured. Train and score only on rows someone observed, or carry the last known value forward; long runs of equal steps or equal growth are the sign.
 - Missing values in a modelled column: compare rows with and without them before dropping any, never fill with the mean or zero silently, and report how many rows each fit used.
 - Model choice for a table of a few thousand to tens of thousands of rows: start with gradient-boosted trees (XGBoost, LightGBM, scikit-learn HistGradientBoosting), not a neural net; on 45 medium tabular benchmarks trees won, because nets are hurt by uninformative columns and smooth over the irregular jumps tabular targets have (Grinsztajn et al., arXiv:2207.08815).
+
+Trees and other models that average known prices cannot carry a trend past the last sale they saw. On eight places in a time-ordered test, boosted trees with the sale date as a column missed by 7.7 to 28.1% and priced one town 18% too low; with the trend of a straight-line fit taken out of the log prices first and added back after, the miss fell in seven of the eight (that town: 20.6 to 13.5%).
 
 ## Score a model
 
@@ -104,6 +106,12 @@ With a quantile model, pass `--lo Q05 --hi Q95` instead of `--pred` (conformaliz
 
 Coverage that differs by area: add `--lat lat --lon lon [--bandwidth 2]` (km) to weight calibration rows by distance (spatially weighted conformal, arXiv:2312.06531): on a held-out synthetic city where one side's prices were noisier, area coverage went from 75.6/97.0/100% to 88.9/90.4/91.5%; rows with fewer than 1/alpha effective neighbours are flagged.
 
+When neighbours miss the same way, add `--near [30]` to `--lat`, `--lon` and `--pred` instead: each prediction is moved by the median error of its nearest calibration rows (`moved` in `--out`) and its range follows how much they disagree. The idea is Sen and Saha's (arXiv:2610.10168), who fit a covariance; the median did as well on house prices, and was 2 to 4% behind their way on the yearly PM2.5 and ozone of 839 and 1,169 stations. Take `--near 10` for such a smooth field; the interval score fell by 17 and 33% there.
+
+Tried on twelve cases of sold homes chosen afterwards (six places, a model without location and boosted trees with it, 80% ranges): the interval score fell in 11, by 11% on average, and the worst twelfth of a town was covered 12 points better. The gain is small where the model knows the place well (mostly 2 to 7%). It does not cure a moving market (60% held where prices had run on, 45% before), and `--bandwidth 2` gave lone homes endless ranges. The two printed lines, the average half-width and the usual miss with and without, say whether it is worth it on your rows.
+
+A warning names a value that many calibration rows share and that is far off for all of them: 82 houses sold in one deal, each recorded at the 10.5 million of the whole, spoiled the ranges of a city. Take such rows out before the fit too.
+
 Prices that move, or segments that miss: add `--per-group --date sale_date --feedback 0.1` (for prices with `--relative`). Each `--by` group then gets its own width, recalibrated every month on its latest `--window` rows that were known by then (all rows of the oldest date in it count, so a month-dated file uses whole months; `--lag` days old, 60 by default; rows of `--new` count once their target is known), and a group that keeps missing is widened (Vochozka and Vrbka 2026, doi 10.2139/ssrn.7460013).
 
 On Cook County IL sales of 2021-24 against the 2019 assessment, all with `--relative`, bands meant to hold 90% held 85.7% overall and 63.7% of the cheapest fifth with one fixed width, 89.2% and at least 88.6% in every fifth this way; the interval score fell by 16%. `--per-group` alone does not survive a moving market (80.9%). Group by predicted price, never by the sale price, which is unknown when the band is needed. The worst month is printed: after a price shock it stays under target until the new sales are published.
@@ -113,3 +121,13 @@ Use `--relative` for prices: a fixed plus-or-minus band covered 69-78% of high-e
 Clustered data (sales grouped by subdivision, tract or building): split train and calibration by whole clusters, never by row, or bands are too narrow for unseen clusters; for a region with no training sales no outside data gives a guarantee: hand-check a simple random audit of 10-100 homes there and calibrate on those (GeoUniCP, arXiv:2612.12519).
 
 An LLM or agent value always gets a conformal band from real sales: agent committees gave intervals about 30% too narrow and overvalued on 631,866 Quebec sales (Boucher 2026, Zenodo 23933434).
+
+## order
+
+Which homes, bids or sites of a ranked list are really ahead: `DW order CAL.csv --new LIST.csv --target price --pred yhat [--wrong 0.2] [--relative] [--key id] [--out OUT.csv]`. `CAL.csv` holds rows the model never saw, with the real value. All pairs among those whose prediction lies in the range of the list show how often the one predicted higher was in fact lower, by lead. A pair of the list is settled when its lead is one at which that happens in at most `--wrong` of the cases; each row gets the ranks it could have (`rank_best` to `rank_worst`) and the chance that it is ahead of the next. Exit 1 when no pair is settled: then the order says nothing, and price, a visit or a coin decides.
+
+Do not compare ranges instead. Two 80% ranges that do not overlap are a much harder test than two rows in the right order: on lists of 20 homes from five places that left 82% of the pairs open, against 53% here, with 10% of the settled ones the wrong way round. The top 20 of 400 settled 32%, 20 rows from the middle none. The real rank lay inside the printed ranks for 86% of the homes.
+
+The method follows Conformal ordering (arXiv:2610.40340) but for one thing. The paper holds the share of wrong pairs over all it settles; far pairs are so safe that the close ones it lets through were wrong in 21 to 39% of cases. Here every lead has to pass by itself; the closest tenth of the settled pairs was wrong in 18%, in 22% on top-20 lists. In single cases it was 40% (one model without location), so leave some slack.
+
+It needs calibration rows like the list: 200 or more, from the same months, and `--relative` for prices. A list picked by something else than the prediction (only homes a seller cut in price) breaks it. `--wrong` is per pair: across 190 pairs some will be wrong.
