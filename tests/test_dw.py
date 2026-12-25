@@ -1037,6 +1037,19 @@ class RatioConformalTests(unittest.TestCase):
             code, text, _ = run(rows, *bad); self.assertEqual(code, 2, bad); self.assertIn(says, text)
         code, text, _ = run(rows[:9], "--se", "se"); self.assertEqual(code, 2); self.assertIn("needs 10 rows", text)
 
+    def test_a_rank_column_of_the_file_is_not_lost(self):
+        with tempfile.TemporaryDirectory() as d:
+            f, cal, out = Path(d, "t.csv"), Path(d, "cal.csv"), Path(d, "o.csv")
+            f.write_text("chance,rank,se\n" + "\n".join(f"n{i},{i * 7 + .5},1" for i in range(12)) + "\n", encoding="utf-8")
+            cal.write_text("rank,y\n" + "\n".join(f"{i},{i}" for i in range(120)) + "\n", encoding="utf-8")
+            for args in (["top", str(f), "--value", "rank", "--se", "se"], ["order", str(cal), "--new", str(f), "--target", "y", "--pred", "rank"]):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    self.assertEqual(dw.main([*args, "--key", "chance", "--out", str(out)]), 0)
+                first = next(csv.DictReader(out.open(encoding="utf-8")))
+                self.assertEqual((first["rank"], first["rank_in"]), ("1", "77.5")); self.assertIn("n11", list(first.values()))
+                self.assertRegex(buf.getvalue(), r"\n +1 .*77\.5  n11")
+
     def test_order_settles_far_pairs_only(self):
         rng = random.Random(2)
         def body(preds):

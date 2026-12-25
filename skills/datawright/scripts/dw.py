@@ -3644,8 +3644,8 @@ def cmd_order(a) -> int:
         above = bisect.bisect_right(preds, -p - need) if need is not None else 0
         below = m - bisect.bisect_left(preds, -p + need) if need is not None else 0
         settled += below
-        out.append({**rows[i], "rank": n + 1, "rank_best": 1 + above, "rank_worst": m - below,
-                    "ahead_of_next": round(1 - share(p - new[n + 1][1]), 3) if n + 1 < m else ""})
+        out.append(_beside(rows[i], rank=n + 1, rank_best=1 + above, rank_worst=m - below,
+                           ahead_of_next=round(1 - share(p - new[n + 1][1]), 3) if n + 1 < m else ""))
     pairs = m * (m - 1) // 2
     res = {"rows": m, "left_out": len(rows) - m, "calibration_rows": len(like), "calibration_rows_in_range": inside, "wrong": a.wrong, "lead_needed": need, "relative": a.relative,
            "pairs": pairs, "pairs_settled": settled, "leads": [{"lead": g, "wrong": w} for g, w in table]}
@@ -3665,8 +3665,8 @@ def cmd_order(a) -> int:
         print(f"  wrong order in at most {goal:.0%} of such pairs: " + ("no lead is enough" if g is None else f"a lead of {size(g)}" if g > min(gaps) else "any lead"))
     print(f"  {settled} of {pairs} pairs settled at {a.wrong:.0%}" + ("" if settled else ": this list has no order the predictions can vouch for"))
     print("  rank  could be   ahead of the next   " + a.pred + ("  " + a.key if a.key else ""))
-    for r in out[:a.top]:
-        print(f"  {r['rank']:4d}  {r['rank_best']:3d} to {r['rank_worst']:<3d}  " + (f"{r['ahead_of_next']:8.0%}           " if r["ahead_of_next"] != "" else " " * 19) + f"{num(r[a.pred]):.10g}" + (f"  {r.get(a.key, '')}" if a.key else ""))
+    for r, (i, *_) in zip(out[:a.top], new):
+        print(f"  {r['rank']:4d}  {r['rank_best']:3d} to {r['rank_worst']:<3d}  " + (f"{r['ahead_of_next']:8.0%}           " if r["ahead_of_next"] != "" else " " * 19) + f"{num(rows[i][a.pred]):.10g}" + (f"  {rows[i].get(a.key, '')}" if a.key else ""))
     if m > a.top:
         print(f"  ... {m - a.top} more (--top, or --out FILE)")
     return 0 if settled else 1
@@ -4013,6 +4013,11 @@ def _repeat_by_area(a, rows, sales) -> int:
     return int(bad)
 
 
+def _beside(row, **new):
+    """The row with our columns added. A column of the file by the same name (a `rank` of its own) stays as NAME_in instead of being lost."""
+    return {**{(c + "_in" if c in new else c): v for c, v in row.items()}, **new}
+
+
 def top_chance(x, se, k):
     """For estimates x with standard errors se, the chance of each to be among the k highest true values: every estimate is pulled to the
     mean by its own error (normal shrinkage; the real spread is what x varies by beyond the errors). None when there is no such spread.
@@ -4078,7 +4083,7 @@ def cmd_top(a) -> int:
     chance = chance or [k / n] * n
     order = sorted(range(n), key=lambda j: -sign * use[j][1])
     lean = pearson(ranks([sign * v for _, v, _ in use]), ranks([e for *_, e in use])) or 0.0
-    out = [{**rows[use[j][0]], "rank": r + 1, "on_list": int(r < k), "chance": round(chance[j], 3)} for r, j in enumerate(order)]
+    out = [_beside(rows[use[j][0]], rank=r + 1, on_list=int(r < k), chance=round(chance[j], 3)) for r, j in enumerate(order)]
     on, off = out[:k], out[k:]
     res = {"rows": n, "left_out": len(rows) - n, "list": k, "expected_right": round(sum(chance[j] for j in order[:k]), 1), "told_apart": told, "error_follows_value": round(lean, 2),
            "sure_80": sum(r["chance"] >= 0.8 for r in on), "under_50": sum(r["chance"] < 0.5 for r in on), "off_list_50": sum(r["chance"] >= 0.5 for r in off)}
@@ -4098,8 +4103,8 @@ def cmd_top(a) -> int:
     if lean > 0.4:
         print(f"  ! the {'lowest' if a.lowest else 'highest'} values also carry the largest errors (rank correlation {lean:.2f}): rows known less well may really differ, and then their chances here are too low")
     print("  rank  chance  " + a.value + ("  " + a.key if a.key else ""))
-    for r in out[:a.top]:
-        print(f"  {r['rank']:4d}  {r['chance']:6.0%}  {num(r[a.value]):.10g}" + (f"  {r.get(a.key, '')}" if a.key else "") + ("" if r["on_list"] else "  (not on the list)"))
+    for r, j in zip(out[:a.top], order):
+        print(f"  {r['rank']:4d}  {r['chance']:6.0%}  {use[j][1]:.10g}" + (f"  {rows[use[j][0]].get(a.key, '')}" if a.key else "") + ("" if r["on_list"] else "  (not on the list)"))
     if n > a.top:
         print(f"  ... {n - a.top} more (--top, or --out FILE)")
     return 0
