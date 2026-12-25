@@ -60,6 +60,18 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261225-3 · 2026-12-25 · Who belongs on a top list of estimates with a published error
+<!-- harvestwright: 2610.15672 https://arxiv.org/abs/2610.15672 tier - 2026-12-25 -->
+- Two papers count how often a label drawn from census estimates (gentrifying tract, ranked place) hangs on the margin of error (arXiv:2610.15672 and OpenAlex W7221723494). The repair is old: normal shrinkage of every estimate by its own error, then the chance to lie above the cut.
+- Chosen on 11 county health measures (County Health Rankings 2015 against 2022, windows that do not overlap), batting averages against the next season (five years) and price per square foot by neighbourhood against sales held back (seven cities). On simulated lists of 20 to 3,000 rows the mean chance of the listed rows was within 6 points of the true share.
+- Fixed, then scored on 17 lists nobody had read: 11 other county measures and tract income and home value of Georgia, North Carolina and Tennessee (2015-19 against 2020-24). Listed rows at 50% or more against those under it, share on the later list: highest third 76 and 47%, lowest third 76 and 43%, highest tenth 69 and 34%, lowest tenth 64 and 38%. Mean chance against later share: 87 and 78, 86 and 75, 81 and 67, 77 and 60%.
+- Not taken: a mean that follows the size of the error. It mended the lists of rare events where small counties really are higher (child mortality, highest tenth: 61 against 30% instead of 42 against 47%), and on the held-out lists its Brier score was 0.7% worse, so the bar was missed. The command warns instead, from a rank correlation of 0.4 between value and error: in the lists where rows under 50% stayed as often as the others it was 0.41 to 0.80. Most lists above 0.4 were fine all the same.
+- Picking the same number of rows by chance or by the shrunk value instead of the estimate gave no better list (0 points at a third, 3 worse at a tenth).
+- Track: methods
+- Sources: https://arxiv.org/abs/2610.15672, https://www.countyhealthrankings.org (analytic data 2015 and 2022), American Community Survey 5-year tables 2019 and 2024, read 2026-12-25
+- Magnitude: medium
+- Applied: C-20261225-4
+
 ### R-20261225-1 · 2026-12-25 · Ranges from the neighbours' errors, and the order of a ranked list
 <!-- harvestwright: 2610.10168 https://arxiv.org/abs/2610.10168 tier - 2026-12-24 -->
 <!-- harvestwright: 2610.40340 https://arxiv.org/abs/2610.40340 tier - 2026-12-24 -->

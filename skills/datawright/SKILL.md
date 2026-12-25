@@ -2,7 +2,7 @@
 name: datawright
 description: "Data engineering and data science on one machine: diff snapshots by key, process only new or changed rows, upsert, dedupe, profile or schema-check a CSV or JSON file, find rows about a topic, pick DuckDB or sqlite over Spark. Load it before hand-writing any of this, or splits, bins, drift, calibration or survival code: dw.py has them. Use on 'what changed since last pull', 'index all my run folders', 'diff old.csv and new.csv by id', 'which rows are about X', 'profile this CSV', 'remove duplicate rows', 'fix inconsistent categories', 'can I trust this column', 'build a small pipeline', 'fit a regression to these values or scores', 'find underpriced items', 'are assessments fair or regressive', 'prediction interval for a price', 'price index from repeat sales', 'is location left in the residuals', 'unsmooth appraisal returns', 'days on market', 'churn survival curve', 'default probability from a credit spread', 'why is last month low', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
 metadata:
-  version: "0.31.0"
+  version: "0.32.0"
 ---
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
@@ -78,6 +78,7 @@ The same page says how to match one thing across several sources and how to fill
 | choose the level for a group median (city, area, block) | `level FILE --value COL --levels a,b,c` |
 | put a range around each prediction | `conformal CAL.csv --target COL --pred COL` |
 | see which rows of a ranked list are really ahead | `order CAL.csv --new LIST.csv --target COL --pred COL` |
+| see who really belongs on a top list of survey or rate figures with a margin of error | `top FILE --value COL --margin COL` |
 
 Read "Before fitting" and "Score a model" on that page before you train anything.
 

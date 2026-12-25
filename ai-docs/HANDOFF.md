@@ -1,5 +1,7 @@
 # Handoff: datawright
 
+State 2026-12-25: 0.32.0 adds `dw.py top` (how sure a place on a top list of estimates with a published error is; R-20261225-3). Not built: a mean that follows the size of the error, which helps lists of rare events only.
+
 State 2026-12-23: 0.27.0 splits SKILL.md (45 KB) into a short guide and six reference pages, one section per command; `dw.py about NAME` prints a section, every option has a help text, and tests/test_skill_guide.py guards all of it. 197 unit tests pass on Python 3.11 and 3.14. Tagged only, no GitHub release (see below). Not run: the paid eval suite after the split, only one single run (T-20261223-1).
 
 State 2026-12-22: 0.26.0 joins six pull requests (#51, #54 to #58): dw.py shift, spar and level, repeat --by, conformal --per-group/--date/--feedback, and a rule on interpolated rows. 188 unit tests pass. Tagged only: publishing a GitHub release also starts the PyPI workflow, which has failed on every release so far. Not built: a small-file warning in level (on pure noise with 40 to 100 rows it can advise a finer level than overall); eval cases for shift, spar and level.
