@@ -1012,6 +1012,8 @@ class RatioConformalTests(unittest.TestCase):
             self.assertIn("no order the predictions can vouch for", run([100, 100, 100.5], js=False)[1])
             self.assertGreater(run([50, 150], "--wrong", "0.05")[1]["lead_needed"], run([50, 150], "--wrong", "0.3")[1]["lead_needed"])
             self.assertIn("at most 5% of such pairs: a lead of", run([50, 150], "--key", "id", js=False)[1])
+            self.assertEqual(run([500, 600])[1]["calibration_rows_in_range"], 0)
+            self.assertIn("only 0 calibration rows", run([500, 600], js=False)[1])
             for bad in (["--wrong", "0.5"], ["--wrong", "0"]):
                 self.assertEqual(dw.main(["order", str(cal), "--new", str(new), "--target", "y", "--pred", "p", *bad]), 2)
             self.assertEqual(dw.main(["order", str(new), "--new", str(new), "--target", "p", "--pred", "p"]), 2)  # two calibration rows

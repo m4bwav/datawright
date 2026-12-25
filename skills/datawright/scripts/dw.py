@@ -3623,7 +3623,8 @@ def cmd_order(a) -> int:
     top, end = new[0][1], new[-1][1]
     off = lambda p: max(end - p, p - top, 0.0)
     cal.sort(key=lambda r: off(r[1]))  # a list of like rows is judged by calibration rows like them
-    like = cal[:max(100, sum(off(r[1]) == 0 for r in cal))]
+    inside = sum(off(r[1]) == 0 for r in cal)
+    like = cal[:max(100, inside)]
     if len(like) > 700:
         like = random.Random(0).sample(like, 700)
     gaps, wrong = [], []
@@ -3645,7 +3646,7 @@ def cmd_order(a) -> int:
         out.append({**rows[i], "rank": n + 1, "rank_best": 1 + above, "rank_worst": m - below,
                     "ahead_of_next": round(1 - share(p - new[n + 1][1]), 3) if n + 1 < m else ""})
     pairs = m * (m - 1) // 2
-    res = {"rows": m, "left_out": len(rows) - m, "calibration_rows": len(like), "wrong": a.wrong, "lead_needed": need, "relative": a.relative,
+    res = {"rows": m, "left_out": len(rows) - m, "calibration_rows": len(like), "calibration_rows_in_range": inside, "wrong": a.wrong, "lead_needed": need, "relative": a.relative,
            "pairs": pairs, "pairs_settled": settled, "leads": [{"lead": g, "wrong": w} for g, w in table]}
     if a.out:
         with open(a.out, "w", newline="", encoding="utf-8") as fh:
@@ -3656,6 +3657,8 @@ def cmd_order(a) -> int:
         return 0 if settled else 1
     size = (lambda v: f"{math.exp(v) - 1:.1%}") if a.relative else (lambda v: f"{v:.4g}")
     print(f"{m} rows by {a.pred}, judged by the pairs among {len(like)} calibration rows with predictions like theirs" + (f"; {len(rows) - m} rows without a prediction left out" if len(rows) > m else ""))
+    if inside < 100:
+        print(f"  ! only {inside} calibration rows have a prediction between the list's lowest and highest; the {len(like)} nearest are used, so take the shares as rough")
     for goal in sorted({0.4, 0.3, 0.2, 0.1, 0.05} | {a.wrong}, reverse=True):
         g = next((g for g, w in table if w <= goal), None)
         print(f"  wrong order in at most {goal:.0%} of such pairs: " + ("no lead is enough" if g is None else f"a lead of {size(g)}" if g > min(gaps) else "any lead"))
