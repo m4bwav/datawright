@@ -60,6 +60,27 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261225-1 · 2026-12-25 · Ranges from the neighbours' errors, and the order of a ranked list
+<!-- harvestwright: 2610.10168 https://arxiv.org/abs/2610.10168 tier - 2026-12-24 -->
+<!-- harvestwright: 2610.40340 https://arxiv.org/abs/2610.40340 tier - 2026-12-24 -->
+- Ranges. Sen and Saha 2026 (arXiv:2610.10168) make conformal ranges for places by taking out of each calibration error what its neighbours' errors predict (kriging, one covariance for the map). Tried on sold homes, fit on the first 60%, calibrated on the next 20%, scored on the last 20%, 80% ranges, with a straight line without location and boosted trees with it. While choosing (King County, Miami, two Cook County townships, Philadelphia) the median error of the 30 nearest did as well as the kriging or better, and a width from their disagreement added a little.
+- Fixed, then scored on Cook County 25 and 31, Cincinnati, Milwaukee and Richmond: the interval score fell in 7 of 10 cases, by 7.8% on average. The bar set before was 8. Both Cincinnati cases got worse, because 82 of its 1,101 calibration rows carry the price of one package sale; without them they gain too (20% and 0.4%). The rule stayed, a warning for such rows was added, and six more places were scored (Omaha, Columbus, Minneapolis, Pittsburgh, Cook County 24 and 37): lower in 11 of 12, 10.6% on average; worst twelfth of the town 12 points better covered, overall coverage 1 point up. Yearly means of EPA stations, 20 random splits: PM2.5 2022, 839 stations, score 6.17 without, 5.09 with 10 neighbours, 5.01 kriged; ozone 2023, 1,169 stations, 0.0155, 0.0104, 0.0099.
+- `--lat --lon` alone (Gaussian weights) gave a home with too few calibration rows near it an endless range, in 14 of the 22 cases at least one.
+- Order. Conformal ordering (arXiv:2610.40340) settles pairs of a ranked list by comparing calibration pairs, with the wrong share held over all settled pairs. On random lists that held (7.6 to 10.5% at 10%). On short lists of close homes it let through pairs that were near a coin flip. `order` asks it of each lead and draws the pairs from calibration rows in the list's range. Fixed on King County and Miami; on the five places of the first run, 60 lists of 20 each and two models, random lists had 47% of the pairs settled (18% for 80% ranges that do not overlap), 9.7% of them wrong, 17.5% in the closest tenth; top 20 of 400: 32% settled, 12.7% wrong, 22% in the closest tenth, 40% in the worst case; 20 from the middle: none. The real rank lay in the printed ranks for 86 and 88%.
+- Track: methods
+- Sources: https://arxiv.org/abs/2610.10168, https://arxiv.org/abs/2610.40340, https://datacatalog.cookcountyil.gov/d/wvhk-k5uv, https://aqs.epa.gov/aqsweb/airdata/download_files.html
+- Magnitude: medium
+- Applied: C-20261225-1, C-20261225-2
+
+### R-20261225-2 · 2026-12-25 · A pretrained table model, a trend trees cannot carry, eigenvectors
+- Summary: read in full: Location, location, location (https://zenodo.org/records/23474127, preprint) and Mass appraisal with Moran's eigenvectors (https://doi.org/10.3390/realestate3040019). Tried on eight places, 4,000 rows to fit and 700 later ones to score, median miss in percent, boosted trees / TabICLv2 / both with the trend of a straight-line fit taken out first: Miami 7.7, 7.1, 8.2, 7.1; King County 11.3, 9.8, 10.4, 9.9; Richmond 14.9, 12.0, 12.8, 11.0; Columbus 13.8, 13.3, 12.6, 11.7; Cook County 24 20.6, 17.3, 13.5, 11.3 and 25 16.7, 16.7, 14.2, 13.5; Philadelphia 28.1, 25.5, 26.9, 23.5; Minneapolis 13.6, 11.6, 12.9, 11.1. One run each, one seed, nothing tuned.
+- Eigenvectors against `hedonic --area` on five places: worse in four, equal in one.
+- Limits: homes only; the shares of fit and test differ from the paper's; TabPFN itself was not run (hosted, or weights without commercial use).
+- Track: methods
+- Sources: the two above, https://github.com/soda-inria/tabicl (BSD-3), https://huggingface.co/jingang/TabICL (BSD-3)
+- Magnitude: minor
+- Applied: C-20261225-3
+
 ### R-20261223-12 · 2026-12-23 · A slipped unit belongs to a source, not to a row
 - Summary: a public price index of video models lists 796 prices from 37 shops. All 5 prices of one shop stood ten times too high (0.5 dollars a second for 0.05 on the maker's page). The index ranks savings against the dearest shop where one big shop has no price, so two of the five led its headline table of 15. LiteLLM's price map shows the same at a larger scale: 13 of 14 models of one host were about 100,000 times too high from September 2025 until after a user reported it in March 2026.
 - Tried first: each value against the median of its own group. It found the 5 prices, but on LiteLLM's map of July 2025 none of its 14 hits was corrected later; 10 stood unchanged 17 months on. Shops do ask 3 to 12 times each other's price for single things. Judging each source over all the groups it shares names that host in all three states of the map with the fault, and nobody in two earlier states without it.

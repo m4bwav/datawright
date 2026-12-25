@@ -6,6 +6,21 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261225-3 · 2026-12-25 · notes: a pretrained table model, trends and trees, a yardstick for hedonic coefficients (0.31.0)
+because: R-20261225-2; Boucher, https://zenodo.org/records/23933423
+files: references/paper-notes.md (Round 7), references/models.md (Before fitting), references/prices.md (hedonic)
+TabICLv2 with plain coordinates missed by less than boosted trees in eight places of eight; taking the price trend out first helped both. Moran eigenvectors did not beat `--area`.
+
+### C-20261225-2 · 2026-12-25 · order says which rows of a ranked list are really ahead (0.31.0)
+because: R-20261225-1
+files: scripts/dw.py (order), SKILL.md (Fit and judge a model), references/models.md (order), README.md, tests/test_dw.py
+A list sorted by a prediction looks more certain than it is. `order` learns from pairs of calibration rows how large a lead has to be, gives each row the ranks it could have, and exits 1 when nothing is settled.
+
+### C-20261225-1 · 2026-12-25 · conformal --near: ranges from the neighbours' errors; a warning for one price on many rows (0.31.0)
+because: R-20261225-1
+files: scripts/dw.py (conformal, near_errors, one_deal), references/models.md (conformal), tests/test_dw.py
+Moves each prediction by the median error of its nearest calibration rows and sizes the range by how much they disagree. Every `conformal` run now names a value that ten or more calibration rows share and that is missed by five times the usual miss. Without `--near` the numbers stay as they were.
+
 ### C-20261223-16 · 2026-12-23 · peers names a source whose numbers are in another unit (0.30.0)
 because: R-20261223-12
 files: scripts/dw.py (peers), SKILL.md (Compare, join and store pulls), references/snapshots.md (peers), RESEARCH.md, README.md, tests/test_peers.py
