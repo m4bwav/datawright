@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261226-1 · 2026-12-26 · The margin of a share: divide the count's margin by the base
+because: measured on the Census Bureau's variance replicate tables, 9,583 tracts of Georgia and Texas, 2020-2024
+files: references/models.md (top)
+The handbook's subtraction can leave nearly no margin in a small area, and `top` would then call its place certain.
+
 ### C-20261225-4 · 2026-12-25 · top says how sure a place on a top list is when the values carry a published error (0.32.0)
 because: R-20261225-3
 files: scripts/dw.py (top_chance, cmd_top, _beside, cmd_order), SKILL.md (Fit and judge a model), references/models.md (top), README.md, tests/test_dw.py
