@@ -2,7 +2,7 @@
 
 For a source that is pulled again and again: a county export, an API dump, a scrape, a folder of runs. `DW` is `python "<the skill's folder>/scripts/dw.py"`; `DW about NAME` prints one section of this page.
 
-Contents: [diff](#diff) · [The same thing from several sources](#the-same-thing-from-several-sources) · [Rows filled in from a service](#rows-filled-in-from-a-service) · [peers](#peers) · [join](#join) · [upsert](#upsert) · [index](#index) · [find](#find)
+Contents: [diff](#diff) · [The same thing from several sources](#the-same-thing-from-several-sources) · [Rows filled in from a service](#rows-filled-in-from-a-service) · [peers](#peers) · [join](#join) · [upsert](#upsert) · [versions](#versions) · [index](#index) · [find](#find)
 
 ## diff
 
@@ -38,6 +38,8 @@ More that it cannot see: sources with different price levels, such as regions, g
 
 Before joining two tables, run `DW join LEFT RIGHT --key COL [--expect many-to-one]`. It prints duplicate and empty keys per side, keys on one side only, and the inner and left join row counts, so a lookup table with a repeated key cannot silently multiply rows.
 
+Two tables of events (orders and returns, payments and visits) are never joined on the customer or the product: each order meets each return. Sum each table to the columns both have first, then join the two sums. When you add up, a balance or a stock count adds over things and not over days, and a ratio not at all: keep its two parts.
+
 A file that is not UTF-8 (many Windows exports are cp1252): put `--encoding cp1252` before the command name; the error names the byte offset.
 
 ## upsert
@@ -47,6 +49,21 @@ Write changes into the stored table by key (`INSERT ... ON CONFLICT (key) DO UPD
 For CSV or JSON into sqlite, `DW upsert FILE DB --table T --key COL` does it: it creates the table, adds new columns, refuses duplicate or empty keys, and reports inserted / updated / unchanged (a rerun shows 0 / 0 / all).
 
 Rewriting the whole table each run hides deletes, loses history and costs the most.
+
+## versions
+
+`upsert` keeps only the newest value, so an event of last year joined to that table gets the team, price or category of today. `versions` keeps one row per key and period: `valid_from` is included, `valid_to` is not, 9999-12-31 means it still holds.
+
+1. `DW versions add h.db parcels-*.csv --table parcels --key id` reads the date from each file name (`--on` for one file without) and prints new, changed, gone and back per pull. The same pulls again write nothing.
+2. Keep noise out from the first pull on: `--ignore fetched_at`, or name the columns that open a version with `--track`; the others are then overwritten in every version of the key. A line `warn COL: changed in 480 of 500 rows` means that you missed one. The rule cannot change later: build the history again from the files, they are the record.
+3. `DW versions join h.db sales.csv --key id --date sold --out joined.csv` gives each event the version of its own day. No event is lost: those without a version stay, with the reason counted, and the exit code is then 1. It also says how many events today's version describes differently.
+4. `DW versions at h.db 2026-03-31 --key id --out then.csv` is the table as it was. `DW versions check h.db --key id` tests a history, also one made elsewhere as CSV (`--from`, `--to`, and `--closed` when the end day still belongs to the row): two rows for one date, two open rows, an end before its start.
+
+What is refused, with nothing written: a pull that lacks more than 20% of the keys (cut short? `--max-drop`; a pull that holds only changes: `--partial`), other columns than before (`--columns-changed`), a date older than the newest pull.
+
+**A pull's date is when a change was seen, not when it happened.** The change came after the pull before. The join counts the events in that stretch ("fall between two pulls that differ"); in the test below every wrong value was among them. Pull more often if the count matters. Events older than the first pull have no version; `--from-start` gives them the first one, which is a guess, so say so.
+
+Measured on the public list of S&P 500 companies (30 pulls, 2023 to 2026) with 20,000 made events: joined to the newest pull, 11% had another industry than on their day; on 86,000 airports over eight months 0.3% had another type. The history gave back each pull exactly, and agreed with DuckDB's `ASOF JOIN` on every event. For a history that is already in DuckDB use `ASOF JOIN ... AND f.day >= h.valid_from` and test `f.day < h.valid_to` yourself: it takes the last version of a key that is gone. In dbt this is a snapshot, in dlt `scd2`.
 
 ## index
 
