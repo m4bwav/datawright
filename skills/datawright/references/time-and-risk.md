@@ -4,6 +4,18 @@ Counts around a date, time until something happens, and numbers that start as a 
 
 Contents: [shift](#shift) · [survival](#survival) · [hazard](#hazard) · [sim](#sim) · [calibrate](#calibrate) · [rate](#rate) · [Is more data worth it](#is-more-data-worth-it)
 
+## usual
+
+Is this month's number out of the ordinary, or do the months just swing that much: `DW usual FILE --time month --value visits [--per beds] [--by site] [--last 12]`, one row per day, week (`2026-W14` too), month, quarter or year. Three simple forecasts are tried on up to 60 earlier periods: the same period a season ago at today's level, the last value, the median of the last six. The one that was closest so far makes the forecast for the newest value, and that miss is held against its own earlier misses. `usual 73 to 123` is the band those misses give. At least 20 of them are needed.
+
+Do not write mean plus or minus three standard deviations for this, nor a control chart on the raw series: both take a season or a trend for noise or for news. On 319 series from outside (weekly deaths by state and cause, monthly collisions in New York) a control chart called 11% of untouched periods unusual, `usual` 4%. A planted change of 30% was found in 56 to 63% of the weeks, against 48 to 52% with the chart and 39 to 40% with three standard deviations.
+
+So about 1 period in 30 is called unusual when nothing happened, and 1 in 21 with a short history. Real series hold real news as well: on 273 more, from days to years, it was 1 in 24. With `--by` the last line says how many of the series would stand out by chance: with 300 series ten lines are no news. `none of the 60 before it` is stronger than `1 of the 60`.
+
+It cannot see a slow slide, since the forecast slides along, nor a change that has become the new level: use `shift` for a known date. It names no cause. Run `late` first when rows still arrive: a month that is not all in looks unusually low. A month of holidays that move (Easter, Ramadan) stands out too.
+
+For events with fewer than about five in a period, count the days between them instead; no command here does that yet.
+
 ## shift
 
 Did the number of rows change at a date (sales after a rule, visits after a launch, crashes after a release): `DW shift FILE --date sold --event 2022-08-01 [--announced 2021-12-13] [--window 6] [--from DATE --until DATE] [--count N]` sets the months after the event against the same season a year before, then asks how often that ratio swung as far at every earlier date.

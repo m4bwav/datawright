@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261230-3 · 2026-12-30 · usual: is the newest number out of the ordinary (0.36.0)
+because: R-20261230-3
+files: scripts/dw.py (step_of, guesses, usual, cmd_usual), SKILL.md (Dates, waiting times, risk and estimates), references/time-and-risk.md (usual), README.md, tests/test_usual.py
+`shift` needs a known date and rows of events; nothing here answered "is this month high". `usual` holds the miss of a simple forecast against its own earlier misses, for one series or for many with the number expected by chance.
+
 ### C-20261230-2 · 2026-12-30 · A pull that was cut short is told from deleted rows; upsert --delete (0.35.0)
 because: R-20261230-2
 files: scripts/dw.py (cut_short, cut_line, _order, _missing_end, _missing_block, diff, upsert, versions_add, index_runs), SKILL.md (Compare, join and store pulls), references/snapshots.md (cut-short, upsert, versions, index), README.md, tests/test_cut_short.py, tests/test_versions.py

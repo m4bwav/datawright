@@ -228,6 +228,14 @@
       Exit 0 = no change shown, 1 = a change, or too little history to tell,
       2 = usage or input error.
 
+  dw.py usual FILE --time COL --value COL [--per COL] [--by COL,...] [--last N]
+              [--season N] [--show 20] [--json]
+      Is the newest number out of the ordinary? One row per day, week, month,
+      quarter or year. Its distance from a simple forecast is held against the
+      distances of the same forecast at up to 60 periods before it. --by judges
+      many series and says how many would stand out by chance.
+      Exit 0 = nothing unusual, 1 = something is, 2 = usage or input error.
+
   dw.py duck FILE [--header auto|yes|no] [--json]
       The read_csv(...) call with which DuckDB reads this CSV file whole, each
       option with its reason, tried in DuckDB beside Python's csv module: rows,
@@ -5706,6 +5714,163 @@ def cmd_shift(a) -> int:
     return 0 if r["verdict"] == "no change shown" else 1
 
 
+def step_of(texts: list, group: list | None = None) -> tuple[list[int], str, int]:
+    """Dates of a table with one row per period (and group) -> (a running number for each, the name of the period, periods in a season)."""
+    part = [re.fullmatch(r"([12]\d{3})(?:[- ]?[Qq]([1-4])|-(\d\d))?", str(t).strip()) for t in texts]
+    if all(part):
+        kind = {(bool(m[2]), bool(m[3])) for m in part}
+        if len(kind) > 1:
+            raise ValueError("the dates mix years, quarters and months")
+        if bad := [p[0] for p in part if p[3] and not 1 <= int(p[3]) <= 12]:
+            raise ValueError(f"'{bad[0]}' is no month")
+        q, m = kind.pop()
+        return [int(p[1]) * (4 if q else 12 if m else 1) + int(p[2] or p[3] or 1) - 1 for p in part], *(("quarter", 4) if q else ("month", 12) if m else ("year", 1))
+    days = []
+    for t in texts:
+        s = str(t).strip()
+        try:
+            week = re.fullmatch(r"([12]\d{3})-?W(\d\d)", s)
+            days.append(date.fromisocalendar(int(week[1]), int(week[2]), 1) if week else date.fromisoformat(s[:10]) if re.match(r"[12]\d{3}-\d\d-\d\d", s) else datetime.strptime(s, "%Y%m%d").date())
+        except ValueError:
+            raise ValueError(f"'{s}' is no period: write 2026-03-31, 2026-W14, 2026-03, 2026-Q1 or 2026") from None
+    own = {}
+    for g, d in zip(group or [0] * len(days), days):
+        own.setdefault(g, set()).add(d.toordinal())
+    gaps = [b - a for s in own.values() for o in [sorted(s)] for a, b in zip(o, o[1:])]
+    gap, first = statistics.median(gaps) if gaps else 0, min(min(s) for s in own.values())
+    if 350 < gap < 380:
+        return [d.year for d in days], "year", 1
+    if 80 < gap < 100:
+        return [d.year * 4 + (d.month - 1) // 3 for d in days], "quarter", 4
+    if 26 < gap < 33:
+        return [d.year * 12 + d.month - 1 for d in days], "month", 12
+    if gap == 7:
+        return [(d.toordinal() - first + 3) // 7 for d in days], "week", 52
+    if gap == 1:
+        if all(d.weekday() < 5 for d in days):
+            return [d.toordinal() // 7 * 5 + (d.toordinal() - 1) % 7 - (d.toordinal() % 7 == 0) * 5 for d in days], "working day", 5
+        return [d.toordinal() for d in days], "day", 7
+    raise ValueError(f"the rows are {gap:g} days apart: neither days, weeks, months, quarters nor years")
+
+
+def guesses(x: list, t: int, per: int) -> dict:
+    """Three simple forecasts of x[t] from what came before it; None in x is a period without a value."""
+    before = [v for v in x[max(0, t - 6):t] if v is not None]
+    out = {"the last value": before[-1] if before else None, "the median of the last 6": statistics.median(before) if len(before) > 2 else None}
+    w = max(3, per // 4) if per > 12 else 3  # how the last few periods stand against the same ones a season ago
+    if per > 1:
+        pair = [(x[i], x[i - per]) for i in range(max(per, t - w), t) if x[i] is not None and x[i - per] is not None]
+        was = sum(b for _, b in pair)
+        out["the season before"] = x[t - per] * sum(a for a, _ in pair) / was if len(pair) > w // 2 and was > 0 and x[t - per] is not None else None
+    return out
+
+
+def usual(x: list, per: int, keep: int = 60) -> dict | None:
+    """Is the last value of x out of the ordinary? Its distance from a forecast against the distances of the same forecast at up to
+    keep periods before it. None when fewer than 20 of those can be had. Of the forecasts the one that was closest so far is used."""
+    # harvestwright: book wiley-visualizing-health-and-healthcare-data tier - 2026-12-30 (ch. 6 asks the question with a control chart; the method is ours, R-20261230-3)
+    if x[-1] is None or len(x) < 24:
+        return None
+    root = min(v for v in x if v is not None) >= 0  # counts swing with the root of their size
+    f = math.sqrt if root else float
+    at = range(max(3, len(x) - 1 - keep), len(x))
+    made = {t: guesses(x, t, per) for t in at if x[t] is not None}
+    best = None
+    for name in ("the season before", "the last value", "the median of the last 6"):
+        miss = [(f(x[t]) - f(g[name])) for t, g in made.items() if g.get(name) is not None and (g[name] >= 0 or not root)]
+        if made[len(x) - 1].get(name) is None or len(miss) < 21:
+            continue
+        size = statistics.fmean(abs(m) for m in miss[:-1])
+        if best is None or size < best[0]:
+            best = size, name, miss
+    if best is None:
+        return None
+    _, name, miss = best
+    past, now = sorted(abs(m) for m in miss[:-1]), abs(miss[-1])
+    cut = past[min(len(past) - 1, int(len(past) * 0.98))]
+    want = made[len(x) - 1][name]
+    lo, hi = f(want) - cut, f(want) + cut
+    return {"value": x[-1], "expected": want, "low": max(lo, 0) ** 2 if root else lo, "high": hi ** 2 if root else hi, "forecast": name,
+            "past": len(past), "as_far": sum(p >= now * (1 - 1e-9) for p in past), "times_the_limit": now / cut if cut else math.inf if now else 0.0,
+            "unusual": now > cut * (1 + 1e-9) + 1e-12, "by_chance": (len(past) - int(len(past) * 0.98)) / (len(past) + 1)}
+
+
+def cmd_usual(a) -> int:
+    rows = load(a.file)
+    need = [a.time, a.value] + [c for c in (a.per, *(a.by.split(",") if a.by else [])) if c]
+    if not rows:
+        raise ValueError(f"{a.file} has no rows")
+    for c in need:
+        if c not in rows[0]:
+            raise ValueError(f"column '{c}' not in {list(rows[0])}")
+    if a.last < 1:
+        raise ValueError("--last counts periods, from 1 up")
+    if a.show < 0:
+        raise ValueError("--show counts lines, from 0 up")
+    rows = [r for r in rows if not is_null(r.get(a.time))]
+    if not rows:
+        raise ValueError(f"no dates in '{a.time}'")
+    keys = [tuple(str(r.get(c, "")) for c in need[2 + bool(a.per):]) for r in rows]
+    at, step, per = step_of([r[a.time] for r in rows], keys)
+    if a.season is not None:
+        if a.season < 1:
+            raise ValueError("--season counts periods, from 1 (no season) up")
+        per = a.season
+    groups, label, twice, text = {}, {}, [], []
+    for r, i, key in zip(rows, at, keys):
+        v, base = num(r.get(a.value)), num(r.get(a.per)) if a.per else 1.0
+        text += [str(r[a.value])] if v is None and not is_null(r.get(a.value)) else []
+        g = groups.setdefault(key, {})
+        twice += [(key, i)] if i in g else []
+        g[i] = (v / base if v is not None and math.isfinite(v) and base and base > 0 else None, base)
+        label[i] = str(r[a.time]).strip()
+    if twice:
+        raise ValueError(f"{len(twice)} rows share a {step} with another row{' of the same group' if a.by else ''} (first: {', '.join((*twice[0][0], label[twice[0][1]]))}): add them up first, or name the column that tells them apart with --by")
+    newest, out, short, early = max(at), [], [], 0
+    for key, g in groups.items():
+        lo, hi = min(g), max(g)
+        x = [g.get(i, (None, None))[0] for i in range(lo, hi + 1)]
+        judged = 0
+        early += hi < newest
+        for end in range(hi - a.last + 1, hi + 1):
+            r = usual(x[:end - lo + 1], per) if end >= lo else None
+            if r:
+                judged += 1
+                bases = [b for _, b in g.values() if b]
+                thin = bool(a.per and g[end][1] < statistics.median(bases) / 2)
+                out.append({"group": ", ".join(key), "period": label[end], **r, "small_base": thin})
+        if not judged:
+            short.append(", ".join(key))
+    words = f"{len(text)} values are no number (first: '{text[0]}')" if text else ""
+    if not out:
+        raise ValueError(f"no series can be judged: each needs a value for its newest {step} and at least 20 {step}s that a forecast can be tried on before it" + (f"; {words}" if words else ""))
+    odd = sorted((r for r in out if r["unusual"]), key=lambda r: -r["times_the_limit"])
+    holes = sum(max(g) - min(g) + 1 - len(g) for g in groups.values())
+    chance = sum(r["by_chance"] for r in out)
+    if a.json:
+        print(json.dumps({"every": step, "season": per, "judged": len(out), "unusual": len(odd), "expected_by_chance": round(chance, 1),
+                          "not_judged": short, "end_early": early, "missing_periods": holes, "not_numbers": len(text), "results": [{**r, "times_the_limit": min(r["times_the_limit"], 1e9)} for r in out]}, indent=2))
+        return 1 if odd else 0
+    n = lambda v: f"{v:,.0f}" if abs(v) >= 1000 else f"{v:.4g}"
+    say = lambda r: (f"{r['group'] + ': ' if r['group'] else ''}{r['period']} {n(r['value'])}, expected {n(r['expected'])} from {r['forecast']}, usual {n(r['low'])} to {n(r['high'])}; "
+                     f"{r['as_far'] or 'none'} of the {r['past']} {step}s before it missed by as much" + ("; its base is under half the usual one, so it swings more" if r["small_base"] else ""))
+    for r in out if len(out) == 1 else odd[:a.show]:
+        print(("UNUSUAL  " if r["unusual"] else "usual    ") + say(r))
+    if len(odd) > a.show and len(out) > 1:
+        print(f"  ... and {len(odd) - a.show} more (--show N)")
+    if len(out) > 1:
+        print(f"{len(odd)} of {len(out)} judged values are out of the ordinary; about {chance:.1f} would be by chance alone")
+    if short:
+        print(f"  ! {len(short)} series not judged (no value for their newest {step}, or under 20 {step}s to compare with): {'; '.join(short[:3])}{' ...' if len(short) > 3 else ''}")
+    if early:
+        print(f"  ! {early} series end before {label[newest]} and were judged at their own end")
+    if words:
+        print(f"  ! {words} and were passed over")
+    if holes:
+        print(f"  ! {holes} {step}s have no row and were passed over; if no row means 0, write the zeros")
+    return 1 if odd else 0
+
+
 def qreg_line(x, y, tau, it=100):
     """Quantile regression of y on one x by iteratively reweighted least squares; returns (intercept, slope)."""
     X = [[1.0, v] for v in x]
@@ -6493,6 +6658,16 @@ def main(argv=None) -> int:
     sv.add_argument("--conf", type=float, default=0.95, help="confidence of the bands (default 0.95)")
     sv.add_argument("--curve", action="store_true", help="print the step curve with bands")
     sv.add_argument("--json", action="store_true", help="print the result as JSON")
+    us = sub.add_parser("usual", help="is the newest value of a series out of the ordinary, or do its months just swing that much")
+    us.add_argument("file", help="CSV file, or JSON holding a list of objects, one row per period (and group)")
+    us.add_argument("--time", required=True, help="column of the period: 2026-03-31, 2026-W14, 2026-03, 2026-Q1 or 2026")
+    us.add_argument("--value", required=True, help="column to judge")
+    us.add_argument("--per", help="divide by this column first: visits per bed, errors per 1,000 calls")
+    us.add_argument("--by", help="column(s) that tell the series apart, comma separated")
+    us.add_argument("--last", type=int, default=1, help="judge the newest N periods, each from its own past (default 1)")
+    us.add_argument("--season", type=int, help="periods in a season (default 12 months, 4 quarters, 52 weeks, 7 days, 5 working days; 1: none)")
+    us.add_argument("--show", type=int, default=20, help="unusual values to print (default 20)")
+    us.add_argument("--json", action="store_true", help="print the result as JSON")
     sf = sub.add_parser("shift", help="did the number of rows change at a date, beyond season and the usual swings")
     sf.add_argument("file", help="CSV file, or JSON holding a list of objects")
     sf.add_argument("--date", required=True, help="date column, ISO (YYYY-MM-DD, or YYYY-MM with --every month)")
@@ -6548,7 +6723,7 @@ def main(argv=None) -> int:
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "spar": cmd_spar, "normalize": cmd_normalize, "near": cmd_near, "fd": cmd_fd, "peers": cmd_peers,
                 "ratio": cmd_ratio, "conformal": cmd_conformal, "order": cmd_order, "top": cmd_top, "repeat": cmd_repeat,
-                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "shift": cmd_shift, "index": cmd_index, "find": cmd_find, "about": cmd_about}[a.cmd](a)
+                "hedonic": cmd_hedonic, "unsmooth": cmd_unsmooth, "debias-weights": cmd_debias_weights, "survival": cmd_survival, "hazard": cmd_hazard, "shift": cmd_shift, "usual": cmd_usual, "index": cmd_index, "find": cmd_find, "about": cmd_about}[a.cmd](a)
     except (OSError, ValueError, OverflowError, csv.Error, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
