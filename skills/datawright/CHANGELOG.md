@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261230-5 · 2026-12-30 · upsert and versions add count the values that a blank replaces (0.38.0)
+because: R-20261230-5
+files: scripts/dw.py (is_empty, count_in, by_column, upsert, cmd_upsert, versions_add, cmd_versions), references/snapshots.md (upsert, versions), README.md, tests/test_dw.py, tests/test_versions.py
+A change file that leaves a field empty erased the stored value, and `upsert` reported only `updated 2`. It writes the same as before, but names the columns and how many values went; `--keep-filled` leaves them in the table. `versions add` had the same gap for columns outside `--track`, which are overwritten in every version. New in the JSON: `blanked`, `kept`, `null_words`; in `versions add` `blanked` and `blanked_everywhere`.
+
 ### C-20261230-4 · 2026-12-30 · totals: rows that hold the sum of other rows (0.37.0)
 because: R-20261230-4
 files: scripts/dw.py (NO_AMOUNT, written_in, table_key, total_rows, without_totals, cmd_totals, cmd_profile), SKILL.md (Look at a file), references/files.md (totals), README.md, tests/test_totals.py

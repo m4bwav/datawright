@@ -66,6 +66,8 @@ Write changes into the stored table by key (`INSERT ... ON CONFLICT (key) DO UPD
 
 For CSV or JSON into sqlite, `DW upsert FILE DB --table T --key COL` does it: it creates the table, adds new columns, refuses duplicate or empty keys, and reports inserted / updated / unchanged (a rerun shows 0 / 0 / all).
 
+An empty value in the file replaces the stored one. That is right when the source cleared it, and a loss when the file only names what changed, so the output counts such values by column (`blanked` in the JSON; also for a field that some rows of a JSON file lack). When empty means "not sent", use `--keep-filled` from the first run on: the stored values stay and are counted as kept. What a run without it replaced is gone, so look at the first result, or run it on a copy. A word such as `N/A` or `NA` over a value is written in both cases and named, because it can be a real value: in the public list of airports `NA` is North America.
+
 Rows that are gone at the source stay in the table unless the source marks them. When each file holds the whole table, `--delete` removes what the file lacks, and refuses a file that looks [cut short](#cut-short). Never run an older file over a newer one: it brings old values back, and with `--delete` it removes the newest rows. `versions add` refuses that by date.
 
 Rewriting the whole table each run hides deletes, loses history and costs the most.
@@ -78,6 +80,8 @@ Rewriting the whole table each run hides deletes, loses history and costs the mo
 2. Keep noise out from the first pull on: `--ignore fetched_at`, or name the columns that open a version with `--track`; the others are then overwritten in every version of the key. A line `warn COL: changed in 480 of 500 rows` means that you missed one. The rule cannot change later: build the history again from the files, they are the record.
 3. `DW versions join h.db sales.csv --key id --date sold --out joined.csv` gives each event the version of its own day. No event is lost: those without a version stay, with the reason counted, and the exit code is then 1. It also says how many events today's version describes differently.
 4. `DW versions at h.db 2026-03-31 --key id --out then.csv` is the table as it was. `DW versions check h.db --key id` tests a history, also one made elsewhere as CSV (`--from`, `--to`, and `--closed` when the end day still belongs to the row): two rows for one date, two open rows, an end before its start.
+
+A value that goes empty is counted too. In a column that opens versions, the version before still has it (`blank now`); in a column left out of `--track` it is overwritten in every version, so it is lost, and a `warn` line says so.
 
 What is refused, with nothing written: a pull that looks [cut short](#cut-short) (`--max-drop 1` if it is not; a pull that holds only changes: `--partial`), other columns than before (`--columns-changed`), a date older than the newest pull.
 

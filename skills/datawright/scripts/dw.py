@@ -66,7 +66,7 @@
       One sqlite file over many run folders. `runs` marks a run that lacks
       rows as if it was cut short, held against the last whole one.
 
-  dw.py upsert FILE DB --table T --key COL [--delete] [--max-drop 0.2] [--json]
+  dw.py upsert FILE DB --table T --key COL [--delete] [--max-drop 0.2] [--keep-filled] [--json]
       Insert or update FILE's rows into a sqlite table by key. Creates the
       table (TEXT columns, unique key) and adds new columns as they appear.
       Rows whose values did not change are left alone, so a rerun of the
@@ -827,7 +827,21 @@ def qi(name: str) -> str:
     return '"' + str(name).replace('"', '""') + '"'
 
 
-def upsert(rows: list[dict], db: str, table: str, key: list[str], delete: bool = False, max_drop: float = 0.2) -> dict:
+def count_in(d: dict, c: str) -> None:
+    d[c] = d.get(c, 0) + 1
+
+
+def is_empty(v) -> bool:
+    return v is None or not str(v).strip()
+
+
+def by_column(d: dict) -> str:
+    return ", ".join(f"{c} {n}" for c, n in d.items())
+
+
+def upsert(rows: list[dict], db: str, table: str, key: list[str], delete: bool = False, max_drop: float = 0.2, keep_filled: bool = False) -> dict:
+    """`blanked` counts, by column, the values of the table that an empty one of ROWS replaced; with KEEP_FILLED they stay and count as `kept`.
+    A word such as N/A over a value is written either way and counts in `null_words`: NA may be North America."""
     cols = []
     for r in rows:
         cols += [c for c in r if c not in cols]
@@ -843,7 +857,7 @@ def upsert(rows: list[dict], db: str, table: str, key: list[str], delete: bool =
             raise ValueError(f"duplicate key {list(k)}; dedupe before upserting")
         seen.add(k)
     res = {"table": table, "rows": len(rows), "inserted": 0, "updated": 0,
-           "unchanged": 0, "added_columns": []}
+           "unchanged": 0, "added_columns": [], "blanked": {}, "kept": {}, "null_words": {}}
     con = sqlite3.connect(db)
     try:
         with con:
@@ -883,7 +897,15 @@ def upsert(rows: list[dict], db: str, table: str, key: list[str], delete: bool =
                     con.execute(f"INSERT INTO {qi(table)} ({', '.join(map(qi, cols))}) VALUES ({', '.join('?' * len(cols))})",
                                 [vals[c] for c in cols])
                     res["inserted"] += 1
-                elif list(cur) == [vals[c] for c in cols]:
+                    continue
+                for c, was in zip(cols, cur):
+                    if is_empty(vals[c]) and not is_empty(was):
+                        count_in(res["kept" if keep_filled else "blanked"], c)
+                        if keep_filled:
+                            vals[c] = was
+                    elif is_null(vals[c]) and not is_null(was):
+                        count_in(res["null_words"].setdefault(c, {}), vals[c].strip())
+                if list(cur) == [vals[c] for c in cols]:
                     res["unchanged"] += 1
                 else:
                     sets = ", ".join(f"{qi(c)} = ?" for c in cols if c not in key)
@@ -900,7 +922,7 @@ def cmd_upsert(a) -> int:
     try:
         if not 0 <= a.max_drop <= 1:
             raise ValueError("--max-drop is a share from 0 to 1")
-        r = upsert(load(a.file), a.db, a.table, key, a.delete, a.max_drop)
+        r = upsert(load(a.file), a.db, a.table, key, a.delete, a.max_drop, a.keep_filled)
     except sqlite3.Error as e:
         raise ValueError(f"sqlite: {e}")
     if a.json:
@@ -909,6 +931,12 @@ def cmd_upsert(a) -> int:
         print(f"{r['table']}: {r['rows']} rows -> inserted {r['inserted']}  updated {r['updated']}  unchanged {r['unchanged']}" + (f"  deleted {r['deleted']}" if a.delete else ""))
         if r["added_columns"]:
             print("  added columns: " + ", ".join(r["added_columns"]))
+        if r["blanked"]:
+            print(f"  warn values lost to a blank in the file: {by_column(r['blanked'])}. If a blank means that the value was not sent: restore the table and use --keep-filled")
+        if r["kept"]:
+            print(f"  kept, the file has a blank there: {by_column(r['kept'])}")
+        for c, words in r["null_words"].items():
+            print(f"  warn written over a value of {c}: " + ", ".join(f'"{w}" {n}' for w, n in words.items()) + ". Is that word a value here, or does it mean none?")
     return 0
 
 
@@ -1268,7 +1296,7 @@ def versions_add(pulls: list, db: str, table: str, key: list[str], track: list[s
                 if set(fields) & set(SPAN):
                     raise ValueError(f"{what} has a column {' or '.join(SPAN)}: it is a history already; `versions check` reads it")
                 content = hashlib.sha1("".join(sorted(fingerprint(r, sorted(fields)) for r in rows)).encode()).hexdigest()
-                n = {"pulled": on, "rows": len(new), "new": 0, "changed": 0, "back": 0, "dropped": 0, "overwritten": 0, "moved": {}, "columns": []}
+                n = {"pulled": on, "rows": len(new), "new": 0, "changed": 0, "back": 0, "dropped": 0, "overwritten": 0, "moved": {}, "blanked": {}, "blanked_everywhere": {}, "columns": []}
                 if on in done:
                     if done[on] != content:
                         raise ValueError(f"{what} is loaded already with other rows; give the second pull of a day its time with --on, or build the history again")
@@ -1309,7 +1337,9 @@ def versions_add(pulls: list, db: str, table: str, key: list[str], track: list[s
                         moved = [c for c in cols if c not in key and norm(cur.get(c)) != norm(vals[c])]
                         opens = [c for c in moved if track is None or c in track]
                         for c in moved:
-                            n["moved"][c] = n["moved"].get(c, 0) + 1
+                            count_in(n["moved"], c)
+                            if c in fields and is_empty(vals[c]):       # a tracked value stands in the older version, any other is lost
+                                count_in(n["blanked" if c in opens else "blanked_everywhere"], c)
                         over = [c for c in moved if c not in opens]
                         if over:
                             con.execute(f"UPDATE {qi(table)} SET {', '.join(qi(c) + ' = ?' for c in over)} WHERE {same_key}", [vals[c] for c in over] + [cur[c] for c in key])
@@ -1509,6 +1539,10 @@ def cmd_versions(a) -> int:
                   + (f"  overwritten {r['overwritten']}" if r["overwritten"] else "")))
             if r["columns"]:
                 print(f"  columns changed: {', '.join(r['columns'])}")
+            if r["blanked"]:
+                print(f"  blank now: {by_column(r['blanked'])} (the version before has the value)")
+            if r["blanked_everywhere"]:
+                print(f"  warn blank now in every version, the value is lost: {by_column(r['blanked_everywhere'])}. To keep such values, build again with these columns under --track")
             shared = r["rows"] - r["new"] - r["back"]
             for c, m in r["moved"].items():
                 if shared >= 10 and m > 0.5 * shared and c not in r["columns"]:
@@ -6607,6 +6641,7 @@ def main(argv=None) -> int:
     u.add_argument("--table", required=True, help="table to write to, made when it is missing")
     u.add_argument("--key", required=True, help="key column(s), comma separated")
     u.add_argument("--delete", action="store_true", help="FILE is the whole table: remove the rows it lacks, unless it looks cut short")
+    u.add_argument("--keep-filled", action="store_true", help="a blank in FILE leaves the value in the table (default: the blank replaces it, and is counted)")
     u.add_argument("--max-drop", type=float, default=0.2, help="--delete: refuse a file that lacks more than this share of the keys (default 0.2; 1 = no check)")
     u.add_argument("--json", action="store_true", help="print the result as JSON")
     g = sub.add_parser("groups", help="scan groups for medians that differ, with FDR correction")

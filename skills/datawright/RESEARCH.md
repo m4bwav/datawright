@@ -60,6 +60,18 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261230-5 · 2026-12-30 · A change file with empty fields: cleared, or not sent
+<!-- harvestwright: book snowflake-data-warehouse-engineering-by-martin tier - 2026-12-30 -->
+- Summary: found while reading the chapter on loading changes (ch. 7) of Martin, Snowflake Data Warehouse Engineering: our `upsert` replaced a stored price with an empty one and called the row updated. Both readings of an empty field are common, and the file cannot tell which one holds, so the default stays and the result says what was replaced.
+- Tried on the public list of S&P 500 companies (30 and 42 pulls) and of airports (9 pulls, 86,000 rows), one after the other into one table: the tables are the same as with 0.37.0, and the counts agree with a count made another way. The stock lists never lost a value. The airports lost 1,121 in nine columns, nearly all of them codes.
+- A first version took NA, N/A and null for empty, as the rest of dw.py does. In the airports list `NA` is North America, and `--keep-filled` then kept a wrong continent for airports that had been corrected. Now only an empty value counts, and such words are named apart.
+- Held out, after the last change: the public list of shared bike systems (12 pulls; nine have a key twice and are refused). Same tables, and the count is right: three values went.
+- Time on the airports: 13.3 seconds for nine pulls before, 16.6 with the count.
+- Not tested: a source that documents its empty fields as "unchanged".
+- Track: practice
+- Magnitude: minor
+- Applied: C-20261230-5
+
 ### R-20261230-4 · 2026-12-30 · Total rows among the data: found by adding up, not by name
 <!-- harvestwright: book avoiding-data-pitfalls-ben-jones tier - 2026-12-30 -->
 - Summary: Jones, Avoiding Data Pitfalls (2020), ch. 4, tells of a public file of infectious diseases whose sum came out four times too high: rows for a whole state stood among its counties and rows for both sexes beside each sex, and after finding the first he missed the second. In the file that California publishes today, a SUM of the cases is still 3.97 times too high. The names do not settle it (the total is called California), and a name with "total" or "all" in it is often no total ("All other food manufacturing"). Adding up does: a level equals the sum of the other levels wherever all remaining columns are equal, more often than chance allows, within the rounding of the file.

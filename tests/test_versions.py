@@ -56,6 +56,18 @@ class Case(unittest.TestCase):
 
 
 class Add(Case):
+    def test_values_that_go_blank_are_counted(self):
+        self.add(("2026-01-01", A), track=["team"])
+        r = self.add(("2026-02-01", but(but(A, "1", team=""), "2", name=" ")))[0]
+        self.assertEqual((r["blanked"], r["blanked_everywhere"]), ({"team": 1}, {"name": 1}))  # Ada's team stands in her older version, Bo's name is gone
+        old, new = self.file("p-2026-03-01.csv", but(A, "1", team="")), self.file("p-2026-04-01.csv", but(but(A, "1", team=""), "3", name="", team=""))
+        self.run_cli("add", self.db, old, "--table", "t", "--key", "id")
+        out = self.run_cli("add", self.db, new, "--table", "t", "--key", "id")[1]
+        self.assertIn("blank now: team 1", out)
+        self.assertIn("name 1", out.split("in every version")[1])
+        r = self.add(("2026-05-01", [{"id": x["id"], "team": x["team"]} for x in A]), columns_changed=True)[0]
+        self.assertEqual((r["blanked"], r["blanked_everywhere"]), ({}, {}))  # a column that is gone is named as such
+
     def test_a_change_closes_the_old_row_and_opens_a_new_one(self):
         r = self.add(("2026-01-01", A), ("2026-02-01", but(A, "1", team="blue")), ("2026-03-01", but(A, "1", team="red")))
         self.assertEqual([(x["new"], x["changed"], x["dropped"]) for x in r], [(3, 0, 0), (0, 1, 0), (0, 1, 0)])

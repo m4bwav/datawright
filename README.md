@@ -49,7 +49,7 @@ python skills/datawright/scripts/dw.py diff old.csv new.json --key id [--fields 
 python skills/datawright/scripts/dw.py profile data.csv [--min-rows 30] [--schema-out schema.json]
 python skills/datawright/scripts/dw.py check new.csv --schema schema.json [--key id] [--json]
 python skills/datawright/scripts/dw.py schema-diff schema-1.0.0.json schema-1.1.0.json [--json]
-python skills/datawright/scripts/dw.py upsert new.csv store.db --table items --key id [--delete] [--json]
+python skills/datawright/scripts/dw.py upsert new.csv store.db --table items --key id [--delete] [--keep-filled] [--json]
 python skills/datawright/scripts/dw.py versions add history.db pulls/items-*.csv --table items --key id [--track price] [--ignore fetched]
 python skills/datawright/scripts/dw.py versions join history.db sales.csv --key id --date sold --out joined.csv
 python skills/datawright/scripts/dw.py dedupe data.csv --key date,location [--keep first|last|merge] --out clean.csv

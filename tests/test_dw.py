@@ -99,6 +99,60 @@ class UpsertTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             dw.upsert([{"id": "1"}, {"id": "1"}], self.db, "t", ["id"])
 
+    def table(self):
+        import sqlite3
+        con = sqlite3.connect(self.db)
+        rows = con.execute("select id, name, price from t order by id").fetchall()
+        con.close()
+        return rows
+
+    def test_a_blank_over_a_value_is_counted_and_can_be_left_out(self):
+        full = [{"id": "1", "name": "apple", "price": "10"}, {"id": "2", "name": "pear", "price": "20"}, {"id": "3", "name": "", "price": " "}]
+        change = [{"id": "1", "name": "apple", "price": ""}, {"id": "2", "name": None, "price": "25"}, {"id": "3", "name": " ", "price": None}, {"id": "4", "name": "", "price": "1"}]
+        dw.upsert(full, self.db, "t", ["id"])
+        r = dw.upsert(change, self.db, "t", ["id"], keep_filled=True)
+        self.assertEqual((r["kept"], r["blanked"]), ({"price": 1, "name": 1}, {}))
+        self.assertEqual((r["inserted"], r["updated"], r["unchanged"]), (1, 2, 1))  # 1 is as it was; 3 had nothing to keep
+        self.assertEqual(self.table(), [("1", "apple", "10"), ("2", "pear", "25"), ("3", " ", None), ("4", "", "1")])
+        self.assertEqual(dw.upsert(change, self.db, "t", ["id"], keep_filled=True)["unchanged"], 4)
+        r = dw.upsert(change, self.db, "t", ["id"])
+        self.assertEqual((r["blanked"], r["kept"], r["updated"]), ({"price": 1, "name": 1}, {}, 2))
+        self.assertEqual(self.table()[0], ("1", "apple", ""))
+        self.assertEqual(dw.upsert(change, self.db, "t", ["id"])["blanked"], {})  # nothing left to lose
+
+    def test_a_blank_is_named_on_the_command_line(self):
+        def go(name, text, *more):
+            f = Path(self.tmp.name) / name
+            f.write_text(text, encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(dw.main(["upsert", str(f), self.db, "--table", "t", "--key", "id", *more]), 0)
+            return out.getvalue()
+        first = "id,name,price\n1,EU,10\n2,US,20\n3,US,30\n"
+        self.assertNotIn("blank", go("a.csv", first))
+        out = go("b.csv", "id,name,price\n1,EU,\n2,NA,\n", "--keep-filled")
+        self.assertIn("kept, the file has a blank there: price 2\n", out)
+        self.assertIn('over a value of name: "NA" 1.', out)
+        self.assertEqual(self.table(), [("1", "EU", "10"), ("2", "NA", "20"), ("3", "US", "30")])  # NA may be a region: never held back
+        go("a.csv", first)
+        out = go("b.csv", "id,name,price\n1,EU,\n2,NA,\n")
+        self.assertIn("in the file: price 2.", out)
+        self.assertIn('over a value of name: "NA" 1.', out)
+        self.assertNotIn("over a value", go("b.csv", "id,name,price\n1,EU,\n2,NA,\n"))
+        self.assertIn("name 1", go("b.csv", "id,name,price\n2,,\n"))  # and a region lost is a value lost
+        self.assertIn("--keep-filled", out)
+        go("a.csv", first)
+        self.assertIn("name 1", go("c.json", '[{"id": "1", "price": "11"}, {"id": "2", "name": "US", "price": "20"}]'))  # a field one row lacks
+
+    def test_kept_values_in_a_table_with_types(self):
+        import sqlite3
+        con = sqlite3.connect(self.db)
+        con.execute("create table t (id integer primary key, name text, price real)")
+        con.execute("insert into t values (7, 'x', 1.5)")
+        con.commit(); con.close()
+        self.assertEqual(dw.upsert([{"id": "7", "name": "", "price": ""}], self.db, "t", ["id"], keep_filled=True)["kept"], {"name": 1, "price": 1})
+        self.assertEqual(self.table(), [(7, "x", 1.5)])
+
     def test_cli_exit_codes(self):
         f = Path(self.tmp.name) / "a.json"
         f.write_text(json.dumps(OLD), encoding="utf-8")
