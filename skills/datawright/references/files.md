@@ -2,7 +2,7 @@
 
 What a file holds, whether it keeps its promises, and two repairs with a stated policy. `DW` is `python "<the skill's folder>/scripts/dw.py"`; `DW about NAME` prints one section of this page.
 
-Contents: [profile](#profile) · [check](#check) · [schema-diff](#schema-diff) · [series](#series) · [late](#late) · [dedupe](#dedupe) · [normalize](#normalize) · [near](#near) · [fd](#fd) · [duck](#duck)
+Contents: [profile](#profile) · [totals](#totals) · [check](#check) · [schema-diff](#schema-diff) · [series](#series) · [late](#late) · [dedupe](#dedupe) · [normalize](#normalize) · [near](#near) · [fd](#fd) · [duck](#duck)
 
 ## profile
 
@@ -17,6 +17,22 @@ Settle each before trusting the column; outlier counts on skewed columns include
 A schema rule `max_null_share` (e.g. 0.05) fails a column whose empty share grows past it.
 
 `profile` warns when three or more column names hold values (2019, 2020, ... or Q1_2024): Wickham's (2014) wide table. Melt to long rows (id, period, value) before groups, diff or modelling.
+
+## totals
+
+Published tables carry their own totals as rows: `Sex: Total`, but also `County: California`, a blank state or the code `DE1` over `DE11` and `DE12`. A SUM counts them again, once for each column that has one. `DW totals FILE [--value COL] [--by COL,...]` finds them by adding up, not by name: for each level of each column it asks whether the other levels add up to it wherever the remaining columns are equal.
+
+- `TOTAL  County = California: the sum of all the others; 3,881 of 4,202 comparisons` is proved by the numbers. Rounding is allowed for, and so are parts that were left out in fewer than half of the comparisons.
+- `named like one, and the others add up to 99.2% of it`: the name says so and the numbers come within 3%. The rest is what the office could not place.
+- `?` in front: only the name says so. The other levels overlap, or many are missing. Read the file's notes.
+- `which hold it 2 times over`: the other levels split the whole in two ways (by region and by county). Leaving out the total is not enough, keep one of the splits.
+- `(row) = ... (row 48)`: one row of its own, as at the foot of a pivot table.
+
+The last lines say how many times too high a SUM over all rows is. `profile` gives a one-line warning for files of up to 100,000 rows.
+
+It cannot find a total over a choice of the levels that do not stand together, such as the EU among the countries of Europe, nor a total for which the parts are missing in most places. A blank is not a total by itself. If a column of codes was taken for an amount, name the columns with `--value` and `--by`.
+
+Tried on files that had no part in writing it: in eight tables of Statistics Canada every row it called a total was one, and it found some in six of them, none in a table of manufacturing sales and only `?` for vehicles. Of 109 files from open-data portals with amounts in them, three held proved totals and one gave a false find, from school numbers taken for amounts (columns named so are left out now).
 
 ## check
 

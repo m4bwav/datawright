@@ -1618,6 +1618,7 @@ def cmd_profile(a) -> int:
     if a.schema_out:
         Path(a.schema_out).write_text(json.dumps(make_schema(rows, a.min_rows), indent=2), encoding="utf-8")
         print(f"draft schema written to {a.schema_out}", file=sys.stderr)
+    p["totals"] = [f for f in total_rows(rows)["found"] if f["kind"] != "unproved"] if 2 < len(rows) <= 100_000 else []
     if a.json:
         print(json.dumps(p, indent=2, default=str))
         return 0
@@ -1629,6 +1630,9 @@ def cmd_profile(a) -> int:
         print(f"  {c}: {i['type']} nulls {i['nulls']} distinct {i['distinct']}{extra} [{i['status']}]")
         for w in i["warnings"]:
             print(f"    warn {w}")
+    if p["totals"]:
+        t = p["totals"]
+        print(f"  warn a SUM counts things twice: {'; '.join(f['column'] + ' = ' + (f['level'] or '(blank)') for f in t[:3])}{' ...' if len(t) > 3 else ''} hold{'s' if len(t) == 1 else ''} the sum of other rows (dw.py totals)")
     if p.get("wide"):
         print(f"  warn wide table: {len(p['wide'])} columns hold values in their names ({', '.join(p['wide'][:5])}"
               f"{', ...' if len(p['wide']) > 5 else ''}); melt them to long rows (id, period, value) before grouping,"
@@ -5879,7 +5883,7 @@ def cmd_usual(a) -> int:
 
 TOTAL_NAME = re.compile(r"\W*(all|both|overall|combined|world|global)\b|e[ua]\d\d(_\d{4})?$|(sub-?|grand ?)?totals?\b|.*\btotals?\W*$", re.I)
 NO_AMOUNT = re.compile(r"(^|[ _.-])(id|code|year|yr|zip|zipcode|postcode|lat|latitude|lon|lng|long|longitude|x|y|phone|month|day|week|rank|order|objectid|fid|row)([ _.-]|$)"
-                       r"|(Id|ID|Code|Year)$|(?i:fips$|[_ ](num|no)$)", re.I)
+                       r"|(Id|ID|Code|Year)$|(?i:fips$|[_ ](num|no)$|(?<!total)[_ ](number|nbr)$)", re.I)
 
 
 def written_in(xs: list) -> float:
@@ -6064,6 +6068,9 @@ def cmd_totals(a) -> int:
     for c in (values or []) + (by or []):
         if c not in rows[0]:
             raise ValueError(f"column '{c}' not in {list(rows[0])}")
+    for c in values or []:
+        if not any(num(r.get(c)) is not None for r in rows):
+            raise ValueError(f"column '{c}' holds no numbers")
     if a.show < 0:
         raise ValueError("--show counts lines, from 0 up")
     if both := set(values or []) & set(by or []):
@@ -6077,7 +6084,7 @@ def cmd_totals(a) -> int:
     r["sums"] = {}
     for v in dict.fromkeys(v for f in sure for v in f["values"]):
         s, once = without_totals(rows, sure, v)
-        if once > 0:
+        if once:
             r["sums"][v] = {"all_rows": s, "without_them": once, "times": s / once}
     if a.json:
         print(json.dumps(r, indent=2))

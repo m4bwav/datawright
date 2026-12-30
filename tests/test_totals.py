@@ -170,10 +170,21 @@ class Totals(unittest.TestCase):
         self.assertEqual(r["key"], ["year", "town"])
         self.assertEqual(len(r["found"]), 1)
 
+    def test_numbers_that_name_a_thing_are_not_amounts(self):
+        for name in ("DISTRICT_NUMBER", "School Number", "ORG_NBR", "zip", "schoolId"):
+            self.assertTrue(dw.NO_AMOUNT.search(name), name)
+        for name in ("total_number", "number", "Number of Deaths", "cases"):
+            self.assertFalse(dw.NO_AMOUNT.search(name), name)
+
     def test_words_and_blanks_among_the_numbers(self):
         rows = add(cells(YEARS, TOWNS, SEX), "town", "Woodshire")
         rows[3]["n"], rows[7]["n"] = "", "nan"
         self.assertEqual(self.found(rows), {("town", "Woodshire"): "whole"})
+
+    def test_amounts_below_zero(self):
+        code, out, _ = self.run_it([{**r, "n": -r["n"]} for r in add(cells(YEARS, TOWNS), "town", "Woodshire")])
+        self.assertEqual(code, 1)
+        self.assertIn(", 2 times the -", out)
 
     def test_choice_of_columns(self):
         rows = [{**r, "store id": i} for i, r in enumerate(add(cells(YEARS, TOWNS), "town", "Woodshire"))]
@@ -188,9 +199,19 @@ class Totals(unittest.TestCase):
         self.assertEqual((code, len(r["found"]), round(r["sums"]["n"]["times"], 6)), (1, 2, 4))
         self.assertIn("and 1 more", self.run_it(rows, "--show", "1")[1])
 
+    def test_profile_warns(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "t.json"
+            for rows, warned in ((add(cells(YEARS, TOWNS, SEX), "town", "Woodshire"), True), (cells(YEARS, TOWNS, SEX), False)):
+                f.write_text(json.dumps(rows), encoding="utf-8")
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    dw.main(["profile", str(f)])
+                self.assertEqual("town = Woodshire holds the sum of other rows" in out.getvalue(), warned)
+
     def test_wrong_input(self):
         rows = cells(YEARS, TOWNS)
-        for more in (["--value", "x"], ["--by", "x"], ["--show", "-1"]):
+        for more in (["--value", "town"], ["--value", "x"], ["--by", "x"], ["--show", "-1"]):
             self.assertEqual(self.run_it(rows, *more)[0], 2, more)
         self.assertEqual(self.run_it(None, raw="")[0], 2)
         self.assertEqual(self.run_it(None, raw="a,b\n")[0], 2)
