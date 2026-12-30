@@ -128,6 +128,19 @@ class Commands(unittest.TestCase):
         for f, says in ((a, "inserted 40"), (b, "inserted 1  updated 0  unchanged 38  deleted 2")):
             self.assertIn(says, self.go("upsert", str(f), self.db, "--table", "t", "--key", "id,part", "--delete")[1])
 
+    def test_a_table_with_a_key_of_numbers_keeps_its_rows(self):
+        for kind in ("INTEGER PRIMARY KEY", "REAL", "NUMERIC"):
+            db = str(self.dir / f"{kind[:4]}.db")
+            with contextlib.closing(sqlite3.connect(db)) as con, con:
+                con.execute(f"CREATE TABLE t (id {kind}, v TEXT, note TEXT)")
+                con.executemany("INSERT INTO t VALUES (?, ?, 'mine')", [(i, f"x{i}") for i in range(40)])
+            f = self.dir / "numbers.csv"
+            f.write_text("id,v\n" + "".join(f"{i},x{i}\n" for i in range(40) if i != 7), encoding="utf-8")
+            said = self.go("upsert", str(f), db, "--table", "t", "--key", "id", "--delete")[1]
+            self.assertTrue("inserted 0 " in said and "deleted 1" in said, said)
+            with contextlib.closing(sqlite3.connect(db)) as con:
+                self.assertEqual(con.execute("SELECT count(*) FROM t WHERE note = 'mine' AND id <> 7").fetchone(), (39,))
+
     def test_two_short_runs_that_differ_are_both_short(self):
         for run, ids in (("01", range(100)), ("02", range(60)), ("03", range(80)), ("04", range(30, 100))):
             self.file(f"runs/{run}.csv", ids)

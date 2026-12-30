@@ -848,7 +848,10 @@ def upsert(rows: list[dict], db: str, table: str, key: list[str], delete: bool =
                     res["added_columns"].append(c)
             where = " AND ".join(f"{qi(k)} IS ?" for k in key)
             if delete:                                                         # ROWS is all there is: what the table holds beyond it goes
-                old, new = {}, {tuple(str(r[c]) for c in key): r for r in rows}
+                names, marks = ", ".join(map(qi, key)), ", ".join("?" * len(key))
+                con.execute(f"CREATE TEMP TABLE dw_file_keys AS SELECT {names} FROM {qi(table)} WHERE 0")       # the types of the table: 7 in an INTEGER key is the file's "7"
+                con.executemany(f"INSERT INTO dw_file_keys VALUES ({marks})", ([str(r[c]) for c in key] for r in rows))
+                old, new = {}, dict(zip(con.execute("SELECT * FROM dw_file_keys ORDER BY rowid"), rows))
                 for vals in con.execute(f"SELECT {', '.join(map(qi, have))} FROM {qi(table)} ORDER BY {_rowid(have)}"):
                     row = dict(zip(have, vals))
                     old[tuple(row[c] for c in key)] = row
