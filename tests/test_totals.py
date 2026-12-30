@@ -107,6 +107,46 @@ class Totals(unittest.TestCase):
         self.assertEqual(self.found(rows), {("town", "Northern part"): "part", ("town", "Southern part"): "part", ("town", "Woodshire"): "whole"})
         self.assertAlmostEqual(self.sums(rows, dw.total_rows(rows)["found"]), 3)
 
+    def test_subtotals_before_their_parts(self):
+        rows = []
+        for y in YEARS[1]:
+            one = cells(("town", ["Ash", "Birch", "Cedar"]), seed=int(y)); two = cells(("town", ["Dell", "Elm"]), seed=int(y) + 9)
+            rows += [{**r, "year": y} for r in [{"town": "North", "n": sum(r["n"] for r in one)}, *one, {"town": "South", "n": sum(r["n"] for r in two)}, *two]]
+        self.assertEqual(self.found(rows), {("town", "North"): "part", ("town", "South"): "part"})
+
+    def test_rounded_codes(self):
+        geo = ("geo", ["AA1", "AA2", "AA3", "BB1", "BB2", "BB3"])
+        rows = add(add(cells(("year", list("abcdef")), geo), "geo", "AA", geo[1][:3]), "geo", "BB", geo[1][3:])
+        self.assertEqual(self.found([{**r, "n": 5 * round(r["n"] / 5)} for r in rows]), {("geo", "AA"): "part", ("geo", "BB"): "part"})
+
+    def test_two_equal_parts_prove_nothing(self):
+        rnd = random.Random(2)
+        rows = []
+        for y in "abcdefgh":
+            x, z = rnd.randrange(500, 900), rnd.randrange(3000, 9000)
+            rows += [{"year": y, "geo": g, "n": n} for g, n in (("AA", 2 * x), ("AA1", x), ("AA2", x), ("BB", z), ("CC", z + 77))]
+        self.assertEqual(self.found(rows), {})
+
+    def test_holds_in_too_few_places(self):
+        years = ("year", list("abcdefghij"))
+        rows = add(cells(years, TOWNS), "town", "Woodshire")
+        self.assertEqual(self.found([{**r, "n": round(1.1 * r["n"])} if r["town"] == "Woodshire" and r["year"] > "f" else r for r in rows]), {})
+        some = [r for r in rows if not (r["town"] == "Elm" and r["year"] > "f")]
+        self.assertEqual(self.found(some), {("town", "Woodshire"): "whole"})
+        self.assertEqual(self.found([r for r in rows if not (r["town"] == "Elm" and r["year"] > "d")]), {})
+
+    def test_three_numbers_that_are_nearly_the_same(self):
+        rnd = random.Random(6)
+        rows = []
+        for y in "abcdefgh":
+            x, c, d = rnd.randrange(50000, 90000), rnd.randrange(9000, 20000), rnd.randrange(9000, 20000)
+            rows += [{"year": y, "town": t, "n": n} for t, n in (("Ash", x), ("Birch", x - 5), ("Cedar", c), ("Dell", d), ("Elm", x + 5 - c - d))]
+        self.assertEqual(self.found(rows), {})
+
+    def test_only_what_is_proved_leaves_the_sum(self):
+        rows = [{**r, "n": round(r["n"] * 1.3) if r["sex"] == "Total" else r["n"]} for r in add(cells(YEARS, TOWNS, SEX), "sex", "Total")]
+        self.assertEqual(self.sums(rows, dw.total_rows(rows)["found"]), 1)
+
     def test_rounded_numbers(self):
         rows = [{**r, "n": 5 * round(r["n"] / 5)} for r in add(cells(YEARS, TOWNS, SEX), "town", "Woodshire")]
         self.assertEqual(self.found(rows), {("town", "Woodshire"): "whole"})
