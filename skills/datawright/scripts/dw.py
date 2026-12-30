@@ -239,7 +239,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import csv
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import difflib
 import functools
 import hashlib
@@ -782,6 +782,407 @@ def cmd_upsert(a) -> int:
         if r["added_columns"]:
             print("  added columns: " + ", ".join(r["added_columns"]))
     return 0
+
+
+FAR = "9999-12-31"
+SPAN = ("valid_from", "valid_to")
+
+
+def stamp(v, day_first: bool = False) -> str | None:
+    """A day, or a day and time in UTC, as ISO text that sorts by time; midnight is the day itself."""
+    s = str(v).strip()
+    if len(s) > 10:
+        try:
+            d = datetime.fromisoformat(s[:-1] + "+00:00" if s[-1:] in "Zz" else s)
+            if d.tzinfo:
+                d = d.astimezone(timezone.utc).replace(tzinfo=None)
+            return d.date().isoformat() if d == datetime(d.year, d.month, d.day) else d.isoformat()
+        except (ValueError, OverflowError):
+            pass
+    d = to_day(s, day_first)
+    return d.isoformat() if d else None
+
+
+def day_first_in(texts) -> bool:
+    return any(m[7] and int(m[7]) > 12 for m in (DAY.match(str(t).strip()) for t in texts if t is not None) if m)
+
+
+def pull_date(path: str) -> str | None:
+    m = re.findall(r"(?<!\d)((?:19|20)\d\d)([-_.]?)(\d\d)\2(\d\d)(?!\d)", Path(path).name)
+    try:
+        return date(int(m[-1][0]), int(m[-1][2]), int(m[-1][3])).isoformat() if m else None
+    except ValueError:
+        return None
+
+
+def norm_key(v) -> str:
+    """A key as text: 101 and 101.0 are one key, but 007 is not 7 and 1E5 is not 100000, as they are for norm."""
+    s = "" if v is None else str(v).strip()
+    return m[1] if (m := re.fullmatch(r"(-?(?:0|[1-9]\d*))\.0+", s)) else s
+
+
+def _keyed(rows: list[dict], key: list[str], what: str) -> dict:
+    """Rows by key; a missing column, an empty key or the same key twice is refused, as in upsert."""
+    out = {}
+    for r in rows:
+        if any(is_null(r.get(c)) for c in key):
+            raise ValueError(f"{what}: " + (f"no column {next(c for c in key if c not in r)!r}" if any(c not in r for c in key) else f"empty key in row {r}"))
+        k = tuple(norm_key(r[c]) for c in key)
+        if k in out:
+            raise ValueError(f"{what}: duplicate key {list(k)}; dedupe first")
+        out[k] = r
+    return out
+
+
+def _table_columns(con, table: str) -> list[str]:
+    return [r[1] for r in con.execute(f"PRAGMA table_info({qi(table)})")]
+
+
+def versions_add(pulls: list, db: str, table: str, key: list[str], track: list[str] | None = None, ignore: list[str] | None = None,
+                 columns_changed: bool = False, partial: bool = False, max_drop: float = 0.2) -> list[dict]:
+    """Put dated pulls [(day, rows)] into a history: one row per key and period, valid_from included, valid_to excluded.
+    A key whose tracked columns changed gets a new row, one that is gone from a full pull is closed. All pulls or none."""
+    log, res, fresh = table + "_pulls", [], not Path(db).exists()
+    con = sqlite3.connect(db)
+    try:
+        with con:
+            con.execute("BEGIN")
+            have = _table_columns(con, table)
+            if have and (any(c not in have for c in SPAN) or not _table_columns(con, log)):
+                raise ValueError(f"table {table} was not made by `versions add`; use another --table")
+            con.execute(f"CREATE TABLE IF NOT EXISTS {qi(log)} (pulled TEXT PRIMARY KEY, content TEXT, rows INTEGER, options TEXT)")
+            done = dict(con.execute(f"SELECT pulled, content FROM {qi(log)}"))
+            kept = con.execute(f"SELECT options FROM {qi(log)} ORDER BY pulled DESC LIMIT 1").fetchone()
+            asked = {"key": key, "track": track, "ignore": ignore, "partial": partial}
+            if kept:
+                old = json.loads(kept[0])
+                for o, v in asked.items():
+                    if v and v != old[o]:
+                        raise ValueError(f"{table} was built with --{o} {old[o]}, now {v}; a history needs the same rule throughout: build it again from all pulls")
+                asked = old
+            key, track, ignore, partial = asked["key"], asked["track"], asked["ignore"] or [], asked["partial"]
+            cols = [c for c in have if c not in SPAN]
+            now, ever = {}, {}  # open rows by key; how the table spells each key it has had
+            if set(ignore) & set(key):
+                raise ValueError("--ignore names a key column")
+            if have:
+                for r in con.execute(f"SELECT DISTINCT {', '.join(map(qi, key))} FROM {qi(table)}"):
+                    ever.setdefault(tuple(map(norm_key, r)), list(r))
+                for rowid, *vals in con.execute(f"SELECT rowid, {', '.join(map(qi, cols))} FROM {qi(table)} WHERE valid_to = ?", (FAR,)):
+                    r = dict(zip(cols, vals))
+                    now[tuple(norm_key(r[c]) for c in key)] = (rowid, r)
+            for on, rows in sorted(pulls, key=lambda p: p[0]):
+                what = f"pull of {on}"
+                new = _keyed(rows, key, what)
+                fields = [c for c in dict.fromkeys(c for r in rows for c in r) if c is not None and c not in ignore]
+                if set(fields) & set(SPAN):
+                    raise ValueError(f"{what} has a column {' or '.join(SPAN)}: it is a history already; `versions check` reads it")
+                content = hashlib.sha1("".join(sorted(fingerprint(r, sorted(fields)) for r in rows)).encode()).hexdigest()
+                n = {"pulled": on, "rows": len(new), "new": 0, "changed": 0, "back": 0, "dropped": 0, "overwritten": 0, "moved": {}, "columns": []}
+                if on in done:
+                    if done[on] != content:
+                        raise ValueError(f"{what} is loaded already with other rows; give the second pull of a day its time with --on, or build the history again")
+                    res.append({**n, "loaded_before": True})
+                    continue
+                if done and on < max(done):
+                    raise ValueError(f"{what} is older than the newest one loaded ({max(done)}); build the history again from all pulls: the files are the record")
+                lost = [k for k in now if k not in new]
+                if not partial and now and (len(lost) > max(5, max_drop * len(now)) or not new and max_drop < 1):
+                    raise ValueError(f"{what} lacks {len(lost)} of {len(now)} keys. Was it cut short? If they are really gone: --max-drop 1; if a pull holds only changes: --partial")
+                differ = [c for c in fields if c not in cols] + [c for c in cols if c not in fields]
+                if cols and rows and differ:
+                    if not columns_changed:
+                        raise ValueError(f"{what} has other columns than the history: {', '.join(differ)}. A renamed column: rename it in the file. "
+                                         "One you do not need: --ignore from the first pull on. Else --columns-changed: each key gets a new version")
+                    n["columns"] = differ
+                for c in fields:
+                    if c not in cols:
+                        if have:
+                            con.execute(f"ALTER TABLE {qi(table)} ADD COLUMN {qi(c)} TEXT")
+                        cols.append(c)
+                if not have:
+                    if not cols:
+                        raise ValueError(f"{what} is empty, and there is no history yet")
+                    for c in track or []:
+                        if c not in cols:
+                            raise ValueError(f"--track: no column {c!r} in {what}")
+                    con.execute(f"CREATE TABLE {qi(table)} ({', '.join(qi(c) + ' TEXT' for c in cols)}, valid_from TEXT NOT NULL, valid_to TEXT NOT NULL)")
+                    con.execute(f"CREATE INDEX {qi(table + '_key')} ON {qi(table)} ({', '.join(map(qi, key))}, valid_from)")
+                    have = cols
+                same_key = " AND ".join(f"{qi(c)} IS ?" for c in key)
+                for k, r in new.items():
+                    vals = {c: None if r.get(c) is None else str(r[c]) for c in cols}
+                    if k in now:
+                        rowid, cur = now[k]
+                        moved = [c for c in cols if c not in key and norm(cur.get(c)) != norm(vals[c])]
+                        opens = [c for c in moved if track is None or c in track]
+                        for c in moved:
+                            n["moved"][c] = n["moved"].get(c, 0) + 1
+                        over = [c for c in moved if c not in opens]
+                        if over:
+                            con.execute(f"UPDATE {qi(table)} SET {', '.join(qi(c) + ' = ?' for c in over)} WHERE {same_key}", [vals[c] for c in over] + [cur[c] for c in key])
+                            n["overwritten"] += 1
+                            now[k] = (rowid, {**cur, **{c: vals[c] for c in over}})
+                        if not opens:
+                            continue
+                        con.execute(f"UPDATE {qi(table)} SET valid_to = ? WHERE rowid = ?", (on, rowid))
+                        vals.update({c: cur[c] for c in key})  # 101 and 101.0 stay one key in the file too
+                        n["changed"] += 1
+                    elif k in ever:
+                        vals.update(zip(key, ever[k]))
+                        n["back"] += 1
+                    else:
+                        n["new"] += 1
+                    ever[k] = [vals[c] for c in key]
+                    put = con.execute(f"INSERT INTO {qi(table)} ({', '.join(map(qi, cols))}, valid_from, valid_to) VALUES ({', '.join('?' * (len(cols) + 2))})",
+                                      [vals[c] for c in cols] + [on, FAR])
+                    now[k] = (put.lastrowid, vals)
+                if not partial:
+                    for k in lost:
+                        con.execute(f"UPDATE {qi(table)} SET valid_to = ? WHERE rowid = ?", (on, now.pop(k)[0]))
+                    n["dropped"] = len(lost)
+                con.execute(f"INSERT INTO {qi(log)} VALUES (?, ?, ?, ?)", (on, content, len(new), json.dumps(asked)))
+                done[on] = content
+                res.append(n)
+    finally:
+        con.close()
+        if fresh and Path(db).exists() and not Path(db).stat().st_size:
+            Path(db).unlink()  # nothing was written
+    return res
+
+
+def versions_rows(source: str, table: str | None, start: str = SPAN[0], end: str = SPAN[1], closed: bool = False) -> tuple[list[dict], list[str], int]:
+    """(rows with valid_from and valid_to as sortable text, days of the pulls when known, rows with an unreadable date)
+    of a history in sqlite or in a file somebody else made. closed: the end day still belongs to the row."""
+    if Path(source).suffix.lower() in (".csv", ".json", ".jsonl", ".ndjson"):
+        rows, pulls = load(source), []
+        for c in (start, end):
+            if rows and c not in rows[0]:
+                raise ValueError(f"{source}: no column {c!r}; name the two with --from and --to")
+    else:
+        if not Path(source).is_file():
+            raise ValueError(f"{source} not found; `versions add` makes it")
+        con = sqlite3.connect(source)
+        try:
+            tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'") if set((start, end)) <= set(_table_columns(con, r[0]))]
+            if table not in tables:
+                if table or len(tables) != 1:
+                    raise ValueError(f"{source}: " + (f"no history {table!r}; " if table else "") + (f"--table one of {', '.join(tables)}" if tables else "it holds no history"))
+                table = tables[0]
+            cur = con.execute(f"SELECT * FROM {qi(table)}")
+            names = [d[0] for d in cur.description]
+            rows = [dict(zip(names, r)) for r in cur]
+            pulls = [r[0] for r in con.execute(f"SELECT pulled FROM {qi(table + '_pulls')} ORDER BY pulled")] if _table_columns(con, table + "_pulls") else []
+        finally:
+            con.close()
+    first, out, bad = day_first_in([r.get(c) for r in rows for c in (start, end)]), [], 0
+    for r in rows:
+        a = stamp(r.get(start), first) if not is_null(r.get(start)) else None
+        b = FAR if is_null(r.get(end)) else stamp(r[end], first)
+        if a is None or b is None:
+            bad += 1
+            continue
+        if closed and b < FAR:
+            b = (date.fromisoformat(b[:10]) + timedelta(days=1)).isoformat() if len(b) == 10 else b
+        out.append({**{c: v for c, v in r.items() if c not in (start, end)}, "valid_from": a, "valid_to": b})
+    return out, pulls, bad
+
+
+def by_key(rows: list[dict], key: list[str], what: str) -> dict:
+    out: dict = {}
+    for c in key:
+        if rows and c not in rows[0]:
+            raise ValueError(f"{what}: no column {c!r}; it has {', '.join(map(str, rows[0]))}")
+    for r in rows:
+        out.setdefault(tuple(norm_key(r.get(c)) for c in key), []).append(r)
+    return out
+
+
+def versions_check(rows: list[dict], key: list[str]) -> dict:
+    """What makes a history give two answers or none for one date: overlaps, two open rows, an end before its start."""
+    res = {"rows": len(rows), "keys": 0, "backwards": [], "overlap": [], "two_open": [], "gaps": [], "repeats": 0}
+    for k, vs in by_key(rows, key, "history").items():
+        res["keys"] += 1
+        res["backwards"] += [[list(k), v["valid_from"], v["valid_to"]] for v in vs if v["valid_from"] >= v["valid_to"]]
+        vs = sorted((v for v in vs if v["valid_from"] < v["valid_to"]), key=lambda v: (v["valid_from"], v["valid_to"]))
+        if sum(v["valid_to"] >= FAR for v in vs) > 1:
+            res["two_open"].append([list(k), sum(v["valid_to"] >= FAR for v in vs)])
+        reach = None
+        for v in vs:
+            if reach is not None and v["valid_from"] < reach["valid_to"]:
+                res["overlap"].append([list(k), v["valid_from"], reach["valid_to"]])
+            elif reach is not None and v["valid_from"] > reach["valid_to"]:
+                res["gaps"].append([list(k), reach["valid_to"], v["valid_from"]])
+            elif reach is not None:
+                res["repeats"] += all(norm(v.get(c)) == norm(reach.get(c)) for c in v if c not in SPAN)
+            if reach is None or v["valid_to"] > reach["valid_to"]:
+                reach = v
+    return res
+
+
+def versions_at(rows: list[dict], on: str) -> list[dict]:
+    return [r for r in rows if r["valid_from"] <= on < r["valid_to"]]
+
+
+def versions_join(rows: list[dict], pulls: list[str], facts: list[dict], key: list[str], fact_key: list[str], when: str,
+                  from_start: bool = False) -> tuple[list[dict], dict]:
+    """Each fact with the version of its own date. The summary counts the facts without one, by reason, and those that
+    today's version would have described differently."""
+    if facts and any(c not in facts[0] for c in [when, *fact_key]):
+        raise ValueError(f"the facts have no column {next(c for c in [when, *fact_key] if c not in facts[0])!r}")
+    hist = by_key(rows, key, "history")
+    begin = min(pulls or [r["valid_from"] for r in rows], default=FAR)
+    starts = {}
+    for k, vs in hist.items():
+        vs.sort(key=lambda v: v["valid_from"])
+        if from_start and vs[0]["valid_from"] == begin:
+            vs[0] = {**vs[0], "valid_from": ""}
+        starts[k] = [v["valid_from"] for v in vs]
+    more = list(dict.fromkeys(c for r in rows for c in r if c not in key and c not in SPAN))
+    taken = set(facts[0]) if facts else set()
+    names = {c: c if c not in taken else next(n for n in (c + "_then" + "_" * i for i in range(99)) if n not in taken) for c in [*more, "valid_from"]}
+    first = day_first_in([f.get(when) for f in facts])
+    n = {"facts": len(facts), "matched": 0, "no such key": 0, "before the history begins": 0, "key not there on that date": 0, "date not readable": 0,
+         "between_pulls": 0, "not_today": 0, "differs": {}}
+    out = []
+    for f in facts:
+        k, d, v = tuple(norm_key(f.get(c)) for c in fact_key), stamp(f.get(when), first) if not is_null(f.get(when)) else None, None
+        vs = hist.get(k)
+        if d is None:
+            n["date not readable"] += 1
+        elif vs is None:
+            n["no such key"] += 1
+        else:
+            i = bisect.bisect_right(starts[k], d) - 1
+            if i >= 0 and d < vs[i]["valid_to"]:
+                v = vs[i]
+            elif d < begin:
+                n["before the history begins"] += 1
+            else:
+                n["key not there on that date"] += 1
+        if v:
+            n["matched"] += 1
+            if v["valid_to"] < FAR:
+                j = bisect.bisect_left(pulls, v["valid_to"])
+                n["between_pulls"] += bool(j and d > pulls[j - 1])
+            last = vs[-1]
+            if last["valid_to"] < FAR:
+                n["not_today"] += 1
+            for c in more:
+                if norm(v.get(c)) != norm(last.get(c)):
+                    n["differs"][c] = n["differs"].get(c, 0) + 1
+        out.append({**f, **{names[c]: (v or {}).get(c) for c in more}, names["valid_from"]: (v or {}).get("valid_from")})
+    return out, n
+
+
+def _split(text: str | None) -> list[str] | None:
+    return [c.strip() for c in text.split(",") if c.strip()] if text else None
+
+
+def _write_rows(path: str, rows: list[dict], cols: list[str]) -> None:
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+
+def cmd_versions(a) -> int:
+    key = _split(a.key)
+    if a.action == "add":
+        if not a.args or not a.table:
+            raise ValueError("add needs one or more pulls and --table")
+        if a.on and len(a.args) > 1:
+            raise ValueError("--on dates one pull; several need the date in their file names")
+        if not 0 <= a.max_drop <= 1:
+            raise ValueError("--max-drop is a share from 0 to 1")
+        pulls = []
+        for f in a.args:
+            on = stamp(a.on) if a.on else pull_date(f)
+            if not on:
+                raise ValueError(f"--on {a.on}: not a date" if a.on else f"{f}: no date like 2026-12-29 in the file name; give it with --on")
+            if on in [p[0] for p in pulls]:
+                raise ValueError(f"two pulls dated {on}; add them one by one, each with its time: --on {on}T18:00")
+            pulls.append((on, load(f)))
+        res = versions_add(pulls, a.db, a.table, key, _split(a.track), _split(a.ignore), a.columns_changed, a.partial, a.max_drop)
+        if a.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        for r in res:
+            print(f"{r['pulled']}: {r['rows']} rows -> " + ("loaded before, nothing to do" if r.get("loaded_before") else
+                  f"new {r['new']}  changed {r['changed']}  gone {r['dropped']}" + (f"  back {r['back']}" if r["back"] else "")
+                  + (f"  overwritten {r['overwritten']}" if r["overwritten"] else "")))
+            if r["columns"]:
+                print(f"  columns changed: {', '.join(r['columns'])}")
+            shared = r["rows"] - r["new"] - r["back"]
+            for c, m in r["moved"].items():
+                if shared >= 10 and m > 0.5 * shared and c not in r["columns"]:
+                    print(f"  warn {c}: changed in {m} of {shared} rows. A fetch time, a counter? Build again with --ignore {c}, or name the columns that matter with --track")
+        return 0
+    if a.action in ("at", "join") and len(a.args) != 1:
+        raise ValueError("at needs a date" if a.action == "at" else "join needs the file with the facts")
+    rows, pulls, bad = versions_rows(a.db, a.table, a.start, a.end, a.closed)
+    if a.action == "check":
+        r = {**versions_check(rows, key), "unreadable": bad}
+        wrong = [w for w in ("backwards", "overlap", "two_open") if r[w]]
+        if a.json:
+            print(json.dumps(r, indent=2))
+            return 1 if wrong or bad else 0
+        print(f"{r['rows']} rows, {r['keys']} keys" + (f", {len(pulls)} pulls from {pulls[0]} to {pulls[-1]}" if pulls else ""))
+        for w, text in (("backwards", "rows that end before they start, or on the same day"), ("overlap", "times two rows hold on one date"), ("two_open", "keys with more than one open row")):
+            if r[w]:
+                print(f"  FAIL {len(r[w])} {text}, e.g. " + "; ".join(f"{'|'.join(x[0])} {' '.join(map(str, x[1:]))}" for x in r[w][:a.show]))
+        if bad:
+            print(f"  FAIL {bad} rows without a readable date")
+        if r["gaps"]:
+            print(f"  note {len(r['gaps'])} gaps: the key was away for a time, e.g. " + "; ".join(f"{'|'.join(x[0])} {x[1]} to {x[2]}" for x in r["gaps"][:a.show]))
+        if r["repeats"]:
+            print(f"  note {r['repeats']} rows say the same as the row before them")
+        if not wrong and not bad:
+            print("  each key has at most one row for any date")
+        return 1 if wrong or bad else 0
+    if bad:
+        raise ValueError(f"{bad} rows of the history have no readable date; `versions check` first")
+    cols = list(dict.fromkeys(c for r in rows for c in r))
+    if a.action == "at":
+        on = stamp(a.args[0])
+        if not on:
+            raise ValueError(f"{a.args[0]}: not a date")
+        got = versions_at(rows, on)
+        if a.out:
+            _write_rows(a.out, got, cols)
+        if a.json:
+            print(json.dumps(got, indent=2))
+        else:
+            print(f"{len(got)} rows on {on}" + (f" -> {a.out}" if a.out else ""))
+            begin = min(pulls or [r["valid_from"] for r in rows], default=None)
+            if begin and on < begin:
+                print(f"  the history begins on {begin}")
+            for r in got[: 0 if a.out else a.show]:
+                print("  " + "  ".join(f"{c}={r[c]}" for c in cols if not is_null(r.get(c))))
+        return 0
+    if not a.when:
+        raise ValueError("join needs --date, the column with the day of each fact")
+    wrong = versions_check(rows, key)
+    if wrong["overlap"] or wrong["backwards"]:
+        raise ValueError("the history has two rows for one date; `versions check` lists them")
+    facts = load(a.args[0])
+    out, n = versions_join(rows, pulls, facts, key, _split(a.fact_key) or key, a.when, a.from_start)
+    if a.out:
+        _write_rows(a.out, out, list(dict.fromkeys(c for r in out for c in r if c is not None)))
+    if a.json:
+        print(json.dumps(n, indent=2))
+    else:
+        print(f"{n['facts']} facts, {n['matched']} with the version of their date" + (f" -> {a.out}" if a.out else ""))
+        for why in ("no such key", "before the history begins", "key not there on that date", "date not readable"):
+            if n[why]:
+                print(f"  {n[why]} without one: {why}" + (" (--from-start takes the first version for them)" if why.startswith("before") and not a.from_start else ""))
+        if n["differs"]:
+            print("  today's version says something else for " + ", ".join(f"{c} {m} ({m / n['matched']:.0%})" for c, m in sorted(n["differs"].items(), key=lambda x: -x[1])[:8]))
+        if n["not_today"]:
+            print(f"  {n['not_today']} belong to a key that is gone today: a join with the newest pull loses them")
+        if n["between_pulls"]:
+            print(f"  {n['between_pulls']} fall between two pulls that differ for their key: the change may have come before them")
+    return 1 if n["matched"] < n["facts"] else 0
 
 
 def cmd_diff(a) -> int:
@@ -5405,6 +5806,27 @@ def main(argv=None) -> int:
     c.add_argument("--min-rows", type=int, default=30, help="a smaller group is called thin (default 30)")
     c.add_argument("--seed", type=int, default=0, help="seed of the shuffles and draws (default 0)")
     c.add_argument("--json", action="store_true", help="print the result as JSON")
+    ve = sub.add_parser("versions", help="history table from dated pulls: which version of a row held on a date, and join events to it")
+    ve.add_argument("action", choices=["add", "check", "at", "join"], help="put pulls into the history, test it, print the table on a date, or give each fact the version of its date")
+    ve.add_argument("db", help="sqlite file with the history; check, at and join also read a CSV or JSON history made elsewhere")
+    ve.add_argument("args", nargs="*", help="add: the pulls; at: the date; join: the file with the facts")
+    ve.add_argument("--key", required=True, help="key column(s) of the history, comma separated")
+    ve.add_argument("--table", help="table in the sqlite file (needed by add; else only when it holds several histories)")
+    ve.add_argument("--on", help="add: day (or day and time) of the one pull; default: the date in the file name")
+    ve.add_argument("--track", help="add: only a change in these columns opens a new version; the others are overwritten in every version of the key")
+    ve.add_argument("--ignore", help="add: columns to leave out, such as a fetch time")
+    ve.add_argument("--columns-changed", action="store_true", help="add: accept a pull whose columns differ from the history")
+    ve.add_argument("--partial", action="store_true", help="add: a pull holds only new and changed rows, so a missing key is not gone")
+    ve.add_argument("--max-drop", type=float, default=0.2, help="add: refuse a pull that lacks more than this share of the keys (default 0.2)")
+    ve.add_argument("--from", dest="start", default="valid_from", help="column with the start of a version (default valid_from)")
+    ve.add_argument("--to", dest="end", default="valid_to", help="column with its end (default valid_to); empty means it still holds")
+    ve.add_argument("--closed", action="store_true", help="the end day still belongs to the version (default: it is the first day of the next)")
+    ve.add_argument("--date", dest="when", help="join: column with the day or time of each fact")
+    ve.add_argument("--fact-key", help="join: the key column(s) in the facts when they have other names")
+    ve.add_argument("--from-start", action="store_true", help="join: facts older than the first pull get the first version")
+    ve.add_argument("--out", help="at, join: write the rows to this CSV")
+    ve.add_argument("--show", type=int, default=5, help="examples to print (default 5)")
+    ve.add_argument("--json", action="store_true", help="print the result as JSON")
     j = sub.add_parser("join", help="report key cardinality and row counts before a join")
     j.add_argument("left", help="the left table, CSV or JSON"); j.add_argument("right", help="the right table")
     j.add_argument("--key", required=True, help="key column(s) of the left table, comma separated")
@@ -5702,7 +6124,7 @@ def main(argv=None) -> int:
     ab = sub.add_parser("about", help="print the notes of a command: how to read it and what it cannot see")
     ab.add_argument("name", nargs="*", help="one or more commands, or a section of the reference pages; none lists them all")
     a, rest = ap.parse_known_args(argv)
-    words = {"find": "query", "index": "keys"}.get(a.cmd)
+    words = {"find": "query", "index": "keys", "versions": "args"}.get(a.cmd)
     if rest and (not words or any(r.startswith("-") for r in rest)):
         ap.error("unrecognized arguments: " + " ".join(rest))
     if rest:  # older argparse (seen on 3.10) ends a "*" positional at the first option and leaves the words after it over
@@ -5710,7 +6132,7 @@ def main(argv=None) -> int:
     global ENCODING
     ENCODING = a.encoding
     try:
-        return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check,
+        return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check, "versions": cmd_versions,
                 "schema-diff": cmd_schema_diff,
                 "groups": cmd_groups, "level": cmd_level, "join": cmd_join, "compare": cmd_compare,
                 "series": cmd_series, "late": cmd_late, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
