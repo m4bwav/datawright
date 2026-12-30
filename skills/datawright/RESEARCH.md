@@ -62,7 +62,7 @@ Newest first. One entry per material finding; a quiet refresh gets one entry say
 
 ### R-20261230-1 · 2026-12-30 · DuckDB's guesses about a CSV file, and the call that reads it whole
 <!-- harvestwright: book duckdb-in-action-mark-needham - 2026-12-30 -->
-- Needham, Hunger and Simons, DuckDB in Action (ch. 5.2, 7), and Aubury and Letcher, Getting Started with DuckDB (ch. 2, 6): let the reader detect the file, override single types, and skip rows that do not fit with `ignore_errors`.
+- Needham, Hunger and Simons, DuckDB in Action (ch. 3.5, 5.2), and Aubury and Letcher, Getting Started with DuckDB (ch. 2, 6): let the reader detect the file, override single types, and skip rows that do not fit with `ignore_errors`.
 - Tested on DuckDB 2.0.1 against Python's csv module. Of 530 different files from four open data portals the bare call read 454 right, refused 62 and silently gave other rows, columns or dates for 14. The call from `duck` was proven for 74 of the 76. Files not seen before: 44 of 46 on the first run of 279 files (one more fallback came from it), then 8 of 8 on 86 more. The 76 gave the same results on DuckDB 1.5.6.
 - `ignore_errors=true` on 56 of the refused files: rows lost in 49, median 50% (tuning) and 27% (unseen), up to all of them. 53 of the 56 were only not UTF-8.
 - Two claims of the books do not hold on 2.0.1: files with another column order are matched by name, not by position, and a relation has no `fetchone`.
