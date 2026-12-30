@@ -130,11 +130,12 @@ class UsualTests(unittest.TestCase):
         for texts, step, per in ((months(5), "month", 12), (["2020", "2021"], "year", 1), (["2020-Q3", "2020 Q4", "2021Q1"], "quarter", 4),
                                  ([str(d + timedelta(7 * i)) for i in range(5)], "week", 52), ([str(d + timedelta(i)) for i in range(9)], "day", 7),
                                  ([str(d + timedelta(i)) for i in range(12) if i % 7 < 5], "working day", 5), (["20240131", "20240229", "20240331"], "month", 12),
-                                 (["2020-12-31", "2021-12-31", "2022-12-31"], "year", 1), (["2024-03-31", "2024-06-30", "2024-09-30"], "quarter", 4)):
+                                 (["2020-12-31", "2021-12-31", "2022-12-31"], "year", 1), (["2024-03-31", "2024-06-30", "2024-09-30"], "quarter", 4),
+                                 (["2020-W52", "2020-W53", "2021-W01"], "week", 52), (["2024W08", "2024W09"], "week", 52)):
             at, name, season = dw.step_of(texts)
             self.assertEqual((name, season), (step, per), texts)
             self.assertEqual([b - a for a, b in zip(at, at[1:])], [1] * (len(at) - 1), texts)
-        for bad in (["2020", "2020-01"], ["31/01/2024"], ["2024-01-01", "2024-01-15"], ["2024-02-30", "2024-03-01"]):
+        for bad in (["2020", "2020-01"], ["31/01/2024"], ["2024-01-01", "2024-01-15"], ["2024-02-30", "2024-03-01"], ["2024-12", "2024-13"], ["2024-00"], ["2021-W53"]):
             with self.assertRaises(ValueError, msg=bad):
                 dw.step_of(bad)
 
@@ -161,7 +162,17 @@ class UsualTests(unittest.TestCase):
         r = json.loads(self.run_it(rows[:90], "--per", "v", "--season", "1", "--json", head=("t", "v", "s"))[1])
         self.assertEqual((r["season"], r["results"][0]["value"], r["results"][0]["forecast"]), (1, 1.0, "the last value"))
 
+    def test_words_among_the_numbers_are_counted(self):
+        rows = [[m, v] for m, v in zip(months(90), seasonal(90))]
+        rows[20][1], rows[30][1], rows[40][1] = "<10", "suppressed", ""
+        _, out, _ = self.run_it(rows)
+        self.assertIn("2 values are no number (first: '<10')", out)
+        code, _, err = self.run_it([(m, "4.5%") for m in months(40)])
+        self.assertEqual(code, 2)
+        self.assertIn("40 values are no number (first: '4.5%')", err)
+
     def test_wrong_columns_and_empty_files(self):
+        self.assertEqual(self.run_it(zip(months(40), range(40)), "--show", "-1")[0], 2)
         self.assertEqual(self.run_it([])[0], 2)
         self.assertEqual(self.run_it([("", 1)])[0], 2)
         self.assertEqual(self.run_it([("2024-01", 1)], "--by", "nope")[0], 2)

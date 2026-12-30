@@ -5721,15 +5721,18 @@ def step_of(texts: list, group: list | None = None) -> tuple[list[int], str, int
         kind = {(bool(m[2]), bool(m[3])) for m in part}
         if len(kind) > 1:
             raise ValueError("the dates mix years, quarters and months")
+        if bad := [p[0] for p in part if p[3] and not 1 <= int(p[3]) <= 12]:
+            raise ValueError(f"'{bad[0]}' is no month")
         q, m = kind.pop()
         return [int(p[1]) * (4 if q else 12 if m else 1) + int(p[2] or p[3] or 1) - 1 for p in part], *(("quarter", 4) if q else ("month", 12) if m else ("year", 1))
     days = []
     for t in texts:
         s = str(t).strip()
         try:
-            days.append(date.fromisoformat(s[:10]) if re.match(r"[12]\d{3}-\d\d-\d\d", s) else datetime.strptime(s, "%Y%m%d").date())
+            week = re.fullmatch(r"([12]\d{3})-?W(\d\d)", s)
+            days.append(date.fromisocalendar(int(week[1]), int(week[2]), 1) if week else date.fromisoformat(s[:10]) if re.match(r"[12]\d{3}-\d\d-\d\d", s) else datetime.strptime(s, "%Y%m%d").date())
         except ValueError:
-            raise ValueError(f"'{s}' is no period: write 2026-03-31, 2026-03, 2026-Q1 or 2026") from None
+            raise ValueError(f"'{s}' is no period: write 2026-03-31, 2026-W14, 2026-03, 2026-Q1 or 2026") from None
     own = {}
     for g, d in zip(group or [0] * len(days), days):
         own.setdefault(g, set()).add(d.toordinal())
@@ -5802,6 +5805,8 @@ def cmd_usual(a) -> int:
             raise ValueError(f"column '{c}' not in {list(rows[0])}")
     if a.last < 1:
         raise ValueError("--last counts periods, from 1 up")
+    if a.show < 0:
+        raise ValueError("--show counts lines, from 0 up")
     rows = [r for r in rows if not is_null(r.get(a.time))]
     if not rows:
         raise ValueError(f"no dates in '{a.time}'")
@@ -5811,9 +5816,10 @@ def cmd_usual(a) -> int:
         if a.season < 1:
             raise ValueError("--season counts periods, from 1 (no season) up")
         per = a.season
-    groups, label, twice = {}, {}, []
+    groups, label, twice, text = {}, {}, [], []
     for r, i, key in zip(rows, at, keys):
         v, base = num(r.get(a.value)), num(r.get(a.per)) if a.per else 1.0
+        text += [str(r[a.value])] if v is None and not is_null(r.get(a.value)) else []
         g = groups.setdefault(key, {})
         twice += [(key, i)] if i in g else []
         g[i] = (v / base if v is not None and math.isfinite(v) and base and base > 0 else None, base)
@@ -5835,21 +5841,22 @@ def cmd_usual(a) -> int:
                 out.append({"group": ", ".join(key), "period": label[end], **r, "small_base": thin})
         if not judged:
             short.append(", ".join(key))
+    words = f"{len(text)} values are no number (first: '{text[0]}')" if text else ""
     if not out:
-        raise ValueError(f"no series can be judged: each needs a value for its newest {step} and at least 20 {step}s that a forecast can be tried on before it")
+        raise ValueError(f"no series can be judged: each needs a value for its newest {step} and at least 20 {step}s that a forecast can be tried on before it" + (f"; {words}" if words else ""))
     odd = sorted((r for r in out if r["unusual"]), key=lambda r: -r["times_the_limit"])
     holes = sum(max(g) - min(g) + 1 - len(g) for g in groups.values())
     chance = sum(r["by_chance"] for r in out)
     if a.json:
         print(json.dumps({"every": step, "season": per, "judged": len(out), "unusual": len(odd), "expected_by_chance": round(chance, 1),
-                          "not_judged": short, "end_early": early, "missing_periods": holes, "results": [{**r, "times_the_limit": min(r["times_the_limit"], 1e9)} for r in out]}, indent=2))
+                          "not_judged": short, "end_early": early, "missing_periods": holes, "not_numbers": len(text), "results": [{**r, "times_the_limit": min(r["times_the_limit"], 1e9)} for r in out]}, indent=2))
         return 1 if odd else 0
     n = lambda v: f"{v:,.0f}" if abs(v) >= 1000 else f"{v:.4g}"
     say = lambda r: (f"{r['group'] + ': ' if r['group'] else ''}{r['period']} {n(r['value'])}, expected {n(r['expected'])} from {r['forecast']}, usual {n(r['low'])} to {n(r['high'])}; "
                      f"{r['as_far'] or 'none'} of the {r['past']} {step}s before it missed by as much" + ("; its base is under half the usual one, so it swings more" if r["small_base"] else ""))
     for r in out if len(out) == 1 else odd[:a.show]:
         print(("UNUSUAL  " if r["unusual"] else "usual    ") + say(r))
-    if len(odd) > a.show:
+    if len(odd) > a.show and len(out) > 1:
         print(f"  ... and {len(odd) - a.show} more (--show N)")
     if len(out) > 1:
         print(f"{len(odd)} of {len(out)} judged values are out of the ordinary; about {chance:.1f} would be by chance alone")
@@ -5857,6 +5864,8 @@ def cmd_usual(a) -> int:
         print(f"  ! {len(short)} series not judged (no value for their newest {step}, or under 20 {step}s to compare with): {'; '.join(short[:3])}{' ...' if len(short) > 3 else ''}")
     if early:
         print(f"  ! {early} series end before {label[newest]} and were judged at their own end")
+    if words:
+        print(f"  ! {words} and were passed over")
     if holes:
         print(f"  ! {holes} {step}s have no row and were passed over; if no row means 0, write the zeros")
     return 1 if odd else 0
@@ -6651,7 +6660,7 @@ def main(argv=None) -> int:
     sv.add_argument("--json", action="store_true", help="print the result as JSON")
     us = sub.add_parser("usual", help="is the newest value of a series out of the ordinary, or do its months just swing that much")
     us.add_argument("file", help="CSV file, or JSON holding a list of objects, one row per period (and group)")
-    us.add_argument("--time", required=True, help="column of the period: 2026-03-31, 2026-03, 2026-Q1 or 2026")
+    us.add_argument("--time", required=True, help="column of the period: 2026-03-31, 2026-W14, 2026-03, 2026-Q1 or 2026")
     us.add_argument("--value", required=True, help="column to judge")
     us.add_argument("--per", help="divide by this column first: visits per bed, errors per 1,000 calls")
     us.add_argument("--by", help="column(s) that tell the series apart, comma separated")
