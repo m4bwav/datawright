@@ -100,6 +100,12 @@
       longest run of one value in each numeric column (warn at 10% of rows).
       Exit 0 = ok, 1 = duplicates, unparsed or out-of-order rows, 2 = input error.
 
+  dw.py totals FILE [--value COL,...] [--by COL,...] [--show 20] [--json]
+      Rows that hold the sum of other rows (Sex: Total; County: California),
+      found from the numbers and not only from the names, in every column of
+      levels, subtotals too; and how many times too high a SUM over the file is.
+      Exit 0 = none, 1 = there are such rows, 2 = usage or input error.
+
   dw.py late FILE --event COL --arrived COL [--by day|week|month|quarter|year] [--count COL]
               [--as-of DATE] [--since DATE] [--horizon DAYS] [--enough 0.95] [--show 6] [--json]
       Is the newest month low, or only not all in yet? From the day each row
@@ -5871,6 +5877,208 @@ def cmd_usual(a) -> int:
     return 1 if odd else 0
 
 
+TOTAL_NAME = re.compile(r"\W*(all|both|overall|combined|world|global)\b|e[ua]\d\d(_\d{4})?$|(sub-?|grand ?)?totals?\b|.*\btotals?\W*$", re.I)
+NO_AMOUNT = re.compile(r"(^|[ _.-])(id|code|year|yr|zip|zipcode|postcode|lat|latitude|lon|lng|long|longitude|x|y|phone|month|day|week|rank|order|objectid|fid|row)([ _.-]|$)"
+                       r"|(Id|ID|Code|Year)$|(?i:fips$|[_ ](num|no)$)", re.I)
+
+
+def written_in(xs: list) -> float:
+    """The step a column's numbers are written in: 0.01, 1, 5, 1000."""
+    xs = [abs(x) for x in xs if x][:20000]
+    for e in range(9, -10, -1):
+        for k in (5, 1):
+            u = k * 10.0 ** e
+            if xs and u <= max(xs) / 20 and all(abs(x / u - round(x / u)) < 1e-6 * max(1, x / u * 1e-6) for x in xs):
+                return u
+    return 1e-9
+
+
+def table_key(rows: list, cols: list) -> tuple[list, dict]:
+    """The fewest of cols that tell the rows apart (columns of many or long texts go first) -> (those, column -> its texts)."""
+    text = {c: ["" if is_null(r.get(c)) else str(r[c]).strip() for r in rows] for c in cols}
+    size = {c: (len(set(v)), sum(map(len, v[:200]))) for c, v in text.items()}
+    keep = [c for c in cols if size[c][0] > 1]
+    apart = lambda cs: len(set(zip(*(text[c] for c in cs))))
+    full = apart(keep) if keep else 0
+    for c in sorted(keep, key=size.get, reverse=True):
+        rest = [d for d in keep if d != c]
+        if rest and apart(rest) >= full:
+            keep = rest
+    return keep, text
+
+
+def total_rows(rows: list, values: list | None = None, by: list | None = None) -> dict:
+    """Levels of a column that hold the sum of other levels of it (Sex: Total; County: California), found from the numbers.
+    -> {values, key, found: [{column, level, of, held, compared, values, kind}]}; kind: whole, part (a subtotal), named (its name says
+    so and the others add up to it within 3%), unproved (only its name says so)."""
+    # harvestwright: book avoiding-data-pitfalls-ben-jones tier - 2026-12-30 (ch. 4 has the pitfall, seen on charts; the method is ours, R-20261230-4)
+    cols = list(dict.fromkeys(c for r in rows[:1000] for c in r if c is not None))
+    if values is None:
+        values = []
+        for c in cols:
+            ns = [num(r.get(c)) for r in rows if not is_null(r.get(c))]
+            real = [n for n in ns if n is not None and math.isfinite(n)]
+            if real and len(real) >= 0.9 * len(ns) and not NO_AMOUNT.search(c) and c not in (by or []) and not all(n == int(n) and 1800 <= n <= 2100 for n in real):
+                values.append(c)
+        values = values[:6]
+    key, text = table_key(rows, by or [c for c in cols if c not in values])
+    data = [[v if (v := num(r.get(c))) is not None and math.isfinite(v) else None for c in values] for r in rows]
+    unit = [written_in([d[m] for d in data if d[m] is not None]) for m in range(len(values))]
+    slack = lambda n, m: unit[m] * math.sqrt(n) * 0.75  # what rounding n numbers can leave between a total and its parts
+    out = []
+    for c in key:
+        own, slices = text[c], {}
+        for o, level, d in zip(zip(*(text[k] for k in key if k != c)) if len(key) > 1 else itertools.repeat(()), own, data):
+            for m, v in enumerate(d):
+                if v is not None:
+                    g = slices.setdefault((o, m), {})
+                    g[level] = g.get(level, 0.0) + v
+        order, slices, found = {l: i for i, l in enumerate(dict.fromkeys(own))}, [(m, g) for (_, m), g in slices.items() if len(g) > 2], {}
+        if not slices:
+            continue
+        full = max(len(g) for _, g in slices)
+
+        def fits(v, parts, m):  # None: these numbers say nothing
+            p = [x for x in parts if x]
+            if len(parts) == 1 and p:  # a code with one code under it: the same thing twice
+                return abs(p[0] - v) <= 1e-9 * abs(v) if abs(v) >= 20 * unit[m] else None
+            if len(p) < 2 or abs(v) < 20 * slack(len(p), m) or max(map(abs, p)) >= abs(v):
+                return None
+            return abs(sum(p) - v) <= max(slack(len(p), m), 1e-9 * abs(v))
+
+        def judge(tests, tries=0):
+            """tests: (fits, value, parts, m, no part missing). It holds where nine in ten do, half of those with a part missing too, and
+            when so many equal digits do not come by chance for as many levels as were tried."""
+            good, odds, held, seen = [], {}, 0, 0
+            for m in range(len(values)):
+                t = [x for x in tests if x[3] == m and x[0] is not None]
+                yes = [x for x in t if x[0]]
+                if yes and len(yes) >= 9 * sum(not x[0] and x[4] for x in t) and 2 * len(yes) >= len(t):
+                    good, held, seen = good + [values[m]], held + len(yes), seen + len(t)
+                    odds.update({round(abs(v) / unit[m]): min(5, math.log10(abs(v) / slack(n, m) / 2)) for _, v, n, _, _ in yes})
+            return (held, seen, good) if sum(odds.values()) >= 3.5 + tries + math.log10(len(order)) else None
+
+        def tested(level, parts):
+            for m, g in slices:
+                if g.get(level):
+                    p = [g[k] for k in parts if k in g]
+                    yield fits(g[level], p, m), g[level], max(1, len(p)), m, len(p) == len(parts)
+
+        for _ in range(8):  # what is found leaves the sums, and the next look may find the total above it
+            new = {}
+            tally = {k: {} for k in (1, 2, 3)}
+            for m, g in slices:
+                h = {l: v for l, v in g.items() if l not in found and v}
+                if len(h) < 3:
+                    continue
+                second, first = sorted(map(abs, h.values()))[-2:]
+                l = next(l for l, v in h.items() if abs(v) == first)
+                if second < first and first >= 20 * slack(len(h) - 1, m):
+                    rest = sum(h.values()) - h[l]
+                    for k in tally:
+                        tally[k].setdefault(l, []).append((abs(rest - k * h[l]) <= max(k * slack(len(h) - 1, m), 1e-9 * first), first, len(h) - 1, m, len(g) == full))
+            for k, t in tally.items():
+                new = new or {l: ("whole", "all the others" if k == 1 else f"the others, which hold it {k} times over", j) for l, tests in t.items() if (j := judge(tests))}
+            if not new:  # codes: DE1 is the sum of DE11, DE12 ...
+                codes = {l for l in order if l and l not in found and not re.search(r"\s", l)}
+                kids = {}
+                for l in (l for l in order if l in codes):
+                    if up := next((l[:e] for e in range(len(l) - 1, 0, -1) if l[:e] in codes), None):
+                        kids.setdefault(up, []).append(l)
+                new = {l: ("part", f"the {len(p)} codes that begin with it" if len(p) > 1 else f"{p[0]}, the one code that begins with it", j) for l, p in kids.items() if (j := judge(list(tested(l, p))))}
+            if not new and len(order) <= 3000:  # the rows right after or before it
+                line = [l for l in order if l not in found]
+                pos, top = {l: i for i, l in enumerate(line)}, {}
+                for m, g in slices:
+                    for l, v in g.items():
+                        if l in pos and v > top.get((l, m), (0,))[0]:
+                            top[l, m] = v, g
+                for (l, m), (v, g) in top.items():
+                    for side in (1, -1):
+                        i, acc, n = pos[l] + side, 0.0, 0
+                        while l not in new and 0 <= i < len(line) and acc <= v * 1.01:
+                            x = g.get(line[i], 0.0)
+                            acc, n = acc + x, n + bool(x)
+                            if n > 1 and abs(acc - v) <= max(slack(n, m), 1e-9 * v):
+                                parts = line[pos[l] + 1:i + 1] if side > 0 else line[i:pos[l]]
+                                if j := judge(list(tested(l, parts)), 2):
+                                    new[l] = "part", f"the {len(parts)} {'after' if side > 0 else 'before'} it ({parts[0]} to {parts[-1]})", j
+                                break
+                            i += side
+            found.update(new)
+            if not new or len(found) > 0.7 * len(order):
+                break
+        out += [{"column": c, "level": l, "kind": kind, "of": of, "held": j[0], "compared": j[1], "values": j[2]} for l, (kind, of, j) in found.items()]
+        for l in order:
+            if l and l not in found and TOTAL_NAME.match(l):
+                near = []
+                for m in range(len(values)):
+                    s = [(g[l], sum(v for k, v in g.items() if k != l and k not in found), max(v for k, v in g.items() if k != l)) for n, g in slices if n == m and g.get(l)]
+                    if s and sum(v >= big for v, _, big in s) >= 0.9 * len(s) and sum(r for _, r, _ in s) >= 0.5 * sum(v for v, _, _ in s) > 0:
+                        near.append((sum(r for _, r, _ in s) / sum(v for v, _, _ in s), len(s), values[m]))
+                if near:
+                    ok = [x for x in near if 1 <= round(x[0]) <= 3 and abs(x[0] / round(x[0]) - 1) <= 0.03]
+                    ratio, n, _ = (ok or near)[0]
+                    out.append({"column": c, "level": l, "kind": "named" if ok else "unproved", "of": f"named like one, and the others add up to {ratio:.1%} of it", "held": 0, "compared": n,
+                                "values": [x[2] for x in ok or near]})
+    return {"values": values, "key": key, "found": out}
+
+
+def without_totals(rows: list, found: list, value: str) -> tuple[float, float]:
+    """(sum of value over all rows, sum when no found total is added to its own parts)"""
+    whole, drop, all_, once = {}, {}, 0.0, 0.0
+    for f in found:
+        if value in f["values"] and f["kind"] != "unproved":
+            (whole if f["kind"] in ("whole", "named") else drop).setdefault(f["column"], []).append(f["level"])
+    for r in rows:
+        v = num(r.get(value))
+        if v is not None and math.isfinite(v):
+            all_ += v
+            at = lambda c: "" if is_null(r.get(c)) else str(r[c]).strip()
+            if all(at(c) == ls[0] for c, ls in whole.items()) and not any(at(c) in ls for c, ls in drop.items() if c not in whole):
+                once += v
+    return all_, once
+
+
+def cmd_totals(a) -> int:
+    rows = load(a.file)
+    if not rows:
+        raise ValueError(f"{a.file} has no rows")
+    values, by = (v.split(",") if v else None for v in (a.value, a.by))
+    for c in (values or []) + (by or []):
+        if c not in rows[0]:
+            raise ValueError(f"column '{c}' not in {list(rows[0])}")
+    if a.show < 0:
+        raise ValueError("--show counts lines, from 0 up")
+    if both := set(values or []) & set(by or []):
+        raise ValueError(f"'{min(both)}' cannot be both a value and a column of levels")
+    r = total_rows(rows, values, by)
+    if not r["values"]:
+        raise ValueError("no column of amounts found: name it with --value")
+    if not r["key"]:
+        raise ValueError("no column tells the rows apart: name the columns of levels with --by")
+    sure = [f for f in r["found"] if f["kind"] != "unproved"]
+    r["sums"] = {}
+    for v in dict.fromkeys(v for f in sure for v in f["values"]):
+        s, once = without_totals(rows, sure, v)
+        if once > 0:
+            r["sums"][v] = {"all_rows": s, "without_them": once, "times": s / once}
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 1 if sure else 0
+    print(f"levels of {', '.join(r['key'])}; amounts in {', '.join(r['values'])}")
+    for f in r["found"][:a.show]:
+        held = f"; {f['held']:,} of {f['compared']:,} comparisons, {', '.join(f['values'][:3])}{' ...' if len(f['values']) > 3 else ''}" if f["held"] else ""
+        print(f"{'?     ' if f['kind'] == 'unproved' else 'TOTAL '} {f['column']} = {f['level'] or '(blank)'}: {'the sum of ' if f['held'] else ''}{f['of']}{held}")
+    if len(r["found"]) > a.show:
+        print(f"  ... and {len(r['found']) - a.show} more (--show N)")
+    for v, s in r["sums"].items():
+        print(f"SUM({v}) over all rows is {s['all_rows']:,.10g}, {s['times']:.3g} times the {s['without_them']:,.10g} without them")
+    if not sure:
+        print("no level holds the sum of others" if not r["found"] else "no level is proved to hold the sum of others")
+    return 1 if sure else 0
+
+
 def qreg_line(x, y, tau, it=100):
     """Quantile regression of y on one x by iteratively reweighted least squares; returns (intercept, slope)."""
     X = [[1.0, v] for v in x]
@@ -6411,6 +6619,12 @@ def main(argv=None) -> int:
     t.add_argument("--time", required=True, help="column with the time stamp")
     t.add_argument("--key", help="series key column(s); checks each series apart")
     t.add_argument("--json", action="store_true", help="print the result as JSON")
+    tt = sub.add_parser("totals", help="find the rows that hold the sum of other rows, before a SUM counts them twice")
+    tt.add_argument("file", help="CSV file, or JSON holding a list of objects")
+    tt.add_argument("--value", help="column(s) of amounts, comma separated (default: up to 6 found by their numbers)")
+    tt.add_argument("--by", help="column(s) of levels, comma separated (default: the fewest that tell the rows apart)")
+    tt.add_argument("--show", type=int, default=20, help="levels to print (default 20)")
+    tt.add_argument("--json", action="store_true", help="print the result as JSON")
     la = sub.add_parser("late", help="how much of each recent day, week or month is in while rows still arrive")
     la.add_argument("file", help="CSV file, or JSON holding a list of objects")
     la.add_argument("--event", required=True, help="column with the day it happened")
@@ -6718,7 +6932,7 @@ def main(argv=None) -> int:
         return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check, "versions": cmd_versions, "duck": cmd_duck,
                 "schema-diff": cmd_schema_diff,
                 "groups": cmd_groups, "level": cmd_level, "join": cmd_join, "compare": cmd_compare,
-                "series": cmd_series, "late": cmd_late, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
+                "series": cmd_series, "late": cmd_late, "totals": cmd_totals, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
                 "lift": cmd_lift, "drift": cmd_drift, "split": cmd_split,
                 "sim": cmd_sim, "calibrate": cmd_calibrate, "rate": cmd_rate,
                 "dedupe": cmd_dedupe, "spar": cmd_spar, "normalize": cmd_normalize, "near": cmd_near, "fd": cmd_fd, "peers": cmd_peers,
