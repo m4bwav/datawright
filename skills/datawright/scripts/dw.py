@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# harvestwright: book the-data-warehouse-toolkit-3rd-edition (The Data Warehouse Toolkit, 3rd edition, Kimball and Ross; dw.py versions) - 2026-12-29
 # harvestwright: book joe-reis-matt-housley-fundamentals-of (Fundamentals of Data Engineering, Reis and Housley; late, with the chain ladder of Mack 1993 https://doi.org/10.2143/AST.23.2.2005092) - 2026-12-22
 # harvestwright: 2502.03012 https://arxiv.org/abs/2502.03012 (Hahn, Omerovic and Waltl 2026, counts against the same season a year before, dw.py shift) tier - 2026-12-22
 # harvestwright: paper atl-fha-race-nn https://doi.org/10.1108/03074350010766503 (Non-linearity in race and FHA mortgage lending, dw.py bins) - 2026-12-20

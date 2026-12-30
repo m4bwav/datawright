@@ -1,5 +1,7 @@
 # Handoff: datawright
 
+State 2026-12-29: 0.33.0 adds `dw.py versions` (a history from dated pulls, and events joined to the version of their day; R-20261229-1). Owed: keys as text in the older commands too.
+
 State 2026-12-25: 0.32.0 adds `dw.py top` (how sure a place on a top list of estimates with a published error is; R-20261225-3). Not built: a mean that follows the size of the error, which helps lists of rare events only.
 
 State 2026-12-23: 0.27.0 splits SKILL.md (45 KB) into a short guide and six reference pages, one section per command; `dw.py about NAME` prints a section, every option has a help text, and tests/test_skill_guide.py guards all of it. 197 unit tests pass on Python 3.11 and 3.14. Tagged only, no GitHub release (see below). Not run: the paid eval suite after the split, only one single run (T-20261223-1).

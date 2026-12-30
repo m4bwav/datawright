@@ -60,6 +60,19 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261229-1 · 2026-12-29 · A row per version, and events joined to the version of their date
+<!-- harvestwright: book the-data-warehouse-toolkit-3rd-edition - 2026-12-29 -->
+- Kimball and Ross, The Data Warehouse Toolkit, 3rd edition (ch. 2, 5, 9, 19, 20): overwriting changes the past as well, so a changed row gets a new row with its dates; a key that returns to earlier values gets a new row too; events that arrive late look for the version of their own day.
+- Taken otherwise than in the book: the end day is excluded for days and times alike (the book lets days end the day before), no surrogate key, and a second column with today's value is replaced by the count of events that today's version describes differently.
+- Built on 30 pulls of the public S&P 500 constituents (15,087 rows, 1,292 versions, 2023-04 to 2026-12), then run unchanged but for one repair on 9 monthly pulls of the OurAirports table (773,607 rows, 89,877 versions, 30 s). Each pull came back exactly on its date. Of 20,000 made events per table none differed from the newest pull before them or from DuckDB 2.0.1's ASOF JOIN. Joined to the newest pull instead, 1,777 of 16,465 had another industry and 49 of 16,601 another type.
+- The repair: two airports differed at first, because the shared number rule read the code 1E5 as 100000. Keys of `versions` are compared as text now. `diff`, `upsert`, `join` and others still use the number rule for keys (0E1 and 0E2 count as one key); that is owed.
+- Against 143 and 49 denser pulls all wrong values (60 and 4) were in events between two pulls that differ (1,057 and 61), and none outside.
+- Book rule, unverified: a reason per change; hashes instead of comparing columns.
+- Track: practice
+- Sources: the book; https://github.com/datasets/s-and-p-500-companies, https://github.com/davidmegginson/ourairports-data, read 2026-12-29
+- Magnitude: medium
+- Applied: C-20261229-1
+
 ### R-20261225-3 · 2026-12-25 · Who belongs on a top list of estimates with a published error
 <!-- harvestwright: 2610.15672 https://arxiv.org/abs/2610.15672 tier - 2026-12-25 -->
 - Two papers count how often a label drawn from census estimates (gentrifying tract, ranked place) hangs on the margin of error (arXiv:2610.15672 and OpenAlex W7221723494). The repair is old: normal shrinkage of every estimate by its own error, then the chance to lie above the cut.

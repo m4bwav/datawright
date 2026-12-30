@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261229-1 · 2026-12-29 · versions: which value held on a date, from dated pulls (0.33.0)
+because: R-20261229-1
+files: scripts/dw.py (versions_add, versions_check, versions_at, versions_join, norm_key, cmd_versions), SKILL.md (Compare, join and store pulls), references/snapshots.md (versions, join), README.md, tests/test_versions.py
+`upsert` overwrites and `index` stores whole runs; neither could say which version of a row an event belongs to. `versions` keeps one row per key and period and joins each event to the version of its day. Its keys are text: 007 is not 7, and 1E5 is not 100000. The notes of `join` say why two tables of events are summed before they are joined.
+
 ### C-20261226-1 · 2026-12-26 · The margin of a share: divide the count's margin by the base
 because: measured on the Census Bureau's variance replicate tables, 9,583 tracts of Georgia and Texas, 2020-2024
 files: references/models.md (top)
