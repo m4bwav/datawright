@@ -5881,9 +5881,9 @@ def cmd_usual(a) -> int:
     return 1 if odd else 0
 
 
-TOTAL_NAME = re.compile(r"\W*(all|both|overall|combined|world|global)\b|e[ua]\d\d(_\d{4})?$|(sub-?|grand ?)?totals?\b|.*\btotals?\W*$", re.I)
+TOTAL_NAME = re.compile(r"\W*(all|both|overall|combined|world|global)\b|e[ua]\d\d(_\d{4})?$|(sub-?|grand ?)?totals?\b|.*\btotals?\W*$|_T$", re.I)
 NO_AMOUNT = re.compile(r"(^|[ _.-])(id|code|year|yr|zip|zipcode|postcode|lat|latitude|lon|lng|long|longitude|x|y|phone|month|day|week|rank|order|objectid|fid|row)([ _.-]|$)"
-                       r"|(Id|ID|Code|Year)$|(?i:fips$|[_ ](num|no)$|(?<!total)[_ ](number|nbr)$)", re.I)
+                       r"|(Id|ID|Code|Year)$|(?i:fips$|[_ ](num|no)$|(?<!total)[_ ](number|nbr)$|(^|[_ ])(bin|bbl|block|lot|tract|district|ccn|npi|sort|decimals|unit_mult|gps_?[xy])$|c[oó_]digo)", re.I)
 
 
 def written_in(xs: list) -> float:
@@ -5895,6 +5895,12 @@ def written_in(xs: list) -> float:
             if xs and u <= max(xs) / 20 and all(abs(x / u - round(x / u)) < 1e-6 * max(1, x / u * 1e-6) for x in xs):
                 return u
     return 1e-9
+
+
+def digits(x: float) -> float:
+    """What agreement on x can prove, in digits: 3 for 1234, almost nothing for 500,000 (two round prices add up to a third)."""
+    t = f"{abs(x):.9e}".split("e")[0].replace(".", "").rstrip("0")
+    return math.log10(int(t) / (5 if t[-1:] == "5" else 1)) if t else 0.0
 
 
 def table_key(rows: list, cols: list) -> tuple[list, dict]:
@@ -5921,23 +5927,42 @@ def total_rows(rows: list, values: list | None = None, by: list | None = None) -
     for c in cols:
         xs = [r.get(c) for r in rows if not is_null(r.get(c))]
         real = [n for n in map(num, xs) if n is not None and math.isfinite(n)]
-        if c in (by or []) or NO_AMOUNT.search(c) or 2 * len(real) <= len(xs) or all(n == int(n) and 1800 <= n <= 2100 for n in real):
-            continue
+        if c in (by or []) or NO_AMOUNT.search(c) or 2 * len(real) <= len(xs) or all(n == int(n) and 1800 <= n <= 2100 for n in real) or (min(real) > 0 and max(real) < 2 * min(real)):
+            continue  # a year, a time stamp, a constant: the largest is less than any two together
         if not any(num(x) is None and TOTAL_NAME.match(str(x)) for x in xs):  # ages 0, 1, 2 ... Total are levels
             (amounts if len(real) >= 0.9 * len(xs) else mixed).append(c)
-    values = values or amounts[:6]
-    key, text = table_key(rows, by or [c for c in cols if c not in amounts + mixed + values])
+    key, text = table_key(rows, by or [c for c in cols if c not in amounts + mixed + (values or [])])
+
+    def attribute(c) -> bool:
+        """One value for each level of a key column, row after row: the number of a procedure or a school, not an amount."""
+        for k in key:
+            first, again = {}, 0
+            for l, x in zip(text[k], (num(r.get(c)) for r in rows)):
+                if x and first.setdefault(l, x) != x:
+                    break
+                again += bool(x)
+            else:
+                if again - len(first) >= 20:
+                    return True
+        return False
+
+    values = values or list(itertools.islice((c for c in amounts if not attribute(c)), 6))
     data = [[v if (v := num(r.get(c))) is not None and math.isfinite(v) else None for c in values] for r in rows]
     unit = [written_in([d[m] for d in data if d[m] is not None]) for m in range(len(values))]
     slack = lambda n, m: unit[m] * math.sqrt(n) * 0.75  # what rounding n numbers can leave between a total and its parts
 
     def scan(own, others, amounts) -> tuple:
-        slices = {}
+        slices, lines, heavy = {}, {}, set()
         for o, level, d in zip(others, own, amounts):
+            t = lines.setdefault(o, {})
+            t[level] = t.get(level, 0) + 1
             for m, v in enumerate(d):
                 if v is not None:
                     g = slices.setdefault((o, m), {})
                     g[level] = g.get(level, 0.0) + v
+        for (o, _), g in slices.items():  # a level with more rows here than any other is one that was written twice, not a total
+            if len(lines[o]) > 1 and (two := sorted(lines[o].values())[-2:])[0] < two[1]:
+                heavy.add((id(g), max(lines[o], key=lines[o].get)))
         order, slices, found = {l: i for i, l in enumerate(dict.fromkeys(own))}, [(m, g) for (_, m), g in slices.items() if len(g) > 2], {}
         if not slices:
             return found, order, slices
@@ -5953,19 +5978,19 @@ def total_rows(rows: list, values: list | None = None, by: list | None = None) -
 
         def judge(tests, tries=0):
             """tests: (fits, value, parts, m, no part missing). It holds where nine in ten do, half of those with a part missing too, and
-            when so many equal digits do not come by chance for as many levels as were tried."""
+            when so many equal digits do not come by chance for as many levels as were tried; a miss takes one digit back."""
             good, odds, held, seen = [], {}, 0, 0
             for m in range(len(values)):
                 t = [x for x in tests if x[3] == m and x[0] is not None]
                 yes = [x for x in t if x[0]]
                 if yes and len(yes) >= 9 * sum(not x[0] and x[4] for x in t) and 2 * len(yes) >= len(t):
                     good, held, seen = good + [values[m]], held + len(yes), seen + len(t)
-                    odds.update({round(abs(v) / unit[m]): min(5, math.log10(abs(v) / slack(n, m) / 2)) for _, v, n, _, _ in yes})
-            return (held, seen, good) if sum(odds.values()) >= 3.5 + tries + math.log10(len(order)) else None
+                    odds.update({round(abs(v) / unit[m]): min(5, math.log10(abs(v) / slack(n, m) / 2), 1 + digits(v)) for _, v, n, _, _ in yes})
+            return (held, seen, good) if sum(odds.values()) - (seen - held) >= 3.5 + tries + math.log10(len(order)) else None
 
         def tested(level, parts):
             for m, g in slices:
-                if g.get(level):
+                if g.get(level) and (id(g), level) not in heavy:
                     p = [g[k] for k in parts if k in g]
                     yield fits(g[level], p, m, len(parts) == 1), g[level], max(1, len(p)), m, len(p) == len(parts)
 
@@ -5982,6 +6007,8 @@ def total_rows(rows: list, values: list | None = None, by: list | None = None) -
                     rest = sum(h.values()) - h[l]
                     for k in (1, 2, 3) if second < 0.999 * first else (1,):
                         if len(h) - 1 < 2 * k:
+                            continue
+                        if len(set(h.values())) < 3 or (id(g), l) in heavy:  # equal parts: 2 rows beside 1 and 1
                             continue
                         tally[k].setdefault(l, []).append((abs(rest - k * h[l]) <= max(k * slack(len(h) - 1, m), 1e-9 * first), first, len(h) - 1, m, len(g) == full))
             for k, t in tally.items():
@@ -6015,6 +6042,8 @@ def total_rows(rows: list, values: list | None = None, by: list | None = None) -
             found.update(new)
             if not new or len(found) > 0.7 * len(order):
                 break
+        if not any(kind == "whole" or not of.endswith("that begins with it") for kind, of, _ in found.values()):
+            found = {}  # only pairs of a code and a longer code: two records of one thing, not a tree of codes
         return found, order, slices
 
     out, seen_rows = [], set()
@@ -6024,13 +6053,14 @@ def total_rows(rows: list, values: list | None = None, by: list | None = None) -
         out += [{"column": c, "level": l, "kind": kind, "of": of, "held": j[0], "compared": j[1], "values": j[2]} for l, (kind, of, j) in found.items()]
         for l in order:
             if l and l not in found and TOTAL_NAME.match(l):
-                near = []
+                near, places = [], [sum(n == m for n, _ in slices) for m in range(len(values))]
                 for m in range(len(values)):
                     s = [(g[l], sum(v for k, v in g.items() if k != l and k not in found), max(v for k, v in g.items() if k != l)) for n, g in slices if n == m and g.get(l)]
-                    if s and sum(v >= big for v, _, big in s) >= 0.9 * len(s) and sum(r for _, r, _ in s) >= 0.5 * sum(v for v, _, _ in s) > 0:
+                    if len(s) >= max(1, 0.1 * places[m]) and sum(v >= big for v, _, big in s) >= 0.9 * len(s) and 2 * sum(v > big for v, _, big in s) >= len(s) and sum(r for _, r, _ in s) >= 0.5 * sum(v for v, _, _ in s) > 0:
                         near.append((sum(r for _, r, _ in s) / sum(v for v, _, _ in s), len(s), values[m]))
                 if near:
-                    ok = [x for x in near if 1 <= round(x[0]) <= 3 and abs(x[0] / round(x[0]) - 1) <= 0.03]
+                    # a total stands in most places, a clinic called All Saints in one town
+                    ok = [x for x in near if 1 <= round(x[0]) <= 3 and abs(x[0] / round(x[0]) - 1) <= 0.03 and 2 * x[1] >= places[values.index(x[2])]]
                     ratio, n, _ = (ok or near)[0]
                     out.append({"column": c, "level": l, "kind": "named" if ok else "unproved", "of": f"named like one, and the others add up to {ratio:.1%} of it", "held": 0, "compared": n,
                                 "values": [x[2] for x in ok or near]})
@@ -6096,7 +6126,7 @@ def cmd_totals(a) -> int:
     if len(r["found"]) > a.show:
         print(f"  ... and {len(r['found']) - a.show} more (--show N)")
     for v, s in r["sums"].items():
-        print(f"SUM({v}) over all rows is {s['all_rows']:,.10g}, {s['times']:.3g} times the {s['without_them']:,.10g} without them")
+        print(f"SUM({v}) over all rows is {s['all_rows']:,.10g}, {s['times']:.3g} times the {s['without_them']:,.10g} without them{' (the rows marked ? are still in it)' if len(sure) < len(r['found']) else ''}")
     if not sure:
         print("no level holds the sum of others" if not r["found"] else "no level is proved to hold the sum of others")
     return 1 if sure else 0

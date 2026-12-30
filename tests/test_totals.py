@@ -249,6 +249,53 @@ class Totals(unittest.TestCase):
                     dw.main(["profile", str(f)])
                 self.assertEqual("town = Woodshire holds the sum of other rows" in out.getvalue(), warned)
 
+    def test_two_records_whose_numbers_begin_alike(self):
+        rows = [{"case": c, "area": a, "size": a * 7} for i in range(12) for c, a in ((f"{i}-05-BZ", 4001 + i), (f"{i}-05-BZII", 4001 + i))]
+        self.assertEqual(self.found(rows), {})
+
+    def test_number_of_a_thing_repeated_on_its_rows(self):
+        rnd = random.Random(3)
+        rows = [{"service": f"s{i % 6}", "clinic": rnd.choice("ABC"), "day": str(d), "item": 870000 + 1013 * (i % 6), "n": rnd.randrange(50, 900)} for d in range(20) for i in range(6)]
+        self.assertEqual(dw.total_rows(rows)["values"], ["n"])
+
+    def test_total_in_half_of_the_places_by_small_numbers(self):
+        rows = [{"kind": str(i), "clinic": c, "n": n} for i in range(12) for c, n in (("A", 3 + i % 4), ("B", 20 + i), ("C", 23 + i + i % 4 + i % 2 * 5))]
+        self.assertEqual(self.found(rows), {})
+
+    def test_company_named_like_a_total(self):
+        rows = [{"state": f"s{i}", "firm": f, "n": n} for i in range(20) for f, n in ((f"x{i}", 510 + i), (f"y{i}", 490 - 2 * i), (f"z{i}", 30))]
+        rows += [{"state": "s0", "firm": "World Trading", "n": 1030}]
+        self.assertNotEqual(self.found(rows).get(("firm", "World Trading")), "named")
+
+    def test_codes_of_the_statistical_exchange_format(self):
+        rows = add(cells(YEARS, TOWNS, ("ACTIVITY", ["A", "B", "C"])), "ACTIVITY", "_T")
+        for r in rows:
+            r.update(UNIT_MULT=3 if r["year"] == "2019" else 6, DECIMALS=2)
+        r = dw.total_rows(rows)
+        self.assertEqual((r["values"], [f["level"] for f in r["found"]]), (["n"], ["_T"]))
+        self.assertTrue(dw.TOTAL_NAME.match("_T"))
+
+    def test_sum_says_when_unproved_rows_are_in_it(self):
+        rows = add(cells(YEARS, TOWNS, SEX), "sex", "Both sexes")
+        rows += [{"year": y, "town": "All of them", "sex": s, "n": n} for y in YEARS[1] for s, n in (("F", 14001), ("M", 16001), ("Both sexes", 30002))]
+        self.assertIn("marked ? are still in it", self.run_it(rows)[1])
+
+    def test_round_prices_and_time_stamps_prove_nothing(self):
+        prices = [200000, 300000, 500000, 150000, 350000, 250000, 600000, 100000, 450000, 87250]
+        rows = [{"year": str(y), "project": f"p{y}{i}", "price": prices[(i * y) % 10], "stamp": 1479173964274 + 5003 * (i + y)} for y in range(1, 9) for i in range(9)]
+        r = dw.total_rows(rows)
+        self.assertEqual((r["values"], r["found"]), (["price"], []))
+
+    def test_month_that_was_loaded_twice(self):
+        rows = [r for r in cells(TOWNS, ("month", ["Sep", "Oct", "Nov"])) for _ in range(2 if r["month"] == "Oct" else 1)]
+        for r in rows:
+            r["n"] = 1013 * (1, 3, 7, 13, 29)[TOWNS[1].index(r["town"])] + {"Sep": -1, "Oct": 0, "Nov": 1}[r["month"]]
+        self.assertEqual(self.found(rows, by=["town", "month"]), {})
+
+    def test_name_with_total_beside_equal_numbers(self):
+        rows = [{"case": f"c{i}", "owner": o, "size": 1037 * (1 + i)} for i in range(9) for o in (f"a{i}", f"b{i}", "Total Spine LLC")]
+        self.assertEqual(self.found(rows).get(("owner", "Total Spine LLC")), None)
+
     def test_wrong_input(self):
         rows = cells(YEARS, TOWNS)
         for more in (["--value", "town"], ["--value", "x"], ["--by", "x"], ["--show", "-1"]):

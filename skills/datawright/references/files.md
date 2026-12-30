@@ -26,13 +26,14 @@ Published tables carry their own totals as rows: `Sex: Total`, but also `County:
 - `named like one, and the others add up to 99.2% of it`: the name says so and the numbers come within 3%. The rest is what the office could not place.
 - `?` in front: only the name says so. The other levels overlap, or many are missing. Read the file's notes.
 - `which hold it 2 times over`: the other levels split the whole in two ways (by region and by county). Leaving out the total is not enough, keep one of the splits.
+- `(the rows marked ? are still in it)` after a sum: that figure is still too high. The same holds for totals it missed, so look at the levels before you quote it.
 - `(row) = ... (row 48)`: one row of its own, as at the foot of a pivot table.
 
 The last lines say how many times too high a SUM over all rows is. `profile` gives a one-line warning for files of up to 100,000 rows.
 
 It cannot find a total over a choice of the levels that do not stand together, such as the EU among the countries of Europe, nor a total for which the parts are missing in most places. A blank is not a total by itself. If a column of codes was taken for an amount, name the columns with `--value` and `--by`.
 
-Tried on files that had no part in writing it: in eight tables of Statistics Canada every row it called a total was one, and it found some in six of them, none in a table of manufacturing sales and only `?` for vehicles. Of 109 files from open-data portals with amounts in them, three held proved totals and one gave a false find, from school numbers taken for amounts (columns named so are left out now).
+Tried on files that had no part in writing it: in eight tables of Statistics Canada every row it called a total was one, and it found some in six of them, none in a table of manufacturing sales and only `?` for vehicles. Of 109 files from open-data portals with amounts in them, three held proved totals and one gave a false find, from school numbers taken for amounts (columns named so are left out now). A second check on random files of other portals found false totals in 4 of 64, then in 2 of 80 and 2 of 75 of the next draws, each mended by a rule; the last draw, 76 files, had none and right ones in ten.
 
 ## check
 
