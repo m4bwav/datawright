@@ -114,6 +114,15 @@ class Add(Case):
         with self.assertRaisesRegex(ValueError, "key column"):
             dw.versions_add([("2026-01-01", A)], self.db, "other", ["id"], ignore=["id"])
 
+    def test_a_column_called_rowid_is_only_a_column(self):
+        a = [{"id": i, "rowid": r, "p": "1"} for i, r in (("1", "7"), ("2", "7"), ("3", "9"))]
+        self.add(("2026-01-01", a), ("2026-01-02", but(a, "1", p="2")), ("2026-01-03", but(a, "1", p="2")[:2]))
+        self.assertEqual(self.spans(col="p"), [("1", "2026-01-01", "2026-01-02"), ("2", "2026-01-02", dw.FAR)])
+        self.assertEqual(self.spans("2", "p"), [("1", "2026-01-01", dw.FAR)])
+        self.assertEqual(self.spans("3", "p"), [("1", "2026-01-01", "2026-01-03")])
+        with self.assertRaisesRegex(ValueError, "rename one"):
+            dw.versions_add([("2026-01-01", [{"id": "1", "RowID": "1", "_rowid_": "1", "oid": "1"}])], self.db, "u", ["id"])
+
     def test_other_columns_need_consent(self):
         wide = [{**r, "city": "Rome"} for r in A]
         self.add(("2026-01-01", A))
@@ -258,6 +267,33 @@ class Cli(Case):
         many = [{"id": str(i), "v": "x"} for i in range(20)]
         a, b = self.file("p-2026-01-01.csv", [{**r, "seen": "9:00"} for r in many]), self.file("p-2026-01-02.csv", [{**r, "seen": "9:05"} for r in many])
         self.assertIn("warn seen: changed in 20 of 20 rows", self.run_cli("add", self.db, a, b, "--table", "t", "--key", "id")[1])
+
+    def test_out_never_replaces_a_file_it_reads(self):
+        self.add(("2026-01-01", A))
+        facts = self.file("f.csv", [{"id": "1", "day": "2026-01-02"}])
+        before = Path(self.db).read_bytes(), Path(facts).read_bytes()
+        for args in (("at", self.db, "2026-01-01", "--out", self.db), ("join", self.db, facts, "--date", "day", "--out", self.db),
+                     ("join", self.db, facts, "--date", "day", "--out", facts)):
+            code, _, text = self.run_cli(*args, "--key", "id")
+            self.assertEqual(code, 2, text)
+            self.assertIn("files read", text)
+        self.assertEqual((Path(self.db).read_bytes(), Path(facts).read_bytes()), before)
+
+    def test_an_empty_key_is_named(self):
+        p = self.file("p-2026-01-01.csv", A)
+        for key in ("", " , "):
+            code, _, text = self.run_cli("add", self.db, p, "--table", "t", "--key", key)
+            self.assertEqual((code, "names no column" in text), (2, True), text)
+
+    def test_the_end_may_be_missing_in_the_first_row_of_a_json_history(self):
+        h = self.file("h.json", [{"id": "1", "valid_from": "2026-01-01"}, {"id": "2", "valid_from": "2026-01-01", "valid_to": "2026-02-01"}])
+        self.assertEqual(self.run_cli("check", h, "--key", "id")[0], 0)
+
+    def test_dates_that_could_be_either_way_round_get_a_note(self):
+        self.add(("2026-01-01", A))
+        for days, note in ((("03/04/2026", "05/06/2026"), True), (("03/04/2026", "25/06/2026"), False), (("03/04/2026", "05/26/2026"), False), (("2026-03-04", ""), False)):
+            f = self.file("f.csv", [{"id": "1", "day": d} for d in days])
+            self.assertEqual("month first" in self.run_cli("join", self.db, f, "--key", "id", "--date", "day")[1], note, days)
 
     def test_wrong_calls_end_with_2_and_say_why(self):
         plain, dated = self.file("team.csv", A), self.file("team-2026-01-01.csv", A)

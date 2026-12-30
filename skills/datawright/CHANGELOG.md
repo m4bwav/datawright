@@ -10,6 +10,7 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 because: R-20261229-1
 files: scripts/dw.py (versions_add, versions_check, versions_at, versions_join, norm_key, cmd_versions), SKILL.md (Compare, join and store pulls), references/snapshots.md (versions, join), README.md, tests/test_versions.py
 `upsert` overwrites and `index` stores whole runs; neither could say which version of a row an event belongs to. `versions` keeps one row per key and period and joins each event to the version of its day. Its keys are text: 007 is not 7, and 1E5 is not 100000. The notes of `join` say why two tables of events are summed before they are joined.
+Found by the check on country codes (16 pulls, 56 to 59 columns) before the release: a column called `rowid` closed the wrong rows, `--out` could replace the history it read, an empty `--key` ended in a traceback, and dates such as 03/04/2026 were read month first without a word.
 
 ### C-20261226-1 · 2026-12-26 · The margin of a share: divide the count's margin by the base
 because: measured on the Census Bureau's variance replicate tables, 9,583 tracts of Georgia and Texas, 2020-2024

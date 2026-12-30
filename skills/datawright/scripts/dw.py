@@ -808,6 +808,12 @@ def day_first_in(texts) -> bool:
     return any(m[7] and int(m[7]) > 12 for m in (DAY.match(str(t).strip()) for t in texts if t is not None) if m)
 
 
+def order_unknown(texts) -> bool:
+    """Dates such as 03/04/2026 are among them, and no part over 12 tells the day from the month."""
+    parts = [(int(m[7]), int(m[8])) for m in (DAY.match(str(t).strip()) for t in texts if t is not None) if m and m[7]]
+    return bool(parts) and max(map(max, parts)) <= 12
+
+
 def pull_date(path: str) -> str | None:
     m = re.findall(r"(?<!\d)((?:19|20)\d\d)([-_.]?)(\d\d)\2(\d\d)(?!\d)", Path(path).name)
     try:
@@ -837,6 +843,14 @@ def _keyed(rows: list[dict], key: list[str], what: str) -> dict:
 
 def _table_columns(con, table: str) -> list[str]:
     return [r[1] for r in con.execute(f"PRAGMA table_info({qi(table)})")]
+
+
+def _rowid(cols: list[str]) -> str:
+    """A name for sqlite's own row number that no column of the table hides."""
+    names = {c.lower() for c in cols}
+    if free := next((n for n in ("rowid", "_rowid_", "oid") if n not in names), None):
+        return free
+    raise ValueError("the pull has columns rowid, _rowid_ and oid; rename one")
 
 
 def versions_add(pulls: list, db: str, table: str, key: list[str], track: list[str] | None = None, ignore: list[str] | None = None,
@@ -869,7 +883,7 @@ def versions_add(pulls: list, db: str, table: str, key: list[str], track: list[s
             if have:
                 for r in con.execute(f"SELECT DISTINCT {', '.join(map(qi, key))} FROM {qi(table)}"):
                     ever.setdefault(tuple(map(norm_key, r)), list(r))
-                for rowid, *vals in con.execute(f"SELECT rowid, {', '.join(map(qi, cols))} FROM {qi(table)} WHERE valid_to = ?", (FAR,)):
+                for rowid, *vals in con.execute(f"SELECT {_rowid(cols)}, {', '.join(map(qi, cols))} FROM {qi(table)} WHERE valid_to = ?", (FAR,)):
                     r = dict(zip(cols, vals))
                     now[tuple(norm_key(r[c]) for c in key)] = (rowid, r)
             for on, rows in sorted(pulls, key=lambda p: p[0]):
@@ -910,6 +924,7 @@ def versions_add(pulls: list, db: str, table: str, key: list[str], track: list[s
                     con.execute(f"CREATE TABLE {qi(table)} ({', '.join(qi(c) + ' TEXT' for c in cols)}, valid_from TEXT NOT NULL, valid_to TEXT NOT NULL)")
                     con.execute(f"CREATE INDEX {qi(table + '_key')} ON {qi(table)} ({', '.join(map(qi, key))}, valid_from)")
                     have = cols
+                row_no = _rowid(cols)
                 same_key = " AND ".join(f"{qi(c)} IS ?" for c in key)
                 for k, r in new.items():
                     vals = {c: None if r.get(c) is None else str(r[c]) for c in cols}
@@ -926,7 +941,7 @@ def versions_add(pulls: list, db: str, table: str, key: list[str], track: list[s
                             now[k] = (rowid, {**cur, **{c: vals[c] for c in over}})
                         if not opens:
                             continue
-                        con.execute(f"UPDATE {qi(table)} SET valid_to = ? WHERE rowid = ?", (on, rowid))
+                        con.execute(f"UPDATE {qi(table)} SET valid_to = ? WHERE {row_no} = ?", (on, rowid))
                         vals.update({c: cur[c] for c in key})  # 101 and 101.0 stay one key in the file too
                         n["changed"] += 1
                     elif k in ever:
@@ -940,7 +955,7 @@ def versions_add(pulls: list, db: str, table: str, key: list[str], track: list[s
                     now[k] = (put.lastrowid, vals)
                 if not partial:
                     for k in lost:
-                        con.execute(f"UPDATE {qi(table)} SET valid_to = ? WHERE rowid = ?", (on, now.pop(k)[0]))
+                        con.execute(f"UPDATE {qi(table)} SET valid_to = ? WHERE {row_no} = ?", (on, now.pop(k)[0]))
                     n["dropped"] = len(lost)
                 con.execute(f"INSERT INTO {qi(log)} VALUES (?, ?, ?, ?)", (on, content, len(new), json.dumps(asked)))
                 done[on] = content
@@ -958,7 +973,7 @@ def versions_rows(source: str, table: str | None, start: str = SPAN[0], end: str
     if Path(source).suffix.lower() in (".csv", ".json", ".jsonl", ".ndjson"):
         rows, pulls = load(source), []
         for c in (start, end):
-            if rows and c not in rows[0]:
+            if rows and not any(c in r for r in rows):
                 raise ValueError(f"{source}: no column {c!r}; name the two with --from and --to")
     else:
         if not Path(source).is_file():
@@ -1089,6 +1104,10 @@ def _write_rows(path: str, rows: list[dict], cols: list[str]) -> None:
 
 def cmd_versions(a) -> int:
     key = _split(a.key)
+    if not key:
+        raise ValueError("--key names no column")
+    if a.out and Path(a.out).exists() and any(Path(f).exists() and Path(a.out).samefile(f) for f in [a.db, *a.args]):
+        raise ValueError(f"--out {a.out} is one of the files read: give another name")
     if a.action == "add":
         if not a.args or not a.table:
             raise ValueError("add needs one or more pulls and --table")
@@ -1177,6 +1196,8 @@ def cmd_versions(a) -> int:
         for why in ("no such key", "before the history begins", "key not there on that date", "date not readable"):
             if n[why]:
                 print(f"  {n[why]} without one: {why}" + (" (--from-start takes the first version for them)" if why.startswith("before") and not a.from_start else ""))
+        if order_unknown([f.get(a.when) for f in facts]):
+            print(f"  note {a.when}: dates such as 03/04/2026 were read month first, and no row says which it is. Day first? Write them as 2026-04-03")
         if n["differs"]:
             print("  today's version says something else for " + ", ".join(f"{c} {m} ({m / n['matched']:.0%})" for c, m in sorted(n["differs"].items(), key=lambda x: -x[1])[:8]))
         if n["not_today"]:
