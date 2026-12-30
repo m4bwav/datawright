@@ -107,10 +107,12 @@ class Duck(unittest.TestCase):
 
     @unittest.skipUnless(duckdb, "needs the duckdb package")
     def test_a_file_that_needs_nothing(self):
-        for content in ("id,n\n1,a\n2,\n", "id,n\n1,\"a\nb\"\n", "id,n,n\n1,2,3\n", "v\ninf\nnan\n1\n", "v\n1.5e-3\n1e5\n", "v,w\n12345678901234567890,-0.0\n", "id,name\n", "Report\n\nid,n\n1,2\n", "id, n\n1, a\n", 'id,n\n1,"5" pipe"\n2,x\n'):
+        for content in ("id,n\n1,a\n2,\n", "id,n\n1,\"a\nb\"\n", "id,n,n\n1,2,3\n", "v\ninf\nnan\n1\n", "v\n1.5e-3\n1e5\n", "id,name\n", "Report\n\nid,n\n1,2\n", "id, n\n1, a\n", 'id,n\n1,"5" pipe"\n2,x\n'):
             code, text = self.go(self.file(content, "it's.csv"))
             self.assertEqual(code, 0, (content, text))
             self.assertIn("it''s.csv", text)
+        code, text = self.go(self.file("v,w\n12345678901234567890,-0.0\n"))     # DuckDB 1.5 rounds a whole number this long, 2.0 does not
+        self.assertEqual(code, 0 if int(duckdb.__version__.split(".")[0]) > 1 else 1, text)
         path = self.dir / "z.csv.gz"
         path.write_bytes(gzip.compress(b"id,zip\n1,007\n"))
         self.assertEqual(self.go(str(path))[0], 0)
