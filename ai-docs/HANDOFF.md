@@ -1,5 +1,7 @@
 # Handoff: datawright
 
+State 2026-12-30: 0.37.0 adds `dw.py totals` (rows that hold the sum of other rows; R-20261230-4) and a line about them in `profile`. Not built: totals over a choice of levels that do not stand together (the EU among countries); a warning in `profile` for numbers that people rounded by hand.
+
 State 2026-12-30: 0.36.0 adds `dw.py usual` (is the newest number of a series out of the ordinary; R-20261230-3). Not built: rare events, judged by the time between them.
 
 State 2026-12-30: 0.35.0 tells a pull that was cut short from deleted rows (`cut_short`, used by `diff`, `index runs`, `versions add` and the new `upsert --delete`; R-20261230-2). Not built: a warning in `late` when the last few periods all came in above what was expected.

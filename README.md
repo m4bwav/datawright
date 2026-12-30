@@ -62,6 +62,7 @@ python skills/datawright/scripts/dw.py usual visits.csv --time month --value vis
 python skills/datawright/scripts/dw.py shift sales.csv --date sold --event 2022-08-01 [--announced 2021-12-13] [--window 6]
 python skills/datawright/scripts/dw.py compare ab.csv --group arm --value spend --key user [--ratio 50:50]
 python skills/datawright/scripts/dw.py series readings.csv --time ts [--key sensor]
+python skills/datawright/scripts/dw.py totals cases.csv [--value cases] [--by county,sex]
 python skills/datawright/scripts/dw.py late deeds.csv --event signed --arrived recorded [--by month] [--enough 0.95]
 python skills/datawright/scripts/dw.py corr features.csv [--min 0.9] [--perm 999]
 python skills/datawright/scripts/dw.py bins loans.csv --x black_share --y approved --by loan_type
