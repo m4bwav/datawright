@@ -14,6 +14,24 @@ When a source is pulled repeatedly (a county export, an API dump, a scrape):
 4. Process only the new and changed rows downstream.
 5. Prove it before relying on it: a rerun of the same snapshot must report zero changes (numbers like `101` and `101.0` compare equal), and a planted change in a copy must be found. Report both results.
 
+## cut-short
+
+A pull that broke off reads like a mass deletion. `diff`, `index runs`, `versions add` and `upsert --delete` share one rule, and it looks at where the missing rows sit, because that tells more than how many there are. Deleted rows lie scattered over the file. A pull that broke off lacks its end, and a lost page is a block of neighbours. The rule speaks when at least 5 rows, 19 of 20 in that stretch, are gone at one end, and they are a twentieth of all that is missing; when 10 or more neighbours are gone and they are half of all that is missing; when more than 20% of the keys are gone; when the file has no rows; or when its last line stops before the last field.
+
+- `diff` prints `cut short?` with the reason (`short` in the JSON). The exit code stays as it was.
+- `versions add` and `upsert --delete` refuse the file and write nothing. `--max-drop 1` turns the check off, once you have looked.
+- `index runs` marks the run. Each run is held against the last whole one, so the good run after a short one is not marked. Two short runs that agree with each other mean that the source itself got smaller.
+
+A list that shows only its newest rows (the last 30 days, the top 500) loses its old end at every pull and is marked too. Rightly so: those rows were not deleted either. Do not use `--delete` on it.
+
+Measured on neighbouring versions of 13 public registers out of their git histories (250 to 86,000 rows). Three of them were fetched after the rule was final: on their 163 whole pairs it spoke twice, both times about a whole group that really went (one firm's bike systems, the districts of Prague). It noticed all 157 copies cut by 5%, and 156 of 163 that lacked a page in the middle; a limit of 20% of the keys noticed none of either. On the ten others: 1 of 548 whole pairs, and 548 of 548 and 545 of 548 cut ones. Two of the 13 registers did publish a file with a header and no rows, on one day each. `diff` on 86,000 rows takes 5.5 seconds, 4.9 before.
+
+Between pulls that lie years apart the 20% limit speaks often, and rightly asks: over half of a stock list was gone within six years.
+
+`diff` on two files sees more than `upsert --delete` and `versions add`, whose table stands in the order of arrival. They look again in the order of each column by which the new file is sorted; a list sorted by none (bike systems, grouped by country) showed only 11 of 38 files cut by 5%. For such a list run `diff` on the two files first.
+
+Not seen either: a cut of fewer than 5 rows, a cut in a source that gives its rows in another order each time, and in a table fed by many pulls a small cut inside a run of equal dates. The first pull has nothing to be held against: ask whether its row count is a round number (1,000, 5,000), the usual limit of an API.
+
 ## The same thing from several sources
 
 When the same thing arrives from several sources (one property on three listing sites, one parcel in two county exports), no key or hash of text fields will match: every source writes its own title, address line and even price basis. Match in two tiers: an exact hash for the same source re-sending a row, then a fingerprint of physical attributes that survive the trip (size within a tolerance, room or unit count, location), compared only within blocks keyed on those attributes. Text and price may support a match, never refuse one. When the kept record is removed (sold, delisted), let its hidden duplicates back in.
@@ -48,6 +66,8 @@ Write changes into the stored table by key (`INSERT ... ON CONFLICT (key) DO UPD
 
 For CSV or JSON into sqlite, `DW upsert FILE DB --table T --key COL` does it: it creates the table, adds new columns, refuses duplicate or empty keys, and reports inserted / updated / unchanged (a rerun shows 0 / 0 / all).
 
+Rows that are gone at the source stay in the table unless the source marks them. When each file holds the whole table, `--delete` removes what the file lacks, and refuses a file that looks [cut short](#cut-short). Never run an older file over a newer one: it brings old values back, and with `--delete` it removes the newest rows. `versions add` refuses that by date.
+
 Rewriting the whole table each run hides deletes, loses history and costs the most.
 
 ## versions
@@ -59,7 +79,7 @@ Rewriting the whole table each run hides deletes, loses history and costs the mo
 3. `DW versions join h.db sales.csv --key id --date sold --out joined.csv` gives each event the version of its own day. No event is lost: those without a version stay, with the reason counted, and the exit code is then 1. It also says how many events today's version describes differently.
 4. `DW versions at h.db 2026-03-31 --key id --out then.csv` is the table as it was. `DW versions check h.db --key id` tests a history, also one made elsewhere as CSV (`--from`, `--to`, and `--closed` when the end day still belongs to the row): two rows for one date, two open rows, an end before its start.
 
-What is refused, with nothing written: a pull that lacks more than 20% of the keys (cut short? `--max-drop`; a pull that holds only changes: `--partial`), other columns than before (`--columns-changed`), a date older than the newest pull.
+What is refused, with nothing written: a pull that looks [cut short](#cut-short) (`--max-drop 1` if it is not; a pull that holds only changes: `--partial`), other columns than before (`--columns-changed`), a date older than the newest pull.
 
 **A pull's date is when a change was seen, not when it happened.** The change came after the pull before. The join counts the events in that stretch ("fall between two pulls that differ"); in the test below every wrong value was among them. Pull more often if the count matters. Events older than the first pull have no version; `--from-start` gives them the first one, which is a guess, so say so.
 
@@ -73,7 +93,7 @@ Then write one stdlib `sqlite3` loader that rebuilds the whole database from the
 
 The files stay the record; the database is a cache, kept out of git, and rebuilt after every run.
 
-For CSV or JSON run folders `DW index build DB --root RUNS --key COL [--glob "*.json"]` builds it (each subfolder is a run, named so it sorts in time), then `DW index new DB --since RUN`, `DW index history DB KEY`, `DW index seen DB KEY` answer the three questions; write your own loader only when a run is not a flat table of keyed rows.
+For CSV or JSON run folders `DW index build DB --root RUNS --key COL [--glob "*.json"]` builds it (each subfolder is a run, named so it sorts in time), then `DW index new DB --since RUN`, `DW index history DB KEY`, `DW index seen DB KEY` answer the three questions, and `DW index runs DB` marks runs that look [cut short](#cut-short); write your own loader only when a run is not a flat table of keyed rows.
 
 For one-off SQL over the files themselves, DuckDB reads CSV and JSON in place; get the call for a CSV file from [`DW duck`](files.md#duck), because its guesses can lose rows. Skip it when one diff answers the question once; `DW diff` and `DW upsert` cover that.
 

@@ -60,6 +60,18 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261230-2 · 2026-12-30 · Cut short or deleted: the place of the missing rows
+<!-- harvestwright: book data-engineering-design-patterns-recipes-for - 2026-12-30 -->
+- Konieczny, Data Engineering Design Patterns (ch. 2, 4, 9, 10): compare the size of each load with an earlier one and a tolerance (his example: half), hold it against the last accepted load and not the last one, and expect no deletes from a merge.
+- Tested on 13 public registers out of their git histories, whole pairs of versions and pairs cut on purpose. Where the missing rows sit tells more than their number: neighbouring versions differ by scattered rows, and a cut leaves a solid stretch. Three registers fetched after the rule was final: 2 of 163 whole pairs marked (groups that really went), 157 of 157 cut by 5% noticed, 156 of 163 with a lost page; the limit of 20% of the keys, which `versions add` had, noticed 0 of either. The book's half noticed none of the cut neighbours.
+- One held-out register broke the first form of the rule: 38 airport codes at the end of the alphabet had been renamed while 6,300 went elsewhere, and 128 of 300 distant pairs were marked. The stretch at the end now has to be a twentieth of all that is missing; 5 of the 300 are still marked. That register then counts as used, so three new ones were fetched.
+- Weak: in a table fed by many pulls, for a list sorted by no column, 11 of 38 cut by 5% were noticed.
+- Two of the 13 published a file without rows once (cisagov/dotgov-data 2024-03-06, ourairports navaids 2025-01-31).
+- Track: practice
+- Sources: the book; the git histories of datasets/s-and-p-500-companies, datasets/country-codes, cisagov/kev-data, cisagov/dotgov-data, iptv-org/database, rreichel3/US-Stock-Symbols, davidmegginson/ourairports-data, MobilityData/gbfs, dr5hn/countries-states-cities-database and GSA/federal-website-index on GitHub, read 2026-12-30
+- Magnitude: minor
+- Applied: C-20261230-2
+
 ### R-20261230-1 · 2026-12-30 · DuckDB's guesses about a CSV file, and the call that reads it whole
 <!-- harvestwright: book duckdb-in-action-mark-needham - 2026-12-30 -->
 - Needham, Hunger and Simons, DuckDB in Action (ch. 3.5, 5.2), and Aubury and Letcher, Getting Started with DuckDB (ch. 2, 6): let the reader detect the file, override single types, and skip rows that do not fit with `ignore_errors`.

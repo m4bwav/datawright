@@ -6,10 +6,15 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261230-2 · 2026-12-30 · A pull that was cut short is told from deleted rows; upsert --delete (0.35.0)
+because: R-20261230-2
+files: scripts/dw.py (cut_short, cut_line, _order, _missing_end, _missing_block, diff, upsert, versions_add, index_runs), SKILL.md (Compare, join and store pulls), references/snapshots.md (cut-short, upsert, versions, index), README.md, tests/test_cut_short.py, tests/test_versions.py
+`diff` reported a missing tail as dropped rows, `index runs` said nothing about a short run, `upsert` could not remove rows, and `versions add` refused only what lacked over 20% of the keys. All four use one rule now, which looks at where the missing rows sit. `versions add` therefore refuses some pulls that it took before: a missing end of 5 rows or more. `--max-drop 1` takes them as before. `index runs --json` has a new field `short`. The check found that `--delete` took every row of a table with a key of numbers, made by other code, for gone; the keys are compared in the types of the table now.
+
 ### C-20261230-1 · 2026-12-30 · duck: the read_csv call that loses nothing (0.34.0)
 because: R-20261230-1
 files: scripts/dw.py (csv_layout, csv_rows, duck_options, duck_try, duck, cmd_duck), SKILL.md (Look at a file, Light tools first), references/files.md (duck), references/snapshots.md, README.md, tests/test_duck.py, the tests workflow (installs duckdb)
-The skill sent CSV files to DuckDB with a bare `read_csv_auto`. On 530 public files that call was refused 62 times and gave other rows, columns or dates 14 times without an error. `duck` works out the options from the whole file and proves the call against Python's csv module. The check on 48 new files found columns of Yes and No that became true and false (5 files): `duck` names them now, and shows the line it skips above a table.
+The skill sent CSV files to DuckDB with a bare `read_csv_auto`. On 530 public files that call was refused 62 times and gave other rows, columns or dates 14 times without an error. `duck` works out the options from the whole file and proves the call against Python's csv module. The check on 55 new files found columns of Yes and No that became true and false (5 files): `duck` names them now, and shows the line it skips above a table.
 
 ### C-20261229-1 · 2026-12-29 · versions: which value held on a date, from dated pulls (0.33.0)
 because: R-20261229-1

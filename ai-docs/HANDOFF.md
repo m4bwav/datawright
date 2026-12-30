@@ -1,5 +1,7 @@
 # Handoff: datawright
 
+State 2026-12-30: 0.35.0 tells a pull that was cut short from deleted rows (`cut_short`, used by `diff`, `index runs`, `versions add` and the new `upsert --delete`; R-20261230-2). Not built: a warning in `late` when the last few periods all came in above what was expected.
+
 State 2026-12-30: 0.34.0 adds `dw.py duck` (the read_csv call that a CSV file needs, proven row by row; R-20261230-1). The proof tests need the duckdb package, which CI installs; the script itself stays standard library only.
 
 State 2026-12-29: 0.33.0 adds `dw.py versions` (a history from dated pulls, and events joined to the version of their day; R-20261229-1). Owed: keys as text in the older commands too.

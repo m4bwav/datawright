@@ -91,11 +91,11 @@ class Add(Case):
     def test_a_pull_that_was_cut_short_is_refused_and_nothing_is_written(self):
         many = [{"id": str(i), "team": "x"} for i in range(100)]
         self.add(("2026-01-01", many))
-        for rows in (many[:79], []):
+        for rows in (many[:79], many[:80], [], many[:98] + [{"id": "98", "team": None}]):
             with self.assertRaisesRegex(ValueError, "cut short"):
                 self.add(("2026-02-01", many), ("2026-02-02", rows))
         self.assertEqual(dw.versions_rows(self.db, "t")[1], ["2026-01-01"])
-        self.assertEqual(self.add(("2026-02-01", many[:80]))[0]["dropped"], 20)
+        self.assertEqual(self.add(("2026-02-01", [r for r in many if int(r["id"]) % 5]))[0]["dropped"], 20)
         self.assertEqual(self.add(("2026-02-02", []), max_drop=1)[0]["dropped"], 80)
 
     def test_only_tracked_columns_open_a_version_and_the_rest_is_corrected_everywhere(self):
