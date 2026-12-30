@@ -117,6 +117,22 @@ class Duck(unittest.TestCase):
         path.write_bytes(gzip.compress(b"id,zip\n1,007\n"))
         self.assertEqual(self.go(str(path))[0], 0)
 
+    @unittest.skipUnless(duckdb, "needs the duckdb package")
+    def test_words_that_became_true_and_false_are_named(self):
+        code, text = self.go(self.file("id,country,flag,done\n1,NO,true,\n2,NO,false,\n"))
+        self.assertEqual(code, 0, text)
+        self.assertIn("words in the file: country (NO). types=", text)
+        code, text = self.go(self.file("id,country,zip\n1,NO,007x\n2,NO,1\n#3,NO,2\n"))
+        self.assertEqual(code, 1, text)
+        self.assertIn("country (NO)", text)
+        self.assertNotIn("words in the file", self.go(self.file("id,flag\n1,true\n2,false\n"))[1])
+
+    def test_the_line_above_the_table_is_shown(self):
+        for content, hint in (("name\nSmith, John\nDoe, Jane\nLee\n", True), ("Report\nby us\nid,n\n1,2\n", False), ("\n\nid,n\n1,2\n", False)):
+            path = self.file(content)
+            why = " ".join(w for _, w in dw.duck_options(path, dw.csv_layout(path))[0])
+            self.assertEqual("'name'; if that is the name of a single column" in why, hint, why)
+
     def test_which_values_count_as_changed(self):
         day = datetime.date(2026, 1, 8)
         for want, v, kind, code, differs in (

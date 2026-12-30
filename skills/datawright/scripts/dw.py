@@ -849,7 +849,7 @@ def csv_layout(path: str, header: str = "auto") -> dict:
     figures = [first[i].strip() for i in numeric if _is_float(first[i])]
     years = len(set(figures)) == len(figures) and all(re.fullmatch(r"(1[89]|20|21)\d\d", v) for v in figures)
     names = header == "yes" or header == "auto" and (not figures or years and len(figures) < len(first))
-    return {"encoding": encoding, "delim": delim, "header": names, "names": first, "skip": rows[top - 1][0] if top else 0}
+    return {"encoding": encoding, "delim": delim, "header": names, "names": first, "skip": rows[top - 1][0] if top else 0, "above": [", ".join(row) for _, row in rows[:top] if row]}
 
 
 def csv_rows(path: str, layout: dict):
@@ -903,7 +903,7 @@ def duck_options(path: str, layout: dict) -> tuple[list[tuple[str, str]], int, i
         out.append((f"encoding={q({'cp1252': 'CP1252', 'utf-16': 'UTF-16'}.get(layout['encoding'], layout['encoding']))}", "the file is not UTF-8"))
     out.append((f"delim={q(layout['delim'])}, header={str(layout['header']).lower()}", "as found in the file"))
     if layout["skip"]:
-        out.append((f"skip={layout['skip']}", f"{layout['skip']} line(s) above the table"))
+        out.append((f"skip={layout['skip']}", f"{layout['skip']} line(s) above the table" + (f", the last one {layout['above'][-1][:60]!r}" + ("; if that is the name of a single column, load the file without options" if len(layout["above"]) == 1 and layout["skip"] == 1 else "") if layout["above"] else "")))
     if odd:
         out.append(("null_padding=true", f"{len(odd):,} row(s) with more or fewer than {len(names)} fields, the first at line {odd[0][0]} with {odd[0][1]}"))
     if hashes:
@@ -920,6 +920,7 @@ def duck_options(path: str, layout: dict) -> tuple[list[tuple[str, str]], int, i
 def duck_try(con, path: str, options: list[str], layout: dict, n: int, width: int) -> tuple[int, str]:
     """Reads the file with DuckDB beside Python's csv module. 0: the same; 1: every row, but a value differs; 2: refused, or other rows or columns."""
     call = f"SELECT * FROM read_csv({', '.join(['?'] + options)})"
+    layout["words"] = []
     try:
         cur = con.execute(call, [str(path)])
         got = [str(d[1]) for d in cur.description]
@@ -930,7 +931,7 @@ def duck_try(con, path: str, options: list[str], layout: dict, n: int, width: in
             for a, b in zip(layout["names"], names):
                 if a.strip() and a.strip().lower() != b.strip().lower() and not re.sub(r"_\d+$", "", b).strip().lower() == a.strip().lower():
                     return 2, f"the column {a.strip()} is called {b}"
-        count, rows, first = 0, csv_rows(path, layout), None
+        count, rows, first, words = 0, csv_rows(path, layout), None, {}
         while chunk := cur.fetchmany(5000):
             for row in chunk:
                 count += 1
@@ -939,10 +940,13 @@ def duck_try(con, path: str, options: list[str], layout: dict, n: int, width: in
                     continue
                 for i, (v, kind) in enumerate(zip(row, got)):
                     w = want[i] if i < len(want) else ""
+                    if kind == "BOOLEAN" and i not in words and w.strip().lower() not in ("", "true", "false"):
+                        words[i] = (names[i], w.strip())
                     if _cell_differs(w, v, kind, i in layout["codes"]):
                         k = max(0, len(os.path.commonprefix([w, str(v)])) - 8)
                         first = f"line {line}, {names[i]}: {w[k:k + 40]!r} became {str(v)[k:k + 40]!r}"
                         break
+        layout["words"] = list(words.values())
         return (2, f"{count:,} of {n:,} rows") if count != n else (1, first) if first else (0, "the same")
     except Exception as e:                                                     # duckdb.Error, or a value Python cannot hold
         said = [s.strip() for s in str(e).splitlines() if s.strip()]
@@ -972,7 +976,7 @@ def _cell_differs(want: str, v, kind: str, code: bool) -> bool:
 def duck(path: str, header: str = "auto") -> dict:
     layout = csv_layout(path, header)
     options, n, width = duck_options(path, layout)
-    res = {"file": str(path), "rows": n, "columns": width, "encoding": layout["encoding"], "options": [o for o, _ in options], "why": [w for _, w in options], "version": None, "plain": None, "tried": None}
+    res = {"file": str(path), "rows": n, "columns": width, "encoding": layout["encoding"], "options": [o for o, _ in options], "why": [w for _, w in options], "version": None, "plain": None, "tried": None, "words": []}
     try:
         import duckdb  # only to prove the call
     except ImportError:
@@ -982,6 +986,7 @@ def duck(path: str, header: str = "auto") -> dict:
         con = duckdb.connect()
         try:
             res["plain"] = duck_try(con, path, [], layout, n, width)[1]
+            words = layout.get("words", [])
             if res["plain"] == "the same" and any(GUESS in w for w in res["why"]):
                 res["plain"] = GUESS
             have, why, best = res["options"], res["why"], None
@@ -996,10 +1001,11 @@ def duck(path: str, header: str = "auto") -> dict:
             for call in calls + [spelled, spelled + [loose]]:
                 level, said = duck_try(con, path, call, layout, n, width)
                 if best is None or level < best[0]:
-                    best = level, said, call
+                    best, best_words = (level, said, call), layout.get("words", [])
                 if not level:
                     break
             res["tried"], res["options"] = best[1:]
+            res["words"] = words if res["plain"] == "the same" else best_words
             reason = {**dict(zip(have, why)), loose: "quotes inside a field, or line ends of two kinds", pad: "rows with fewer fields than the others", one: "short rows and line breaks inside quotes cannot be read in parallel"}
             res["why"] = [reason.get(o, "without it DuckDB does not read the file as it stands") for o in res["options"]]
         finally:
@@ -1028,6 +1034,8 @@ def cmd_duck(a) -> int:
                 print("with this call: " + ("every row and value as in the file" if r["tried"] == "the same" else f"NOT PROVEN, {r['tried']}"))
             else:
                 print(f"\nnot tried, this Python has no duckdb package: compare count(*) with {r['rows']:,}")
+        if r["words"]:
+            print("true/false now, words in the file: " + ", ".join(f"{name} ({word})" for name, word in r["words"]) + ". types={'NAME': 'VARCHAR'} keeps the words; do that when NO is Norway")
     if r["plain"] == "the same":
         return 0
     return 1 if r["tried"] in ("the same", None) else 2

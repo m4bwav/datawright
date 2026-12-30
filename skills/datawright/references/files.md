@@ -85,13 +85,14 @@ What went wrong without a word, on DuckDB 2.0.1:
 - The first row is taken for data when its names are years, or when every column is text.
 - Types come from the first 20,480 rows. `00501` after them becomes 501, and `none` after them stops the load.
 - `01/02/2026` is read day first when no value has a part over 12. Three public files with one US date a month came out as days in January. `duck` keeps such a column as text until you know; then give `dateformat`.
+- A column with nothing but Yes and No, or T and F, becomes true and false: 5 of 48 public files. That goes wrong when `NO` is Norway, so `duck` names those columns; it does not count them as changed.
 - `0x1F` becomes 31, and part numbers such as `12E4` become 120000 when the whole column looks like that. DuckDB 1.5.6, the newest for Python 3.10, also rounds whole numbers of 20 digits; the 76 files below that need options gave the same results on it.
 
 Do not take the way out that the error message offers. `ignore_errors=true` lost rows in 49 of 56 public files that DuckDB had refused, half of them more than a quarter of their rows. Nearly all of those files were only not UTF-8: `encoding='CP1252'` reads them whole. `latin-1` fails on curly quotes and dashes. If you do need to skip bad rows, `store_rejects=true` keeps them in the table `reject_errors`: count them.
 
 Measured on 530 different CSV files from the open data portals of California, Virginia, the UK and Canada: 454 read right without options, 62 refused, 14 changed without an error. The printed call was proven for 74 of those 76; both others have broken quotes. The last 86 files were fetched after the code was final: 78, 6 and 2, all 8 proven.
 
-Limits: broken quotes (`"5" pipe"`) are read in more than one way, so there only quote marks and spaces may differ. Values that DuckDB changes to the same number or date (1.50 to 1.5) do not count as a change. A title row as wide as the table is taken for the header.
+Limits: broken quotes (`"5" pipe"`) are read in more than one way, so there only quote marks and spaces may differ. Values that DuckDB changes to the same number or date (1.50 to 1.5) do not count as a change. A title row as wide as the table is taken for the header. A single column of names such as `Smith, John` without quotes looks like a title over two columns; the reason for `skip=1` shows that line, so read it.
 
 Several files in one `read_csv(['a.csv', 'b.csv'])` are joined by column name, whatever the order. A column that only a later file has is dropped without a word; `union_by_name=true` keeps it. Run `duck` on each file first, then write the types out with `columns={...}` for a load that repeats.
 
