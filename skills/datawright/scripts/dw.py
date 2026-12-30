@@ -5913,36 +5913,37 @@ def total_rows(rows: list, values: list | None = None, by: list | None = None) -
     so and the others add up to it within 3%), unproved (only its name says so)."""
     # harvestwright: book avoiding-data-pitfalls-ben-jones tier - 2026-12-30 (ch. 4 has the pitfall, seen on charts; the method is ours, R-20261230-4)
     cols = list(dict.fromkeys(c for r in rows[:1000] for c in r if c is not None))
-    if values is None:
-        values = []
-        for c in cols:
-            ns = [num(r.get(c)) for r in rows if not is_null(r.get(c))]
-            real = [n for n in ns if n is not None and math.isfinite(n)]
-            if real and len(real) >= 0.9 * len(ns) and not NO_AMOUNT.search(c) and c not in (by or []) and not all(n == int(n) and 1800 <= n <= 2100 for n in real):
-                values.append(c)
-        values = values[:6]
-    key, text = table_key(rows, by or [c for c in cols if c not in values])
+    amounts, mixed = [], []
+    for c in cols:
+        xs = [r.get(c) for r in rows if not is_null(r.get(c))]
+        real = [n for n in map(num, xs) if n is not None and math.isfinite(n)]
+        if c in (by or []) or NO_AMOUNT.search(c) or 2 * len(real) <= len(xs) or all(n == int(n) and 1800 <= n <= 2100 for n in real):
+            continue
+        if not any(num(x) is None and TOTAL_NAME.match(str(x)) for x in xs):  # ages 0, 1, 2 ... Total are levels
+            (amounts if len(real) >= 0.9 * len(xs) else mixed).append(c)
+    values = values or amounts[:6]
+    key, text = table_key(rows, by or [c for c in cols if c not in amounts + mixed + values])
     data = [[v if (v := num(r.get(c))) is not None and math.isfinite(v) else None for c in values] for r in rows]
     unit = [written_in([d[m] for d in data if d[m] is not None]) for m in range(len(values))]
     slack = lambda n, m: unit[m] * math.sqrt(n) * 0.75  # what rounding n numbers can leave between a total and its parts
-    out = []
-    for c in key:
-        own, slices = text[c], {}
-        for o, level, d in zip(zip(*(text[k] for k in key if k != c)) if len(key) > 1 else itertools.repeat(()), own, data):
+
+    def scan(own, others, amounts) -> tuple:
+        slices = {}
+        for o, level, d in zip(others, own, amounts):
             for m, v in enumerate(d):
                 if v is not None:
                     g = slices.setdefault((o, m), {})
                     g[level] = g.get(level, 0.0) + v
         order, slices, found = {l: i for i, l in enumerate(dict.fromkeys(own))}, [(m, g) for (_, m), g in slices.items() if len(g) > 2], {}
         if not slices:
-            continue
+            return found, order, slices
         full = max(len(g) for _, g in slices)
 
-        def fits(v, parts, m):  # None: these numbers say nothing
+        def fits(v, parts, m, only=False):  # None: these numbers say nothing
             p = [x for x in parts if x]
-            if len(parts) == 1 and p:  # a code with one code under it: the same thing twice
+            if only and p:  # a code with one code under it: the same thing twice
                 return abs(p[0] - v) <= 1e-9 * abs(v) if abs(v) >= 20 * unit[m] else None
-            if len(p) < 2 or abs(v) < 20 * slack(len(p), m) or max(map(abs, p)) >= abs(v):
+            if len(set(p)) < 2 or abs(v) < 20 * slack(len(p), m) or max(map(abs, p)) >= abs(v):
                 return None
             return abs(sum(p) - v) <= max(slack(len(p), m), 1e-9 * abs(v))
 
@@ -5962,7 +5963,7 @@ def total_rows(rows: list, values: list | None = None, by: list | None = None) -
             for m, g in slices:
                 if g.get(level):
                     p = [g[k] for k in parts if k in g]
-                    yield fits(g[level], p, m), g[level], max(1, len(p)), m, len(p) == len(parts)
+                    yield fits(g[level], p, m, len(parts) == 1), g[level], max(1, len(p)), m, len(p) == len(parts)
 
         for _ in range(8):  # what is found leaves the sums, and the next look may find the total above it
             new = {}
@@ -5975,7 +5976,9 @@ def total_rows(rows: list, values: list | None = None, by: list | None = None) -
                 l = next(l for l, v in h.items() if abs(v) == first)
                 if second < first and first >= 20 * slack(len(h) - 1, m):
                     rest = sum(h.values()) - h[l]
-                    for k in tally:
+                    for k in (1, 2, 3) if second < 0.999 * first else (1,):
+                        if len(h) - 1 < 2 * k:
+                            continue
                         tally[k].setdefault(l, []).append((abs(rest - k * h[l]) <= max(k * slack(len(h) - 1, m), 1e-9 * first), first, len(h) - 1, m, len(g) == full))
             for k, t in tally.items():
                 new = new or {l: ("whole", "all the others" if k == 1 else f"the others, which hold it {k} times over", j) for l, tests in t.items() if (j := judge(tests))}
@@ -6008,6 +6011,12 @@ def total_rows(rows: list, values: list | None = None, by: list | None = None) -
             found.update(new)
             if not new or len(found) > 0.7 * len(order):
                 break
+        return found, order, slices
+
+    out, seen_rows = [], set()
+    for c in key:
+        found, order, slices = scan(text[c], zip(*(text[k] for k in key if k != c)) if len(key) > 1 else itertools.repeat(()), data)
+        seen_rows |= {i for i, l in enumerate(text[c]) if l in found}
         out += [{"column": c, "level": l, "kind": kind, "of": of, "held": j[0], "compared": j[1], "values": j[2]} for l, (kind, of, j) in found.items()]
         for l in order:
             if l and l not in found and TOTAL_NAME.match(l):
@@ -6021,6 +6030,10 @@ def total_rows(rows: list, values: list | None = None, by: list | None = None) -
                     ratio, n, _ = (ok or near)[0]
                     out.append({"column": c, "level": l, "kind": "named" if ok else "unproved", "of": f"named like one, and the others add up to {ratio:.1%} of it", "held": 0, "compared": n,
                                 "values": [x[2] for x in ok or near]})
+    left = [i for i in range(len(rows)) if i not in seen_rows]
+    if len(key) > 1 and 2 < len(left) <= 3000:  # a total row of its own, as at the foot of a pivot table: each row is a level
+        found, *_ = scan([f"{' '.join(dict.fromkeys(text[k][i] for k in key if text[k][i]))} (row {i + 1})" for i in left], itertools.repeat(()), [data[i] for i in left])
+        out += [{"column": "(row)", "level": l, "kind": kind, "of": of, "held": j[0], "compared": j[1], "values": j[2]} for l, (kind, of, j) in found.items()]
     return {"values": values, "key": key, "found": out}
 
 
@@ -6030,10 +6043,13 @@ def without_totals(rows: list, found: list, value: str) -> tuple[float, float]:
     for f in found:
         if value in f["values"] and f["kind"] != "unproved":
             (whole if f["kind"] in ("whole", "named") else drop).setdefault(f["column"], []).append(f["level"])
-    for r in rows:
+    own = {int(re.search(r"\(row (\d+)\)$", l)[1]) for ls in (whole.pop("(row)", []), drop.pop("(row)", [])) for l in ls}
+    for i, r in enumerate(rows, 1):
         v = num(r.get(value))
         if v is not None and math.isfinite(v):
             all_ += v
+            if i in own:
+                continue
             at = lambda c: "" if is_null(r.get(c)) else str(r[c]).strip()
             if all(at(c) == ls[0] for c, ls in whole.items()) and not any(at(c) in ls for c, ls in drop.items() if c not in whole):
                 once += v

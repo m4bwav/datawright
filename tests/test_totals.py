@@ -135,6 +135,30 @@ class Totals(unittest.TestCase):
         rows.append({"school": "Woodshire", **{c: sum(r[c] for r in rows) for c in ("boys", "girls", "staff")}})
         self.assertEqual(self.found(rows), {("school", "Woodshire"): "whole"})
 
+    def test_foot_of_a_pivot_table_whose_label_stands_in_another_column(self):
+        rnd = random.Random(5)
+        rows = [{"region": g, "county": c, **{k: rnd.randrange(100, 900) for k in ("hives", "visits", "ill")}} for g, c in zip(["North", "", "", "South", ""], "ABCAD")]
+        rows.append({"region": "Everything", "county": "", **{k: sum(r[k] for r in rows) for k in ("hives", "visits", "ill")}})
+        f = dw.total_rows(rows)["found"]
+        self.assertEqual([(x["column"], x["level"], x["kind"]) for x in f], [("(row)", "Everything (row 6)", "whole")])
+        s, once = dw.without_totals(rows, f, "hives")
+        self.assertAlmostEqual(s / once, 2)
+
+    def test_ages_and_their_total_are_levels(self):
+        rows = [{"year": y, "age": a, "n": n} for (y, a), n in zip(product([1, 2, 3], range(30)), random.Random(4).sample(range(100, 9000), 90))]
+        rows += [{"year": y, "age": "Total", "n": sum(r["n"] for r in rows if r["year"] == y)} for y in (1, 2, 3)]
+        self.assertEqual(self.found(rows), {("age", "Total"): "whole"})
+
+    def test_one_salary_that_is_twice_another(self):
+        rows = [{"post": p, "low": a, "high": b} for p, a, b in (("A", 118000, 122000), ("B", 59000, 61000), ("C", 59000, 61000), ("D", 40100, 47500), ("E", 33000, 39100))]
+        self.assertEqual(self.found(rows), {})
+
+    def test_more_than_six_amounts(self):
+        rnd = random.Random(8)
+        rows = [{"school": s, **{f"grade {g}": rnd.randrange(20, 90) for g in range(9)}} for s in "ABCDEFGH"]
+        r = dw.total_rows(rows)
+        self.assertEqual((len(r["values"]), r["key"]), (6, ["school"]))
+
     def test_rates_beside_the_counts_do_not_hide_it(self):
         rows = [{**r, "rate": round(r["n"] / 7919, 4) if r["town"] != "Woodshire" else 0.31} for r in add(cells(YEARS, TOWNS, SEX), "town", "Woodshire")]
         f = dw.total_rows(rows)["found"]
