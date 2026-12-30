@@ -27,6 +27,8 @@ claude plugin marketplace add m4bwav/datawright
 claude plugin install datawright@datawright
 ```
 
+Google Antigravity: `agy plugin install https://github.com/m4bwav/datawright`.
+
 The script needs [Python 3.10 or later](https://github.com/m4bwav/datawright/wiki/Install-Python) and nothing else. Other agents (Copilot, Codex, Cursor, Gemini CLI) can read `skills/datawright/SKILL.md` and run the script directly.
 
 ### As a Python package
