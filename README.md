@@ -52,6 +52,7 @@ python skills/datawright/scripts/dw.py versions add history.db pulls/items-*.csv
 python skills/datawright/scripts/dw.py versions join history.db sales.csv --key id --date sold --out joined.csv
 python skills/datawright/scripts/dw.py dedupe data.csv --key date,location [--keep first|last|merge] --out clean.csv
 python skills/datawright/scripts/dw.py normalize data.csv --cols location --out clean.csv --map-out map.csv [--map map.csv]
+python skills/datawright/scripts/dw.py duck export.csv [--header yes|no] [--json]
 python skills/datawright/scripts/dw.py near suppliers.csv --cols name[,address] [--min 0.6] --out pairs.csv
 python skills/datawright/scripts/dw.py groups sales.csv --group zone --value ratio [--min-rows 30] [--fdr 0.10]
 python skills/datawright/scripts/dw.py level sales.csv --value ppsf --levels city,area,block [--key home] [--relative]

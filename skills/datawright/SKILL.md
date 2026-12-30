@@ -2,7 +2,7 @@
 name: datawright
 description: "Data engineering and data science on one machine: diff snapshots by key, process only new or changed rows, upsert, dedupe, profile or schema-check a CSV or JSON file, find rows about a topic, pick DuckDB or sqlite over Spark. Load it before hand-writing any of this, or splits, bins, drift, calibration or survival code: dw.py has them. Use on 'what changed since last pull', 'index all my run folders', 'diff old.csv and new.csv by id', 'which rows are about X', 'profile this CSV', 'remove duplicate rows', 'fix inconsistent categories', 'can I trust this column', 'build a small pipeline', 'fit a regression to these values or scores', 'find underpriced items', 'are assessments fair or regressive', 'prediction interval for a price', 'price index from repeat sales', 'is location left in the residuals', 'unsmooth appraisal returns', 'days on market', 'churn survival curve', 'default probability from a credit spread', 'why is last month low', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
 metadata:
-  version: "0.33.0"
+  version: "0.34.0"
 ---
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
@@ -47,6 +47,7 @@ Read [evergreen.json](evergreen.json). If `contradiction` is set or today is on 
 | fold spellings that differ by case or spaces | `normalize FILE --cols a,b` |
 | list names that may be one thing spelled differently | `near FILE --cols name` |
 | find facts that contradict each other (one customer, two cities) | `fd FILE --given a --determines c` |
+| load a CSV file into DuckDB without losing rows or text | `duck FILE` |
 
 ## Compare, join and store pulls ([references/snapshots.md](references/snapshots.md))
 
@@ -109,7 +110,7 @@ What papers found on price models: [references/paper-notes.md](references/paper-
 
 ## Light tools first
 
-For one machine and data that fits on its disk, use, in order of weight: CSV or JSON with `dw.py`; sqlite; DuckDB (SQL over CSV, Parquet, JSON in place); polars (dataframes, lazy queries); delta-rs (`deltalake` package: versioned tables with merge and time travel, no JVM). Spark, Kubernetes or a warehouse only when data or concurrency outgrow one machine; say why if you pick one. Current versions are in [RESEARCH.md](RESEARCH.md); check them before pinning.
+For one machine and data that fits on its disk, use, in order of weight: CSV or JSON with `dw.py`; sqlite; DuckDB (SQL over CSV, Parquet, JSON in place; `duck` first for a CSV); polars (dataframes, lazy queries); delta-rs (`deltalake` package: versioned tables with merge and time travel, no JVM). Spark, Kubernetes or a warehouse only when data or concurrency outgrow one machine; say why if you pick one. Current versions are in [RESEARCH.md](RESEARCH.md); check them before pinning.
 
 ## Report
 

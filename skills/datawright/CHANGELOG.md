@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261230-1 · 2026-12-30 · duck: the read_csv call that loses nothing (0.34.0)
+because: R-20261230-1
+files: scripts/dw.py (csv_layout, csv_rows, duck_options, duck_try, duck, cmd_duck), SKILL.md (Look at a file, Light tools first), references/files.md (duck), references/snapshots.md, README.md, tests/test_duck.py, the tests workflow (installs duckdb)
+The skill sent CSV files to DuckDB with a bare `read_csv_auto`. On 530 public files that call was refused 62 times and gave other rows, columns or dates 14 times without an error. `duck` works out the options from the whole file and proves the call against Python's csv module.
+
 ### C-20261229-1 · 2026-12-29 · versions: which value held on a date, from dated pulls (0.33.0)
 because: R-20261229-1
 files: scripts/dw.py (versions_add, versions_check, versions_at, versions_join, norm_key, cmd_versions), SKILL.md (Compare, join and store pulls), references/snapshots.md (versions, join), README.md, tests/test_versions.py

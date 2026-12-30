@@ -2,7 +2,7 @@
 
 What a file holds, whether it keeps its promises, and two repairs with a stated policy. `DW` is `python "<the skill's folder>/scripts/dw.py"`; `DW about NAME` prints one section of this page.
 
-Contents: [profile](#profile) · [check](#check) · [schema-diff](#schema-diff) · [series](#series) · [late](#late) · [dedupe](#dedupe) · [normalize](#normalize) · [near](#near) · [fd](#fd)
+Contents: [profile](#profile) · [check](#check) · [schema-diff](#schema-diff) · [series](#series) · [late](#late) · [dedupe](#dedupe) · [normalize](#normalize) · [near](#near) · [fd](#fd) · [duck](#duck)
 
 ## profile
 
@@ -73,3 +73,26 @@ Facts stored once per row in a flat export (a product name on every order line, 
 `DW fd FILE --scan` lists single-column dependencies that hold with repeated keys: on a few hundred rows some are coincidence, so read them as candidates and confirm each with `--given/--determines` on a larger file.
 
 History tables (type 2) are not checked yet: one open row per key and no overlapping valid-from/valid-to periods are the rules.
+
+## duck
+
+DuckDB guesses the delimiter, the header and the types of a CSV file, and a wrong guess often gives no error. `DW duck FILE` reads the whole file with Python's csv module, prints the `read_csv` call it needs with the reason for each option, and, when the `duckdb` package is there, runs that call and compares every row and value. Exit 0: DuckDB needs no options. 1: use the printed call. 2: no call was proven (the line says which value or row differs), or the file cannot be read. `--header yes|no` overrules its reading of the first row.
+
+What went wrong without a word, on DuckDB 2.0.1:
+
+- Rows with more or fewer fields than the header: a file of three rows came back as one, and the header was gone. One long row among 52 turned the whole file into a single column.
+- Rows that begin with `#` are dropped as comments.
+- The first row is taken for data when its names are years, or when every column is text.
+- Types come from the first 20,480 rows. `00501` after them becomes 501, and `none` after them stops the load.
+- `01/02/2026` is read day first when no value has a part over 12. Three public files with one US date a month came out as days in January. `duck` keeps such a column as text until you know; then give `dateformat`.
+- `0x1F` becomes 31, and part numbers such as `12E4` become 120000 when the whole column looks like that.
+
+Do not take the way out that the error message offers. `ignore_errors=true` lost rows in 49 of 56 public files that DuckDB had refused, half of them more than a quarter of their rows. Nearly all of those files were only not UTF-8: `encoding='CP1252'` reads them whole. `latin-1` fails on curly quotes and dashes. If you do need to skip bad rows, `store_rejects=true` keeps them in the table `reject_errors`: count them.
+
+Measured on 530 different CSV files from the open data portals of California, Virginia, the UK and Canada: 454 read right without options, 62 refused, 14 changed without an error. The printed call was proven for 74 of those 76; both others have broken quotes. The last 86 files were fetched after the code was final: 78, 6 and 2, all 8 proven.
+
+Limits: broken quotes (`"5" pipe"`) are read in more than one way, so there only quote marks and spaces may differ. Values that DuckDB changes to the same number or date (1.50 to 1.5) do not count as a change. A title row as wide as the table is taken for the header.
+
+Several files in one `read_csv(['a.csv', 'b.csv'])` are joined by column name, whatever the order. A column that only a later file has is dropped without a word; `union_by_name=true` keeps it. Run `duck` on each file first, then write the types out with `columns={...}` for a load that repeats.
+
+For a sample use `USING SAMPLE 10 PERCENT (bernoulli)`: the plain form picks whole blocks and gave 0 of 3,000 rows in 8 of 8 tries.
