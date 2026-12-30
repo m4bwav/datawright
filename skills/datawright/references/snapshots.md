@@ -16,7 +16,7 @@ When a source is pulled repeatedly (a county export, an API dump, a scrape):
 
 ## cut-short
 
-A pull that broke off reads like a mass deletion. `diff`, `index runs`, `versions add` and `upsert --delete` share one rule, and it looks at where the missing rows sit, because that tells more than how many there are. Deleted rows lie scattered over the file. A pull that broke off lacks its end, and a lost page is a block of neighbours. The rule speaks when at least 5 rows, 19 of 20 in that stretch, are gone at one end; when 10 or more neighbours are gone and they are half of all that is missing; when more than 20% of the keys are gone; when the file has no rows; or when its last line stops before the last field.
+A pull that broke off reads like a mass deletion. `diff`, `index runs`, `versions add` and `upsert --delete` share one rule, and it looks at where the missing rows sit, because that tells more than how many there are. Deleted rows lie scattered over the file. A pull that broke off lacks its end, and a lost page is a block of neighbours. The rule speaks when at least 5 rows, 19 of 20 in that stretch, are gone at one end, and they are a twentieth of all that is missing; when 10 or more neighbours are gone and they are half of all that is missing; when more than 20% of the keys are gone; when the file has no rows; or when its last line stops before the last field.
 
 - `diff` prints `cut short?` with the reason (`short` in the JSON). The exit code stays as it was.
 - `versions add` and `upsert --delete` refuse the file and write nothing. `--max-drop 1` turns the check off, once you have looked.
@@ -24,9 +24,13 @@ A pull that broke off reads like a mass deletion. `diff`, `index runs`, `version
 
 A list that shows only its newest rows (the last 30 days, the top 500) loses its old end at every pull and is marked too. Rightly so: those rows were not deleted either. Do not use `--delete` on it.
 
-MEASURED
+Measured on neighbouring versions of 13 public registers out of their git histories (250 to 86,000 rows). Three of them were fetched after the rule was final: on their 163 whole pairs it spoke twice, both times about a whole group that really went (one firm's bike systems, the districts of Prague). It noticed all 157 copies cut by 5%, and 156 of 163 that lacked a page in the middle; a limit of 20% of the keys noticed none of either. On the ten others: 1 of 548 whole pairs, and 548 of 548 and 545 of 548 cut ones. Two of the 13 registers did publish a file with a header and no rows, on one day each. `diff` on 86,000 rows takes 5.5 seconds, 4.9 before.
 
-Not seen: a cut of fewer than 5 rows, a cut in a source that gives its rows in another order each time, and in a table fed by many pulls a small cut inside a run of equal dates. The first pull has nothing to be held against: ask whether its row count is a round number (1,000, 5,000), the usual limit of an API.
+Between pulls that lie years apart the 20% limit speaks often, and rightly asks: over half of a stock list was gone within six years.
+
+`diff` on two files sees more than `upsert --delete` and `versions add`, whose table stands in the order of arrival. They look again in the order of each column by which the new file is sorted; a list sorted by none (bike systems, grouped by country) showed only 11 of 38 files cut by 5%. For such a list run `diff` on the two files first.
+
+Not seen either: a cut of fewer than 5 rows, a cut in a source that gives its rows in another order each time, and in a table fed by many pulls a small cut inside a run of equal dates. The first pull has nothing to be held against: ask whether its row count is a round number (1,000, 5,000), the usual limit of an API.
 
 ## The same thing from several sources
 

@@ -444,7 +444,7 @@ def cut_short(old: dict, new: dict, limit: float = 0.2) -> str:
     for by, keys in orders:
         for end, line in (("last", reversed(keys)), ("first", keys)):
             n, i = _missing_end([k in gone for k in line])
-            if n:
+            if n and n >= 0.05 * len(gone):                                    # 38 codes renamed at the end of the alphabet, with 6,300 gone elsewhere: no cut
                 return f"{says}, among them {f'{n:,} of ' if n < i else ''}the {end} {i:,}{by}"
     for by, keys in orders:
         n = _missing_block([k in gone for k in keys])

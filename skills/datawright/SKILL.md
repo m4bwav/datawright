@@ -56,7 +56,7 @@ Read [evergreen.json](evergreen.json). If `contradiction` is set or today is on 
 | see what changed since the last pull | `diff OLD NEW --key COL` |
 | know what a join does to the row count | `join LEFT RIGHT --key COL` |
 | find the source whose numbers are in another unit | `peers FILE --by a,b --source COL --value COL` |
-| insert or update rows in sqlite; `--delete` when the file is the whole table | `upsert FILE DB --table T --key COL` |
+| insert or update rows in sqlite, and delete when the file is the whole table | `upsert FILE DB --table T --key COL` |
 | keep every version of a row, and see what held on a date | `versions add DB PULL... --table T --key COL`, then `versions at`, `versions join`, `versions check` |
 | ask questions across many dated runs | `index build DB --root RUNS --key COL`, then `index new`, `history`, `seen` |
 | find the rows about a topic | `find FILE --text title,body "a sentence the row might hold"` |
