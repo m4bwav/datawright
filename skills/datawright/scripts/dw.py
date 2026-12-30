@@ -221,6 +221,13 @@
       Exit 0 = no change shown, 1 = a change, or too little history to tell,
       2 = usage or input error.
 
+  dw.py duck FILE [--header auto|yes|no] [--json]
+      The read_csv(...) call with which DuckDB reads this CSV file whole, each
+      option with its reason, tried in DuckDB beside Python's csv module: rows,
+      names and every value. Without the duckdb package it prints the options
+      and the row count to compare. Exit 0 = DuckDB needs no options,
+      1 = use the call, 2 = input error, or no call reads the file as it stands.
+
   dw.py about [NAME ...]
       Print the notes of a command: how to read its output, what it cannot
       see and what it was measured on. NAME may also be any section of the
@@ -243,6 +250,7 @@ import csv
 from datetime import date, datetime, timedelta, timezone
 import difflib
 import functools
+import gzip
 import hashlib
 import io
 import itertools
@@ -783,6 +791,254 @@ def cmd_upsert(a) -> int:
         if r["added_columns"]:
             print("  added columns: " + ", ".join(r["added_columns"]))
     return 0
+
+
+# harvestwright: Needham, Hunger and Simons, DuckDB in Action, ch. 5.2; Aubury and Letcher, Getting Started with DuckDB, ch. 2 - 2026-12-30
+SNIFF = 20480  # DuckDB guesses the types of a CSV file from this many rows
+CODE = re.compile(r"[+-]?0\d+|\d+[eE]\d+|0[xX][0-9a-fA-F]+")  # text that a number type would change: 00501, 12E4, 0x1F
+GUESS = "no value says which part is the day, so DuckDB guesses (a plain date day first)"
+SLASHED = re.compile(r"\s*(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?=[\sT]|$)")
+
+
+def _open_csv(path: str, encoding: str):
+    return (gzip.open if str(path).lower().endswith(".gz") else open)(path, "rt", encoding=encoding, newline="")
+
+
+def _csv_encoding(path: str) -> str:
+    """Decodes the whole file: DuckDB refuses it over one late byte."""
+    with (gzip.open if str(path).lower().endswith(".gz") else open)(path, "rb") as f:
+        if f.read(2) in (b"\xff\xfe", b"\xfe\xff"):
+            return "utf-16"
+    for name in ("utf-8-sig", "cp1252"):
+        try:
+            with _open_csv(path, name) as f:
+                while f.read(1 << 20):
+                    pass
+            return name
+        except UnicodeDecodeError:
+            pass
+    return "latin-1"  # takes every byte
+
+
+def _is_float(v: str) -> bool:
+    try:
+        return math.isfinite(float(v.replace(",", "")))
+    except ValueError:
+        return False
+
+
+def csv_layout(path: str, header: str = "auto") -> dict:
+    """Encoding, delimiter, the lines above the table, and its names, judged on the first 2,000 rows."""
+    encoding, best = _csv_encoding(path), None
+    for delim in ",;\t|":
+        with _open_csv(path, encoding) as f:
+            r = csv.reader(f, delimiter=delim)
+            rows = [(r.line_num, row) for row in itertools.islice(r, 2000)]
+        widths = Counter(len(row) for _, row in rows if row)
+        if not widths:
+            raise ValueError(f"{path} is empty")
+        width, n = max(widths.items(), key=lambda w: (w[1], w[0]))
+        score = (width > 1, n / sum(widths.values()), width)
+        if best is None or score > best[0]:
+            best = (score, delim, width, rows)
+    _, delim, width, rows = best
+    top = next((i for i, (_, row) in enumerate(rows) if len(row) >= width and not (row[0].startswith("#") and i + 1 < len(rows))), 0)
+    first = rows[top][1]
+    body = [row for _, row in rows[top + 1:] if len(row) == len(first)]
+    numeric = [i for i, col in enumerate(zip(*body)) if (full := [v for v in col if v.strip()]) and all(map(_is_float, full))]
+    figures = [first[i].strip() for i in numeric if _is_float(first[i])]
+    years = len(set(figures)) == len(figures) and all(re.fullmatch(r"(1[89]|20|21)\d\d", v) for v in figures)
+    names = header == "yes" or header == "auto" and (not figures or years and len(figures) < len(first))
+    return {"encoding": encoding, "delim": delim, "header": names, "names": first, "skip": rows[top - 1][0] if top else 0, "above": [", ".join(row) for _, row in rows[:top] if row]}
+
+
+def csv_rows(path: str, layout: dict):
+    """The rows under the header as Python's csv module reads them, with their line numbers; empty lines are no rows."""
+    with _open_csv(path, layout["encoding"]) as f:
+        for _ in range(layout["skip"]):
+            f.readline()
+        r = csv.reader(f, delimiter=layout["delim"])
+        if layout["header"]:
+            next((row for row in r if row), None)
+        for row in r:
+            if row:
+                yield layout["skip"] + r.line_num, row
+
+
+def duck_options(path: str, layout: dict) -> tuple[list[tuple[str, str]], int, int]:
+    """What DuckDB has to be told about this file, each with its reason; then the rows and the width."""
+    names, n, width, odd, hashes = layout["names"], 0, len(layout["names"]), [], []
+    codes, dates, late = {}, {}, set()                                         # per column: the first value that a number would change; how its dates read
+    text, points = [False] * width, [False] * width
+    for line, row in csv_rows(path, layout):
+        n += 1
+        if len(row) != len(names):
+            odd.append((line, len(row)))
+            width = max(width, len(row))
+        if row[0].startswith("#"):
+            hashes.append(line)
+        for i, v in enumerate(row[:len(names)]):
+            s = v.strip()
+            if not s or text[i]:
+                continue
+            if i not in codes and CODE.fullmatch(s):
+                codes[i] = (s, line)
+            points[i] = points[i] or "." in s
+            d = SLASHED.match(s)
+            if d:
+                a, b = int(d[1]), int(d[2])
+                seen = dates.setdefault(i, [0, 0, 0, s])
+                seen[0] += a > 12
+                seen[1] += b > 12
+                seen[2] += 1
+            elif not _is_float(s) and not CODE.fullmatch(s):
+                text[i] = True                                                 # DuckDB keeps the column as text, if it sees this row
+                if n > SNIFF:
+                    late.add(i)
+    codes = {i: c for i, c in codes.items() if not text[i] and not (points[i] and "e" in c[0].lower() and "x" not in c[0].lower())}      # 1.5 and 2e3 are measurements
+    layout["codes"] = set(codes)
+    q = lambda s: "'" + str(s).replace("'", "''") + "'"
+    out = []
+    if layout["encoding"] != "utf-8-sig":
+        out.append((f"encoding={q({'cp1252': 'CP1252', 'utf-16': 'UTF-16'}.get(layout['encoding'], layout['encoding']))}", "the file is not UTF-8"))
+    out.append((f"delim={q(layout['delim'])}, header={str(layout['header']).lower()}", "as found in the file"))
+    if layout["skip"]:
+        out.append((f"skip={layout['skip']}", f"{layout['skip']} line(s) above the table" + (f", the last one {layout['above'][-1][:60]!r}" + ("; if that is the name of a single column, load the file without options" if len(layout["above"]) == 1 and layout["skip"] == 1 else "") if layout["above"] else "")))
+    if odd:
+        out.append(("null_padding=true", f"{len(odd):,} row(s) with more or fewer than {len(names)} fields, the first at line {odd[0][0]} with {odd[0][1]}"))
+    if hashes:
+        out.append(("comment=''", f"{len(hashes):,} row(s) begin with #, the first at line {hashes[0]}: DuckDB drops them as comments"))
+    if n > SNIFF:
+        out.append(("sample_size=-1", f"the types are guessed from the first {SNIFF:,} of {n:,} rows" + (f"; {', '.join(names[i] for i in sorted(late))} turns to text after them" if late else "")))
+    types = {names[i]: f"{v} at line {line} would lose its text" for i, (v, line) in codes.items()}
+    types |= {names[i]: f"{v} and the others: {GUESS}. Once you know, use dateformat='%m/%d/%Y' or '%d/%m/%Y'" for i, (day, month, _, v) in dates.items() if not text[i] and not (day or month)}
+    if types and layout["header"]:
+        out.append(("types={" + ", ".join(f"{q(c.strip())}: 'VARCHAR'" for c in types) + "}", "; ".join(f"{c}: {why}" for c, why in types.items())))
+    return out, n, width
+
+
+def duck_try(con, path: str, options: list[str], layout: dict, n: int, width: int) -> tuple[int, str]:
+    """Reads the file with DuckDB beside Python's csv module. 0: the same; 1: every row, but a value differs; 2: refused, or other rows or columns."""
+    call = f"SELECT * FROM read_csv({', '.join(['?'] + options)})"
+    layout["words"] = []
+    try:
+        cur = con.execute(call, [str(path)])
+        got = [str(d[1]) for d in cur.description]
+        names = [d[0] for d in cur.description]
+        if len(names) != width:
+            return 2, f"{len(names)} column(s), the file has {width}"
+        if layout["header"]:
+            for a, b in zip(layout["names"], names):
+                if a.strip() and a.strip().lower() != b.strip().lower() and not re.sub(r"_\d+$", "", b).strip().lower() == a.strip().lower():
+                    return 2, f"the column {a.strip()} is called {b}"
+        count, rows, first, words = 0, csv_rows(path, layout), None, {}
+        while chunk := cur.fetchmany(5000):
+            for row in chunk:
+                count += 1
+                line, want = next(rows, (None, None))
+                if want is None or first:
+                    continue
+                for i, (v, kind) in enumerate(zip(row, got)):
+                    w = want[i] if i < len(want) else ""
+                    if kind == "BOOLEAN" and i not in words and w.strip().lower() not in ("", "true", "false"):
+                        words[i] = (names[i], w.strip())
+                    if _cell_differs(w, v, kind, i in layout["codes"]):
+                        k = max(0, len(os.path.commonprefix([w, str(v)])) - 8)
+                        first = f"line {line}, {names[i]}: {w[k:k + 40]!r} became {str(v)[k:k + 40]!r}"
+                        break
+        layout["words"] = list(words.values())
+        return (2, f"{count:,} of {n:,} rows") if count != n else (1, first) if first else (0, "the same")
+    except Exception as e:                                                     # duckdb.Error, or a value Python cannot hold
+        said = [s.strip() for s in str(e).splitlines() if s.strip()]
+        return 2, "refused: " + " ".join(said[:1] + [s for s in said[1:4] if not s.startswith(("Possible", "Original"))])[:200]
+
+
+def _cell_differs(want: str, v, kind: str, code: bool) -> bool:
+    s = want.strip()
+    if v is None:
+        return bool(s)
+    if kind == "VARCHAR":
+        bare = lambda x: re.sub(r'["\s]+', " ", x).strip()                      # broken quotes and line ends: neither reader is the judge
+        return str(v) != want and bare(str(v)) != bare(want)
+    if kind in ("BIGINT", "INTEGER", "HUGEINT", "BIGNUM", "DOUBLE") or kind.startswith("DECIMAL"):
+        if code and CODE.fullmatch(s):
+            return True
+        try:
+            return float(s.replace(",", "")) != float(v) and not (float(v) != float(v) and s.lower().endswith("nan")) or kind == "DOUBLE" and s.lstrip("+-").isdigit() and int(s) != int(v)
+        except (ValueError, OverflowError):
+            return True
+    d = SLASHED.match(want)
+    if d and hasattr(v, "month") and max(int(d[1]), int(d[2])) > 12:
+        return v.month != min(int(d[1]), int(d[2]))
+    return False
+
+
+def duck(path: str, header: str = "auto") -> dict:
+    layout = csv_layout(path, header)
+    options, n, width = duck_options(path, layout)
+    res = {"file": str(path), "rows": n, "columns": width, "encoding": layout["encoding"], "options": [o for o, _ in options], "why": [w for _, w in options], "version": None, "plain": None, "tried": None, "words": []}
+    try:
+        import duckdb  # only to prove the call
+    except ImportError:
+        duckdb = None
+    if duckdb:
+        res["version"] = duckdb.__version__
+        con = duckdb.connect()
+        try:
+            res["plain"] = duck_try(con, path, [], layout, n, width)[1]
+            words = layout.get("words", [])
+            if res["plain"] == "the same" and any(GUESS in w for w in res["why"]):
+                res["plain"] = GUESS
+            have, why, best = res["options"], res["why"], None
+            loose, quotes, pad, text, one = "strict_mode=false", "quote='\"', escape='\"'", "null_padding=true", "all_varchar=true", "parallel=false"
+            calls = [have + [e for e in extra if e not in have] for extra in (
+                [], [loose], [quotes], [loose, quotes], [pad], [pad, one], [loose, pad], [loose, quotes, pad, one], [text], [text, loose], [text, loose, quotes], [text, loose, quotes, pad, one])]
+            names, spelled = layout["names"] if layout["header"] else [], []
+            for i in range(width):                                             # the last way out: nothing left to guess, and every column as text
+                name = names[i].strip() if i < len(names) and names[i].strip() else f"column{i}"
+                spelled.append(name if name.lower() not in map(str.lower, spelled) else f"{name}_{i}")
+            spelled = [o for o in have if not o.startswith(("types=", "sample_size=", pad))] + ["auto_detect=false", quotes, "columns={" + ", ".join("'" + s.replace("'", "''") + "': 'VARCHAR'" for s in spelled) + "}", pad, one]
+            for call in calls + [spelled, spelled + [loose]]:
+                level, said = duck_try(con, path, call, layout, n, width)
+                if best is None or level < best[0]:
+                    best, best_words = (level, said, call), layout.get("words", [])
+                if not level:
+                    break
+            res["tried"], res["options"] = best[1:]
+            res["words"] = words if res["plain"] == "the same" else best_words
+            reason = {**dict(zip(have, why)), loose: "quotes inside a field, or line ends of two kinds", pad: "rows with fewer fields than the others", one: "short rows and line breaks inside quotes cannot be read in parallel"}
+            res["why"] = [reason.get(o, "without it DuckDB does not read the file as it stands") for o in res["options"]]
+        finally:
+            con.close()
+    quoted = res["quoted"] = "'" + str(path).replace("'", "''") + "'"
+    res["call"] = f"read_csv({', '.join([quoted] + res['options'])})"
+    return res
+
+
+def cmd_duck(a) -> int:
+    if Path(a.file).suffix.lower() in (".json", ".jsonl", ".ndjson", ".parquet"):
+        raise ValueError("duck is for CSV files: JSON and Parquet carry their own types")
+    r = duck(a.file, a.header)
+    if a.json:
+        print(json.dumps(r, ensure_ascii=False, indent=2))
+    else:
+        print(f"{a.file}: {r['rows']:,} rows, {r['columns']} columns, {'UTF-8' if r['encoding'] == 'utf-8-sig' else r['encoding']} (Python's csv module)")
+        if r["plain"] == "the same":
+            print(f"DuckDB {r['version']} reads it the same without options: FROM {r['quoted']}")
+        else:
+            print(f"\nFROM {r['call']}\n")
+            for o, w in zip(r["options"], r["why"]):
+                print(f"  {o}\n      {w}")
+            if r["version"]:
+                print(f"\nDuckDB {r['version']} without options: {r['plain']}")
+                print("with this call: " + ("every row and value as in the file" if r["tried"] == "the same" else f"NOT PROVEN, {r['tried']}"))
+            else:
+                print(f"\nnot tried, this Python has no duckdb package: compare count(*) with {r['rows']:,}")
+        if r["words"]:
+            print("true/false now, words in the file: " + ", ".join(f"{name} ({word})" for name, word in r["words"]) + ". types={'NAME': 'VARCHAR'} keeps the words; do that when NO is Norway")
+    if r["plain"] == "the same":
+        return 0
+    return 1 if r["tried"] in ("the same", None) else 2
 
 
 FAR = "9999-12-31"
@@ -5781,6 +6037,10 @@ def main(argv=None) -> int:
     p.add_argument("--min-rows", type=int, default=30, help="a column with fewer filled values is marked thin (default 30)")
     p.add_argument("--json", action="store_true", help="print the result as JSON")
     p.add_argument("--schema-out", help="write a draft schema JSON to this path")
+    dk = sub.add_parser("duck", help="the read_csv call with which DuckDB reads a CSV file whole, proved against Python's csv module")
+    dk.add_argument("file", help="CSV file, plain or .gz")
+    dk.add_argument("--header", choices=["auto", "yes", "no"], default="auto", help="whether the first row holds names (default auto)")
+    dk.add_argument("--json", action="store_true", help="print the result as JSON")
     k = sub.add_parser("check", help="validate a file against a saved schema")
     k.add_argument("file", help="CSV file, or JSON holding a list of objects")
     k.add_argument("--schema", required=True, help="rules to test, written by profile --schema-out and edited by hand")
@@ -6154,7 +6414,7 @@ def main(argv=None) -> int:
     global ENCODING
     ENCODING = a.encoding
     try:
-        return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check, "versions": cmd_versions,
+        return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check, "versions": cmd_versions, "duck": cmd_duck,
                 "schema-diff": cmd_schema_diff,
                 "groups": cmd_groups, "level": cmd_level, "join": cmd_join, "compare": cmd_compare,
                 "series": cmd_series, "late": cmd_late, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,

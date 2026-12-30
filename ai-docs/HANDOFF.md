@@ -1,5 +1,7 @@
 # Handoff: datawright
 
+State 2026-12-30: 0.34.0 adds `dw.py duck` (the read_csv call that a CSV file needs, proven row by row; R-20261230-1). The proof tests need the duckdb package, which CI installs; the script itself stays standard library only.
+
 State 2026-12-29: 0.33.0 adds `dw.py versions` (a history from dated pulls, and events joined to the version of their day; R-20261229-1). Owed: keys as text in the older commands too.
 
 State 2026-12-25: 0.32.0 adds `dw.py top` (how sure a place on a top list of estimates with a published error is; R-20261225-3). Not built: a mean that follows the size of the error, which helps lists of rare events only.

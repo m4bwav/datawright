@@ -75,7 +75,7 @@ The files stay the record; the database is a cache, kept out of git, and rebuilt
 
 For CSV or JSON run folders `DW index build DB --root RUNS --key COL [--glob "*.json"]` builds it (each subfolder is a run, named so it sorts in time), then `DW index new DB --since RUN`, `DW index history DB KEY`, `DW index seen DB KEY` answer the three questions; write your own loader only when a run is not a flat table of keyed rows.
 
-For one-off SQL over the files themselves, DuckDB reads CSV and JSON in place (`read_csv_auto`). Skip it when one diff answers the question once; `DW diff` and `DW upsert` cover that.
+For one-off SQL over the files themselves, DuckDB reads CSV and JSON in place; get the call for a CSV file from [`DW duck`](files.md#duck), because its guesses can lose rows. Skip it when one diff answers the question once; `DW diff` and `DW upsert` cover that.
 
 ## find
 
