@@ -31,7 +31,8 @@
       Fingerprints each row by key + chosen fields and reports
       new / dropped / changed / unchanged, plus per-field appeared / gone counts.
       --move: a numeric field only counts as changed when it moves by more
-      than this fraction (0.10 = 10 percent).
+      than this fraction (0.10 = 10 percent). "cut short?" in the output: the
+      dropped rows are missing as in a pull that broke off, not as deleted ones.
       Exit 0 = no changes, 1 = changes found, 2 = usage or input error.
 
   dw.py profile FILE [--min-rows 30] [--json]
@@ -61,13 +62,19 @@
       text), and suggest the version bump.
       Exit 0 = no major change, 1 = a major change, 2 = usage or input error.
 
-  dw.py upsert FILE DB --table T --key COL [--json]
   dw.py index build DB --root RUNS --key COL [--glob '*.csv'] | runs DB | new DB --since RUN | history DB KEY.. | seen DB KEY..
+      One sqlite file over many run folders. `runs` marks a run that lacks
+      rows as if it was cut short, held against the last whole one.
+
+  dw.py upsert FILE DB --table T --key COL [--delete] [--max-drop 0.2] [--json]
       Insert or update FILE's rows into a sqlite table by key. Creates the
       table (TEXT columns, unique key) and adds new columns as they appear.
       Rows whose values did not change are left alone, so a rerun of the
-      same file reports 0 inserted, 0 updated.
+      same file reports 0 inserted, 0 updated. --delete: FILE is the whole
+      table, so rows it lacks are removed. Refused, with nothing written, when
+      FILE looks cut short: rows gone at one end, or over --max-drop of them.
       Exit 0 = ok, 2 = usage or input error (duplicate or empty key).
+
   dw.py groups FILE --group COL --value COL [--min-rows 30] [--fdr 0.10]
               [--boot 1000] [--seed 0] [--json]
       Scan groups for ones whose median differs from the overall median.
@@ -375,6 +382,83 @@ def index(rows: list[dict], key: list[str], label: str) -> dict:
     return out
 
 
+# harvestwright: book data-engineering-design-patterns-recipes-for (Data Engineering Design Patterns, Konieczny, ch. 10; where the missing rows sit is our own test) - 2026-12-30
+def _order(rows: list[dict], col: str):
+    """A sort key for COL under which ROWS stand in order already, but for one neighbour in 50; None when they do not."""
+    vals = [r.get(col) for r in rows]
+    if any(is_null(v) for v in vals) or len(set(map(str, vals))) < 2:
+        return None
+    for how in (num, str, lambda v: str(v).casefold()):
+        got = [how(v) for v in vals]
+        if None in got:
+            continue
+        pairs = list(zip(got, got[1:]))
+        if min(sum(a > b for a, b in pairs), sum(a < b for a, b in pairs)) <= 0.02 * len(pairs):
+            return how
+    return None
+
+
+def _missing_end(gone: list[bool]) -> tuple[int, int]:
+    """(missing, length) of the stretch at the start of GONE where at least 19 of 20 rows are missing and the rest does not look so; (0, 0) without one."""
+    total, best, n = sum(gone), (6.9, 0, 0), 0                                 # e**6.9: a thousand times likelier than chance
+    for i, g in enumerate(gone, 1):
+        n += g
+        if not g or n < 5 or n < 0.95 * i:
+            continue
+        rest = min(max(total - n, 0.5) / max(len(gone) - i, 1), 0.95)          # the share gone elsewhere: what chance would take here too
+        score = n * math.log(0.95 / rest) + (i - n) * math.log(0.05 / (1 - rest))
+        best = max(best, (score, n, i))
+    return best[1:]
+
+
+def _missing_block(gone: list[bool]) -> int:
+    """Missing rows in the longest stretch anywhere in GONE of which at least 19 of 20 are missing."""
+    best = most = run = n = 0
+    for g in gone:
+        run, n = run + (1 if g else -19), n + g
+        if run <= 0:
+            run = n = 0
+        elif run > best:
+            best, most = run, n
+    return most
+
+
+def cut_short(old: dict, new: dict, limit: float = 0.2) -> str:
+    """Why the rows of OLD that NEW lacks were probably never deleted, or "". Both are {key: row}, in the order of their files.
+    Deleted rows lie scattered; a pull that was cut off, or that shows only the newest rows, lacks a whole stretch at one end,
+    and a lost page is a block of neighbours. Looked for in the order of OLD and in that of every column by which NEW is sorted."""
+    gone = {k for k in old if k not in new}
+    if not gone:
+        return ""
+    if not new:
+        return f"it holds no rows, there were {len(old):,}"
+    says = f"it lacks {len(gone):,} of {len(old):,} keys"
+    some, orders, tried = list(new.values()), [("", list(old))], dict.fromkeys(c for r in itertools.islice(new.values(), 1) for c in r if c is not None)
+    for c in tried:
+        how = _order(some, c)
+        if how and not any(is_null(r.get(c)) or how(r[c]) is None for r in old.values()):
+            orders.append((f" by {c}", sorted(old, key=lambda k: how(old[k][c]))))
+    for by, keys in orders:
+        for end, line in (("last", reversed(keys)), ("first", keys)):
+            n, i = _missing_end([k in gone for k in line])
+            if n:
+                return f"{says}, among them {f'{n:,} of ' if n < i else ''}the {end} {i:,}{by}"
+    for by, keys in orders:
+        n = _missing_block([k in gone for k in keys])
+        if n >= max(10, len(gone) / 2):
+            return f"{says}, {f'{n:,} of them' if n < len(gone) else 'all of them'} side by side{by}"
+    return says if len(gone) > max(5, limit * len(old)) else ""
+
+
+def cut_line(rows: list[dict]) -> str:
+    """The last line of a CSV file that stops before its last field, while no other line does; else ""."""
+    if len(rows) < 2 or any(v is None for r in rows[:-1] for v in r.values()):
+        return ""
+    last = [v for c, v in rows[-1].items() if c is not None]
+    have = sum(v is not None for v in last)
+    return f"its last line stops after {have} of {len(last)} fields" if have < len(last) and all(isinstance(v, str) for v in last[:have]) and not any(last[have:]) else ""
+
+
 def diff(old: list[dict], new: list[dict], key: list[str], fields: list[str] | None,
          move: float | None = None) -> dict:
     if fields is None:
@@ -412,6 +496,7 @@ def diff(old: list[dict], new: list[dict], key: list[str], fields: list[str] | N
         else:
             res["unchanged"] += 1
     res["dropped"] = [list(k) for k in o if k not in n]
+    res["short"] = "; ".join(filter(None, (cut_line(new), cut_short(o, n))))
     return res
 
 
@@ -725,7 +810,7 @@ def qi(name: str) -> str:
     return '"' + str(name).replace('"', '""') + '"'
 
 
-def upsert(rows: list[dict], db: str, table: str, key: list[str]) -> dict:
+def upsert(rows: list[dict], db: str, table: str, key: list[str], delete: bool = False, max_drop: float = 0.2) -> dict:
     cols = []
     for r in rows:
         cols += [c for c in r if c not in cols]
@@ -745,6 +830,7 @@ def upsert(rows: list[dict], db: str, table: str, key: list[str]) -> dict:
     con = sqlite3.connect(db)
     try:
         with con:
+            con.execute("BEGIN")
             have = [r[1] for r in con.execute(f"PRAGMA table_info({qi(table)})")]
             if not have:
                 defs = ", ".join(f"{qi(c)} TEXT" for c in cols)
@@ -758,6 +844,17 @@ def upsert(rows: list[dict], db: str, table: str, key: list[str]) -> dict:
                     have.append(c)
                     res["added_columns"].append(c)
             where = " AND ".join(f"{qi(k)} IS ?" for k in key)
+            if delete:                                                         # ROWS is all there is: what the table holds beyond it goes
+                old, new = {}, {tuple(str(r[c]) for c in key): r for r in rows}
+                for vals in con.execute(f"SELECT {', '.join(map(qi, have))} FROM {qi(table)} ORDER BY {_rowid(have)}"):
+                    row = dict(zip(have, vals))
+                    old[tuple(row[c] for c in key)] = row
+                why = "" if max_drop >= 1 else "; ".join(filter(None, (cut_line(rows), cut_short(old, new, max_drop))))
+                if why:
+                    raise ValueError(f"the file may not be a whole pull: {why}. Nothing was written. If they are really gone: --max-drop 1")
+                gone = [k for k in old if k not in new]
+                con.executemany(f"DELETE FROM {qi(table)} WHERE {where}", gone)
+                res["deleted"] = len(gone)
             for r in rows:
                 vals = {c: (None if r.get(c) is None else str(r[c])) for c in cols}
                 kv = [vals[k] for k in key]
@@ -781,13 +878,15 @@ def upsert(rows: list[dict], db: str, table: str, key: list[str]) -> dict:
 def cmd_upsert(a) -> int:
     key = [k.strip() for k in a.key.split(",") if k.strip()]
     try:
-        r = upsert(load(a.file), a.db, a.table, key)
+        if not 0 <= a.max_drop <= 1:
+            raise ValueError("--max-drop is a share from 0 to 1")
+        r = upsert(load(a.file), a.db, a.table, key, a.delete, a.max_drop)
     except sqlite3.Error as e:
         raise ValueError(f"sqlite: {e}")
     if a.json:
         print(json.dumps(r, indent=2))
     else:
-        print(f"{r['table']}: {r['rows']} rows -> inserted {r['inserted']}  updated {r['updated']}  unchanged {r['unchanged']}")
+        print(f"{r['table']}: {r['rows']} rows -> inserted {r['inserted']}  updated {r['updated']}  unchanged {r['unchanged']}" + (f"  deleted {r['deleted']}" if a.delete else ""))
         if r["added_columns"]:
             print("  added columns: " + ", ".join(r["added_columns"]))
     return 0
@@ -1158,8 +1257,9 @@ def versions_add(pulls: list, db: str, table: str, key: list[str], track: list[s
                 if done and on < max(done):
                     raise ValueError(f"{what} is older than the newest one loaded ({max(done)}); build the history again from all pulls: the files are the record")
                 lost = [k for k in now if k not in new]
-                if not partial and now and (len(lost) > max(5, max_drop * len(now)) or not new and max_drop < 1):
-                    raise ValueError(f"{what} lacks {len(lost)} of {len(now)} keys. Was it cut short? If they are really gone: --max-drop 1; if a pull holds only changes: --partial")
+                why = "" if partial or max_drop >= 1 or not now else "; ".join(filter(None, (cut_line(rows), cut_short({k: r for k, (_, r) in now.items()}, new, max_drop))))
+                if why:
+                    raise ValueError(f"{what}: {why}. Was it cut short? If they are really gone: --max-drop 1; if a pull holds only changes: --partial")
                 differ = [c for c in fields if c not in cols] + [c for c in cols if c not in fields]
                 if cols and rows and differ:
                     if not columns_changed:
@@ -1480,6 +1580,8 @@ def cmd_diff(a) -> int:
     else:
         print(f"old {r['old_rows']} rows, new {r['new_rows']} rows, key {','.join(key)}")
         print(f"new {len(r['new'])}  dropped {len(r['dropped'])}  changed {len(r['changed'])}  unchanged {r['unchanged']}")
+        if r["short"]:
+            print(f"cut short? NEW may not be a whole pull: {r['short']}. Do not take the dropped rows for deleted until you know")
         for f in r["fields"]:
             if r["appeared"][f] or r["gone"][f] or r["moved"][f]:
                 print(f"  {f}: appeared {r['appeared'][f]}  gone {r['gone'][f]}  changed {r['moved'][f]}")
@@ -5693,6 +5795,26 @@ def first_runs(db: str):
         con.close()
 
 
+def index_runs(db: str) -> list[dict]:
+    """The runs with their rows, each held against the last whole one: after a short run the next good one is no news.
+    A run that agrees with the short one before it is taken for whole: then the source itself got smaller."""
+    con = _index_con(db)
+    try:
+        out, whole, before = [], None, None
+        for run, files, n in con.execute("SELECT run, files, rows FROM runs ORDER BY run").fetchall():
+            rows = {k: json.loads(d) for k, d in con.execute("SELECT key, data FROM rows WHERE run = ? ORDER BY rowid", (run,))}
+            why = cut_short(whole[1], rows) if whole else ""
+            if why and before and rows and not cut_short(before, rows):
+                why = ""
+            out.append({"run": run, "files": files, "rows": n, "short": f"against {whole[0]}: {why}" if why else ""})
+            if not why:
+                whole = run, rows
+            before = rows if why else None
+    finally:
+        con.close()
+    return out
+
+
 def index_new(db: str, since: str) -> dict:
     """Keys in runs after SINCE (by run name) never seen in SINCE or any earlier run."""
     con = _index_con(db)
@@ -5734,13 +5856,9 @@ def cmd_index(a) -> int:
               f"{r['db']}: {r['runs']} runs, {r['rows']} rows" + (f"  ({r['skipped_no_key']} rows without a key skipped)" if r["skipped_no_key"] else ""))
         return 0
     if a.action == "runs":
-        con = _index_con(a.db)
-        try:
-            rs = con.execute("SELECT run, files, rows FROM runs ORDER BY run").fetchall()
-        finally:
-            con.close()
-        print(json.dumps([dict(zip(("run", "files", "rows"), r)) for r in rs], indent=2) if a.json else
-              "\n".join(f"{r[0]}  files {r[1]}  rows {r[2]}" for r in rs))
+        rs = index_runs(a.db)
+        print(json.dumps(rs, indent=2) if a.json else
+              "\n".join(f"{r['run']}  files {r['files']}  rows {r['rows']}" + (f"  cut short? {r['short']}" if r["short"] else "") for r in rs))
         return 0
     if a.action == "new":
         if not a.since:
@@ -6056,6 +6174,8 @@ def main(argv=None) -> int:
     u.add_argument("file", help="CSV file, or JSON holding a list of objects"); u.add_argument("db", help="sqlite file, made when it is missing")
     u.add_argument("--table", required=True, help="table to write to, made when it is missing")
     u.add_argument("--key", required=True, help="key column(s), comma separated")
+    u.add_argument("--delete", action="store_true", help="FILE is the whole table: remove the rows it lacks, unless it looks cut short")
+    u.add_argument("--max-drop", type=float, default=0.2, help="--delete: refuse a file that lacks more than this share of the keys (default 0.2; 1 = no check)")
     u.add_argument("--json", action="store_true", help="print the result as JSON")
     g = sub.add_parser("groups", help="scan groups for medians that differ, with FDR correction")
     g.add_argument("file", help="CSV file, or JSON holding a list of objects")
