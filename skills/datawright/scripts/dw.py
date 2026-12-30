@@ -389,12 +389,15 @@ def _order(rows: list[dict], col: str):
     if any(is_null(v) for v in vals) or len(set(map(str, vals))) < 2:
         return None
     for how in (num, str, lambda v: str(v).casefold()):
-        got = [how(v) for v in vals]
-        if None in got:
-            continue
-        pairs = list(zip(got, got[1:]))
-        if min(sum(a > b for a, b in pairs), sum(a < b for a, b in pairs)) <= 0.02 * len(pairs):
-            return how
+        before, up, down = how(vals[0]), 0, 0
+        for v in vals:
+            now = how(v)
+            if now is None or min(up, down) > 0.02 * (len(vals) - 1):
+                break
+            up, down, before = up + (now > before), down + (now < before), now
+        else:
+            if min(up, down) <= 0.02 * (len(vals) - 1):
+                return how
     return None
 
 
@@ -1238,7 +1241,7 @@ def versions_add(pulls: list, db: str, table: str, key: list[str], track: list[s
             if have:
                 for r in con.execute(f"SELECT DISTINCT {', '.join(map(qi, key))} FROM {qi(table)}"):
                     ever.setdefault(tuple(map(norm_key, r)), list(r))
-                for rowid, *vals in con.execute(f"SELECT {_rowid(cols)}, {', '.join(map(qi, cols))} FROM {qi(table)} WHERE valid_to = ?", (FAR,)):
+                for rowid, *vals in con.execute(f"SELECT {_rowid(cols)}, {', '.join(map(qi, cols))} FROM {qi(table)} WHERE valid_to = ? ORDER BY 1", (FAR,)):
                     r = dict(zip(cols, vals))
                     now[tuple(norm_key(r[c]) for c in key)] = (rowid, r)
             for on, rows in sorted(pulls, key=lambda p: p[0]):
@@ -5804,7 +5807,7 @@ def index_runs(db: str) -> list[dict]:
         for run, files, n in con.execute("SELECT run, files, rows FROM runs ORDER BY run").fetchall():
             rows = {k: json.loads(d) for k, d in con.execute("SELECT key, data FROM rows WHERE run = ? ORDER BY rowid", (run,))}
             why = cut_short(whole[1], rows) if whole else ""
-            if why and before and rows and not cut_short(before, rows):
+            if why and before and rows and not cut_short(before, rows) and not cut_short(rows, before):
                 why = ""
             out.append({"run": run, "files": files, "rows": n, "short": f"against {whole[0]}: {why}" if why else ""})
             if not why:

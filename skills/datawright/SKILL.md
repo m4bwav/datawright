@@ -2,7 +2,7 @@
 name: datawright
 description: "Data engineering and data science on one machine: diff snapshots by key, process only new or changed rows, upsert, dedupe, profile or schema-check a CSV or JSON file, find rows about a topic, pick DuckDB or sqlite over Spark. Load it before hand-writing any of this, or splits, bins, drift, calibration or survival code: dw.py has them. Use on 'what changed since last pull', 'index all my run folders', 'diff old.csv and new.csv by id', 'which rows are about X', 'profile this CSV', 'remove duplicate rows', 'fix inconsistent categories', 'can I trust this column', 'build a small pipeline', 'fit a regression to these values or scores', 'find underpriced items', 'are assessments fair or regressive', 'prediction interval for a price', 'price index from repeat sales', 'is location left in the residuals', 'unsmooth appraisal returns', 'days on market', 'churn survival curve', 'default probability from a credit spread', 'why is last month low', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
 metadata:
-  version: "0.34.0"
+  version: "0.35.0"
 ---
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
@@ -56,12 +56,12 @@ Read [evergreen.json](evergreen.json). If `contradiction` is set or today is on 
 | see what changed since the last pull | `diff OLD NEW --key COL` |
 | know what a join does to the row count | `join LEFT RIGHT --key COL` |
 | find the source whose numbers are in another unit | `peers FILE --by a,b --source COL --value COL` |
-| insert or update rows in sqlite | `upsert FILE DB --table T --key COL` |
+| insert or update rows in sqlite; `--delete` when the file is the whole table | `upsert FILE DB --table T --key COL` |
 | keep every version of a row, and see what held on a date | `versions add DB PULL... --table T --key COL`, then `versions at`, `versions join`, `versions check` |
 | ask questions across many dated runs | `index build DB --root RUNS --key COL`, then `index new`, `history`, `seen` |
 | find the rows about a topic | `find FILE --text title,body "a sentence the row might hold"` |
 
-The same page says how to match one thing across several sources and how to fill rows in from a service.
+These commands say when a pull looks cut short: check that before you report rows as deleted. The same page says how to match one thing across several sources and how to fill rows in from a service.
 
 **Bulk public snapshots (hundreds of GB of Parquet on S3 or HTTP, such as OpenAlex) are mirrored, not queried remotely,** then cut once into small files on a fast disk. Before you pull, cut or count one, read [references/bulk-snapshots.md](references/bulk-snapshots.md): download and memory limits, what `Allocation failure` means, the bad row that aborts a whole `COPY`, what the records, dates and names really are, rows newer than the dump.
 

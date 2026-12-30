@@ -60,6 +60,15 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261230-2 · 2026-12-30 · Cut short or deleted: the place of the missing rows
+<!-- harvestwright: book data-engineering-design-patterns-recipes-for - 2026-12-30 -->
+- Konieczny, Data Engineering Design Patterns (ch. 2, 4, 9, 10): compare the size of each load with an earlier one and a tolerance (his example: half), hold it against the last accepted load and not the last one, and expect no deletes from a merge.
+RESULTS
+- Track: practice
+- Sources: the book; the git histories of datasets/s-and-p-500-companies, datasets/country-codes, cisagov/kev-data, cisagov/dotgov-data, iptv-org/database, rreichel3/US-Stock-Symbols, davidmegginson/ourairports-data and simonw/ca-fires-history on GitHub, read 2026-12-30
+- Magnitude: minor
+- Applied: C-20261230-2
+
 ### R-20261230-1 · 2026-12-30 · DuckDB's guesses about a CSV file, and the call that reads it whole
 <!-- harvestwright: book duckdb-in-action-mark-needham - 2026-12-30 -->
 - Needham, Hunger and Simons, DuckDB in Action (ch. 3.5, 5.2), and Aubury and Letcher, Getting Started with DuckDB (ch. 2, 6): let the reader detect the file, override single types, and skip rows that do not fit with `ignore_errors`.
