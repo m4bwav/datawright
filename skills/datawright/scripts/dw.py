@@ -921,7 +921,402 @@ def check(rows: list[dict], schema: dict, min_rows: int = 30, key: list[str] | N
             out["failed"].append({"column": c, "rule": name, "count": len(keys), "sample": keys[:show]})
         if not bad:
             out["passed"] += 1
+    for r in run_rules(rows, schema.get("rows") or []):
+        if r["missing"]:
+            out["failed"].append({"column": "(rows)", "rule": r["rule"], "count": len(rows), "sample": [f"no column {c}" for c in r["missing"]]})
+        elif r["broken"]:
+            out["failed"].append({"column": "(rows)", "rule": r["rule"], "count": len(r["broken"]), "sample": [label(n, rows[n]) for n in r["broken"][:show]]})
+        else:
+            out["rules_passed"] = out.get("rules_passed", 0) + 1
+        if rows and not r["missing"] and not r["tested"]:
+            out["warnings"].append(f"rule {r['rule']}: says nothing about any row (blank cells, zero divisors, or a condition that is never met)")
+        if r["odd"]:
+            out["warnings"].append(f"rule {r['rule']}: {r['odd']} rows with a value that does not fit its column were left out")
     return out
+
+
+RULE_TOKEN = re.compile(r"""\s*(?:`([^`]+)`|'([^']*)'|"([^"]*)"|(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?![\w.])|([^\W\d][\w.]*)|(<=|>=|!=|==|[-+*/()<>=,%]))""")
+RULE_WORDS = {"blank", "when", "and", "within", "sum"}
+CLOCK = re.compile(r"[T ](\d\d?):(\d\d)(?::(\d\d(?:\.\d+)?))?\s*([ap]m)?", re.I)
+
+
+def day_and_clock(v, day_first: bool = False) -> float | None:
+    s = str(v).strip()
+    d, m = to_day(s, day_first), CLOCK.search(s)
+    if d is None or not m:
+        return float(d.toordinal()) if d else None
+    h = int(m[1]) % 12 + 12 * (m[4].lower() == "pm") if m[4] else int(m[1])
+    return d.toordinal() + (h * 3600 + int(m[2]) * 60 + float(m[3] or 0)) / 86400
+
+
+def rule_column(rows: list[dict], c: str) -> dict:
+    """A column as rules read it: numbers, days (as numbers) or text, with None for a blank cell and `odd` for one that does not fit the kind."""
+    raw = [r.get(c) for r in rows]
+    full = [v for v in raw if not is_null(v)]
+    first = day_first_in(full)
+    for kind, read in (("number", num), ("date", lambda v: day_and_clock(v, first))):
+        vals = [None if is_null(v) else read(v) for v in raw]
+        vals = [v if v is None or math.isfinite(v) else None for v in vals]
+        if full and sum(v is not None for v in vals) >= 0.98 * len(full):
+            return {"kind": kind, "v": vals, "odd": {i for i, v in enumerate(vals) if v is None and not is_null(raw[i])}, "raw": raw}
+    return {"kind": "text", "v": [None if is_null(v) else one_spelling(norm(v)) for v in raw], "odd": set(), "raw": raw}
+
+
+# harvestwright: books data-quality-management-with-ai-a (Ivanov, ch. 3 and 5) and predictive-analytics-with-python (Thatikonda, ch. 4): a rule between columns sees what no rule on one column can - 2026-12-31
+def row_rule(text: str, column, value: bool = False):
+    """Compile `LEFT op RIGHT [within T] [when LEFT op RIGHT [and ...]]` to a function of the row number: True, False, or None where it says
+    nothing (a blank cell, a zero divisor, a `when` that is not met). COLUMN(name) gives a rule_column. With VALUE the text is one side alone."""
+    toks, i = [], 0
+    while text[i:].strip():
+        m = RULE_TOKEN.match(text, i)
+        if not m:
+            raise ValueError(f"rule {text!r}: cannot read {text[i:].strip()[:20]!r}; put a column name with blanks or signs in backticks")
+        kind = m.lastindex
+        toks.append(("name" if kind == 1 else "text" if kind in (2, 3) else "number" if kind == 4 else "word" if kind == 5 and m[5].lower() in RULE_WORDS else "name" if kind == 5 else "op",
+                     m[kind].lower() if kind == 5 and m[5].lower() in RULE_WORDS else m[kind]))
+        i = m.end()
+    pos = 0
+
+    def take(*want):
+        nonlocal pos
+        if pos < len(toks) and (toks[pos][1] in want and toks[pos][0] in ("op", "word")):
+            pos += 1
+            return toks[pos - 1][1]
+        return None
+
+    def need(what):
+        if not take(what):
+            raise ValueError(f"rule {text!r}: {what!r} expected" + (f" before {toks[pos][1]!r}" if pos < len(toks) else " at the end"))
+
+    def cell(name):
+        col = column(name)
+        return lambda n, seen: seen.append(abs(x)) or x if isinstance(x := col["v"][n], float) else x
+
+    def atom():
+        nonlocal pos
+        if take("-"):
+            f = atom()
+            return lambda n, seen: None if (x := f(n, seen)) is None else -x
+        if take("("):
+            f = side()
+            need(")")
+            return f
+        if take("sum"):                                                       # a blank part counts as 0, unless all are blank
+            need("(")
+            parts = [side()]
+            while take(","):
+                parts.append(side())
+            need(")")
+            def total(n, seen):
+                xs = [x for f in parts if (x := f(n, seen)) is not None]
+                return math.fsum(xs) if xs else None
+            return total
+        if pos >= len(toks) or toks[pos][0] not in ("name", "number", "text"):
+            raise ValueError(f"rule {text!r}: a column, a number or 'text' expected" + (f" before {toks[pos][1]!r}" if pos < len(toks) else " at the end"))
+        kind, t = toks[pos]
+        pos += 1
+        return cell(t) if kind == "name" else (lambda n, seen, x=float(t) if kind == "number" else t: x)
+
+    def chain(ops, inner):
+        def level():
+            f = inner()
+            while op := take(*ops):
+                f = join(op, f, inner())
+            return f
+        return level
+
+    def join(op, f, g):
+        def run(n, seen):
+            x, y = f(n, seen), g(n, seen)
+            if x is None or y is None or op == "/" and y == 0:
+                return None
+            if isinstance(x, str) or isinstance(y, str):
+                raise ValueError(f"rule {text!r}: {op} needs numbers, and a column here holds text")
+            return x + y if op == "+" else x - y if op == "-" else x * y if op == "*" else x / y
+        return run
+
+    side = chain("+-", chain("*/", atom))
+
+    def test(allow_within):
+        nonlocal pos
+        if toks[pos + 2:pos + 3] == [("word", "blank")]:
+            if toks[pos][0] != "name" or toks[pos + 1][1] not in ("=", "==", "!="):
+                raise ValueError(f"rule {text!r}: write COLUMN = blank or COLUMN != blank")
+            col, empty = column(toks[pos][1]), toks[pos + 1][1] != "!="
+            pos += 3
+            return lambda n: (col["v"][n] is None and n not in col["odd"]) == empty
+        f = side()
+        op = take("<=", ">=", "!=", "==", "<", ">", "=")
+        if not op:
+            raise ValueError(f"rule {text!r}: a comparison (<= < >= > = !=) expected")
+        g, by, share = side(), 0.0, False
+        if allow_within and take("within"):
+            if pos >= len(toks) or toks[pos][0] != "number":
+                raise ValueError(f"rule {text!r}: within needs a number, such as 0.01 or 1%")
+            by = float(toks[pos][1])
+            pos += 1
+            share = bool(take("%"))
+
+        def run(n):
+            seen = []
+            x, y = f(n, seen), g(n, seen)
+            if x is None or y is None:
+                return None
+            if isinstance(x, str) != isinstance(y, str):                      # a literal beside a column of days: '2026-01-31'
+                x, y = (day_and_clock(v) if isinstance(v, str) else v for v in (x, y))
+                if x is None or y is None:
+                    raise ValueError(f"rule {text!r} compares a number or a day with text")
+            if isinstance(x, str):
+                if op not in ("=", "==", "!="):
+                    raise ValueError(f"rule {text!r}: text can only be = or !=")
+                return (one_spelling(norm(x)) == one_spelling(norm(y))) == (op != "!=")
+            slack = (by / 100 * abs(y) if share else by) + 1e-12 * max([abs(x), abs(y), *seen])
+            return (abs(x - y) <= slack if op in ("=", "==") else abs(x - y) > slack if op == "!=" else x <= y + slack if op == "<=" else x >= y - slack if op == ">=" else x < y if op == "<" else x > y)
+        return run
+
+    if value:
+        f = side()
+        return lambda n: f(n, [])
+    main, conds = test(True), []
+    if take("when"):
+        conds.append(test(True))
+        while take("and"):
+            conds.append(test(True))
+    if pos < len(toks):
+        raise ValueError(f"rule {text!r}: {toks[pos][1]!r} not understood here")
+    return lambda n: main(n) if all(c(n) for c in conds) else None
+
+
+def run_rules(rows: list[dict], rules: list) -> list[dict]:
+    """Each rule with the rows that break it and the number of rows it says something about."""
+    if not isinstance(rules, list) or not all(isinstance(r, str) and r.strip() for r in rules):
+        raise ValueError('schema: "rows" is a list of rules such as "start <= end"')
+    names, cols, out = dict.fromkeys(c for r in rows for c in r), {}, []
+
+    def column(c, gone=None):
+        if c not in names:
+            gone.append(c)
+            return {"kind": "text", "v": [None] * len(rows), "odd": set(), "raw": []}
+        if c not in cols:
+            cols[c] = rule_column(rows, c)
+        used.append(c)
+        return cols[c]
+    for text in rules:
+        gone, used = [], []
+        f = row_rule(text, lambda c: column(c, gone))
+        res = [] if gone else [f(n) for n in range(len(rows))]
+        out.append({"rule": text, "broken": [n for n, ok in enumerate(res) if ok is False], "tested": sum(ok is not None for ok in res),
+                    "odd": len(set().union(*(cols[c]["odd"] for c in used))) if used and not gone else 0, "missing": gone if rows else [], "columns": list(dict.fromkeys(used))})
+    return out
+
+
+OPPOSITES = [("start", "end"), ("begin", "end"), ("from", "to"), ("min", "max"), ("minimum", "maximum"), ("low", "high"), ("lower", "upper"), ("first", "last"), ("net", "gross"), ("opened", "closed"), ("used", "total")]
+PLAIN_WORDS = {"the", "of", "and", "in", "to", "by", "num", "number", "count", "code", "id", "class", "type", "name", "no", "value", "data"}
+
+
+def quoted(c: str) -> str:
+    m = RULE_TOKEN.fullmatch(c)
+    return c if m and m[5] and c.lower() not in RULE_WORDS else f"`{c}`"
+
+
+def related(a: str, b: str) -> int:
+    """2 when the names are opposites (start and end), 1 when they share a word: two columns on one scale."""
+    x, y = ({t for t in re.split(r"[^a-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", str(c)).lower()) if len(t) > 1} for c in (a, b))
+    return 2 if any(p in x and q in y for p, q in OPPOSITES) else 1 if (x & y) - PLAIN_WORDS else 0
+
+
+def find_order(x: list, y: list, close: int, most: float) -> list[int] | None:
+    """The rows that break x <= y, or None when that is no rule: too many break it, chance alone would give few breaks,
+    or the breaks are the thin end of a spread that runs on across zero (last year's price above this year's)."""
+    p = [(a, b, i) for i, (a, b) in enumerate(zip(x, y)) if a is not None and b is not None]
+    n = len(p)
+    if n < 30 or sum(a > b for a, b, _ in p[::n // 100 or 1]) > 8 + 2 * most * 100:
+        return None
+    bad = [i for a, b, i in p if a > b]
+    level = sum(a == b for a, b, _ in p)
+    if len(bad) > most * n or level == n or close < 2 and level < 0.01 * n:
+        return None
+    ys = sorted(b for _, b, _ in p)
+    chance = sum(bisect.bisect_left(ys, a) for a, _, _ in p) / n
+    if chance < 20 or len(bad) > 0.1 * chance:
+        return None
+    if bad:
+        gaps = sorted(x[i] - y[i] for i in bad)
+        mid = gaps[(len(gaps) - 1) // 2]
+        if sum(0 <= b - a <= mid for a, b, _ in p) < 20 * sum(g <= mid for g in gaps):
+            return None
+    return bad
+
+
+def find_rules(rows: list[dict], most: float = 0.02) -> list[dict]:
+    """Rules between columns that hold in all but a few rows, found without being asked for: one column never above another,
+    one the sum, difference, product or quotient of others, and columns that are blank or zero together."""
+    names = list(dict.fromkeys(c for r in rows for c in r))
+    cols = {c: k for c, k in ((c, rule_column(rows, c)) for c in names) if any(v is not None for v in k["v"])}
+    n, out = len(rows), []
+    pick = random.Random(1).sample(range(n), min(n, 60))
+    nums = [c for c in cols if cols[c]["kind"] == "number"]
+    places = {c: min(6, max((len(str(v).strip().partition(".")[2].rstrip("0")) for v in cols[c]["raw"] if not is_null(v) and "e" not in str(v).lower()), default=0)) for c in nums}
+    kinds = {c: len({v for v in cols[c]["v"] if v is not None}) for c in cols}
+
+    def keep(kind, text, broken, tested, used, **more):
+        out.append({"rule": text, "kind": kind, "broken": broken, "tested": tested, "columns": used, **more})
+    same = set()
+    for kind in ("number", "date"):                                            # one fact in two columns
+        cs = [c for c in cols if cols[c]["kind"] == kind and kinds[c] > 10]
+        for k, a in enumerate(cs):
+            for b in cs[k + 1:]:
+                x, y = cols[a]["v"], cols[b]["v"]
+                if a in same or b in same or sum(x[i] == y[i] and x[i] is not None for i in pick) < 0.8 * sum(x[i] is not None and y[i] is not None for i in pick) or sum(x[i] is not None and y[i] is not None for i in pick) < 10:
+                    continue
+                res = [x[i] == y[i] for i in range(n) if x[i] is not None and y[i] is not None]
+                bad = [i for i in range(n) if x[i] is not None and y[i] is not None and x[i] != y[i]]
+                top = Counter(v for v in y if v is not None).most_common(1)[0][1]
+                if len(res) >= 30 and len(bad) <= most * 2.5 * len(res) and top < 0.5 * len(res):
+                    keep("equal", f"{quoted(b)} = {quoted(a)}", bad, len(res), [b, a])
+                    same.add(b)
+        cs = [c for c in cs if c not in same]
+        for a in cs:
+            for b in cs:
+                if a != b and (close := 2 if kind == "date" else related(a, b)):
+                    bad = find_order(cols[a]["v"], cols[b]["v"], close, most)
+                    if bad is not None:
+                        keep("order", f"{quoted(a)} <= {quoted(b)}", bad, sum(p is not None and q is not None for p, q in zip(cols[a]["v"], cols[b]["v"])), [a, b])
+    find_formulas(cols, [c for c in nums if kinds[c] > 5 and c not in same][:80], places, pick, n, most, keep)
+    find_together(cols, n, most, keep)
+    clean = {tuple(r["columns"]) for r in out if r["kind"] == "order" and not r["broken"]}
+    mid = {c for p in clean for c in p}
+    return [r for r in out if not (tuple(r["columns"]) in clean and any((r["columns"][0], m) in clean and (m, r["columns"][1]) in clean for m in mid))]   # a <= b and b <= c say a <= c
+
+
+def find_formulas(cols: dict, nums: list[str], places: dict, pick: list[int], n: int, most: float, keep) -> None:
+    if len(nums) < 3:
+        return
+    at = {i: sorted((cols[c]["v"][i], c) for c in nums if cols[c]["v"][i] is not None) for i in pick}
+    tol = {c: 0.5 * 10.0 ** -places[c] * 1.0001 for c in nums}
+    wide, done = max(tol.values()), set()
+
+    def fits(z, parts):
+        hit, tried = Counter(), 0
+        for i in pick:
+            v = z(i)
+            if v is None:
+                continue
+            tried += 1
+            k = bisect.bisect_left(at[i], (v - wide - 1e-9 * abs(v),))
+            while k < len(at[i]) and at[i][k][0] <= v + wide + 1e-9 * abs(v):
+                y, c = at[i][k]
+                hit[c] += c not in parts and abs(y - v) <= tol[c] + 1e-9 * abs(v)
+                k += 1
+            if tried == 6 and max(hit.values(), default=0) < 3:
+                return []
+        return [c for c, h in hit.items() if tried >= 8 and h >= 0.7 * tried]
+
+    def settle(c, text, parts, exact):
+        if (what := frozenset([c, *parts])) in done:
+            return
+        rule = f"{quoted(c)} = {text}" + ("" if exact else f" within {tol[c]:.2g}")
+        f = row_rule(rule, cols.__getitem__)
+        res = [(i, ok) for i in range(n) if (ok := f(i)) is not None]
+        bad = [i for i, ok in res if not ok]
+        if len(res) < 30 or len(bad) > 2.5 * most * len(res):
+            return
+        value, mixed = row_rule(text, cols.__getitem__, value=True), [cols[c]["v"][i] for i, _ in res]
+        random.Random(2).shuffle(mixed)                                       # would the result fit another row as well? then it says nothing
+        if sum(abs(value(i) - y) <= tol[c] for (i, _), y in zip(res, mixed)) > 0.2 * len(res):
+            return
+        done.add(what)
+        keep("formula", rule, bad, len(res), [c, *parts])
+
+    for i0, _ in enumerate(nums):                                              # a total of three or more neighbours
+        run = dict.fromkeys(pick, 0.0)
+        for j in range(i0, len(nums)):
+            for i in pick:
+                run[i] += cols[nums[j]]["v"][i] or 0.0
+            part = nums[i0:j + 1]
+            if len(part) > 2:
+                for c in fits(lambda i: run[i] if sum(bool(cols[p]["v"][i]) for p in part) > 1 else None, part):
+                    settle(c, f"sum({', '.join(map(quoted, part))})", part, all(places[p] <= places[c] for p in part))
+    for ia, a in enumerate(nums):
+        for ib, b in enumerate(nums):
+            x, y = cols[a]["v"], cols[b]["v"]
+            for op in "+-*/%":
+                if a == b or op in "+*" and ib < ia:
+                    continue
+
+                def z(i):
+                    p, q = x[i], y[i]
+                    if p is None or q is None or p == 0 or q == 0 or op in "*/%" and q == 1 or op == "*" and p == 1:   # x + 0 and x * 1 fit without being a rule
+                        return None
+                    return p + q if op == "+" else p - q if op == "-" else p * q if op == "*" else p / q * (100 if op == "%" else 1)
+                for c in fits(z, (a, b)):
+                    settle(c, f"100 * {quoted(a)} / {quoted(b)}" if op == "%" else f"{quoted(a)} {op} {quoted(b)}", (a, b), op in "+-" and max(places[a], places[b]) <= places[c] or op == "*" and places[a] + places[b] <= places[c])
+
+
+def find_together(cols: dict, n: int, most: float, keep) -> None:
+    for word in ("blank", "0"):
+        sets = {}
+        for c, k in cols.items():
+            if word == "0" and k["kind"] != "number":
+                continue
+            s = {i for i, v in enumerate(k["v"]) if (v is None and i not in k["odd"] if word == "blank" else v == 0)}
+            if 30 <= len(s) <= n - 30:
+                sets[c] = s
+        left = sorted(sets, key=lambda c: list(cols).index(c))
+        while left:
+            a, *rest = left
+            group = [a]
+            for b in rest:
+                off = sets[a] ^ sets[b]
+                if word == "0":
+                    off = {i for i in off if cols[a]["v"][i] is not None and cols[b]["v"][i] is not None}
+                if len(off) <= most * min(len(sets[a]), len(sets[b]), n - len(sets[a]), n - len(sets[b])):
+                    group.append(b)
+            left = [c for c in left if c not in group]
+            if len(group) > 1:
+                share = lambda i: [i in sets[c] for c in group if word == "blank" or cols[c]["v"][i] is not None]
+                bad = [i for i in sorted(set().union(*(sets[c] for c in group))) if len(set(share(i))) > 1]
+                keep("together", f"{', '.join(map(quoted, group))} are {word} together", bad, len(set().union(*(sets[c] for c in group))), group,
+                     rules=[f"{quoted(p)} = {word} when {quoted(q)} = {word}" for c in group[1:] for p, q in ((c, a), (a, c))])
+
+
+def cmd_rules(a) -> int:
+    rows = load(a.file)
+    if not 0 <= a.most < 0.5:
+        raise ValueError("--most is a share of the rows, 0 or more and under 0.5")
+    found = sorted(find_rules(rows, a.most), key=lambda r: len(r["broken"]) / r["tested"])
+    if a.cols:
+        want = {c.strip() for c in a.cols.split(",")}
+        if lost := want - {c for r in rows for c in r}:
+            raise ValueError(f"no column {', '.join(sorted(lost))}")
+        found = [r for r in found if want & set(r["columns"])]
+    if a.schema:
+        p = Path(a.schema)
+        sch = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"columns": {}}
+        have = sch.setdefault("rows", [])
+        new = [t for r in found for t in r.get("rules", [r["rule"]]) if t not in have]
+        p.write_text(json.dumps({**sch, "rows": have + new}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if a.json:
+        print(json.dumps([{**r, "broken": [n + 1 for n in r["broken"]]} for r in found], indent=2, ensure_ascii=False))
+        return 0
+    key = [k.strip() for k in a.key.split(",")] if a.key else None
+    bad, good = [r for r in found if r["broken"]], [r for r in found if not r["broken"]]
+    print(f"{len(rows):,} rows: {len(bad)} rules between columns hold in nearly every row, {len(good)} in every row")
+    for r in bad[:a.show]:
+        cs = r["columns"] if len(r["columns"]) <= 5 else r["columns"][:4]
+        print(f"  {r['rule']}: broken by {len(r['broken']):,} of {r['tested']:,}")
+        for n in r["broken"][:3]:
+            who = "|".join(norm(rows[n].get(k)) for k in key) if key else f"row {n + 1}"
+            print(f"    {who}: " + ", ".join(f"{c} {'(blank)' if is_null(rows[n].get(c)) else str(rows[n].get(c))[:40]}" for c in cs) + (" ..." if len(cs) < len(r["columns"]) else ""))
+    if len(bad) > a.show:
+        print(f"  ... {len(bad) - a.show} more (--show)")
+    if good and a.all:
+        print("in every row:")
+        for r in good:
+            print(f"  {r['rule']} ({r['tested']:,})")
+    if found:
+        print("A lead, not proof: ask of each rule whether it must hold." + (f" {a.schema} has them for check: delete those that need not." if a.schema else " --schema FILE saves them for check."))
+    return 0
 
 
 def qi(name: str) -> str:
@@ -1962,10 +2357,10 @@ def cmd_check(a) -> int:
     if a.json:
         print(json.dumps(r, indent=2))
     else:
-        print(f"{r['rows']} rows: {r['passed']} columns pass, {len(r['failed'])} rule failures, "
+        print(f"{r['rows']} rows: {r['passed']} columns pass, " + (f"{r['rules_passed']} rules between columns pass, " if r.get("rules_passed") else "") + f"{len(r['failed'])} rule failures, "
               f"{len(r['thin'])} thin (below {a.min_rows} non-null)")
         for f in r["failed"]:
-            print(f"  FAIL {f['column']}.{f['rule']}: {f['count']} rows, e.g. {', '.join(f['sample'])}")
+            print(f"  FAIL {f['rule'] if f['column'] == '(rows)' else f['column'] + '.' + f['rule']}: {f['count']} rows, e.g. {', '.join(f['sample'])}")
         for c in r["thin"]:
             print(f"  thin {c}")
         for w in r["warnings"]:
@@ -2046,6 +2441,13 @@ def schema_diff(old: dict, new: dict) -> dict:
         for k in ("description", "tags"):
             if a.get(k) != b.get(k):
                 add("patch", c, f"{k} changed")
+    ow, nw = old.get("rows") or [], new.get("rows") or []
+    for t in ow:
+        if t not in nw:
+            add("minor", "(rows)", f"rule {t!r} removed")
+    for t in nw:
+        if t not in ow:
+            add("major", "(rows)", f"rule {t!r} added")
     od, nd = old.get("dataset") or {}, new.get("dataset") or {}
     bound("(dataset)", "min_rows", od.get("min_rows"), nd.get("min_rows"), lambda x, y: y > x)
     of, nf = od.get("fresh") or {}, nd.get("fresh") or {}
@@ -6972,6 +7374,15 @@ def main(argv=None) -> int:
     c.add_argument("--min-rows", type=int, default=30, help="a smaller group is called thin (default 30)")
     c.add_argument("--seed", type=int, default=0, help="seed of the shuffles and draws (default 0)")
     c.add_argument("--json", action="store_true", help="print the result as JSON")
+    ru = sub.add_parser("rules", help="find rules between columns that nearly every row keeps, and the rows that break them")
+    ru.add_argument("file", help="CSV file, or JSON holding a list of objects")
+    ru.add_argument("--schema", help="add the rules to this schema file for check, or start one")
+    ru.add_argument("--cols", help="only rules that name one of these columns, comma separated")
+    ru.add_argument("--key", help="key column(s) to name a row by (default: row number)")
+    ru.add_argument("--most", type=float, default=0.02, help="the largest share of rows that may break a rule (default 0.02)")
+    ru.add_argument("--all", action="store_true", help="print the rules that hold in every row too")
+    ru.add_argument("--show", type=int, default=12, help="broken rules to print (default 12)")
+    ru.add_argument("--json", action="store_true", help="print the result as JSON")
     ve = sub.add_parser("versions", help="history table from dated pulls: which version of a row held on a date, and join events to it")
     ve.add_argument("action", choices=["add", "check", "at", "join"], help="put pulls into the history, test it, print the table on a date, or give each fact the version of its date")
     ve.add_argument("db", help="sqlite file with the history; check, at and join also read a CSV or JSON history made elsewhere")
@@ -7314,7 +7725,7 @@ def main(argv=None) -> int:
     global ENCODING
     ENCODING = a.encoding
     try:
-        return {"diff": cmd_diff, "same": cmd_same, "tally": cmd_tally, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check, "versions": cmd_versions, "duck": cmd_duck,
+        return {"diff": cmd_diff, "same": cmd_same, "tally": cmd_tally, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check, "rules": cmd_rules, "versions": cmd_versions, "duck": cmd_duck,
                 "schema-diff": cmd_schema_diff,
                 "groups": cmd_groups, "level": cmd_level, "join": cmd_join, "compare": cmd_compare,
                 "series": cmd_series, "late": cmd_late, "totals": cmd_totals, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
