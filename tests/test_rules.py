@@ -46,7 +46,7 @@ class Language(unittest.TestCase):
 
     def test_when_and_within(self):
         self.assertEqual(broken(self.ROWS, "b = 2 when a > 0"), []); self.assertEqual(broken(self.ROWS, "b = 3 when a > 0 and t = 'y'"), [1])
-        self.assertEqual(broken(self.ROWS, "a = b within 1"), [1]); self.assertEqual(broken(self.ROWS, "a = b within 150%"), []); self.assertEqual(broken(self.ROWS, "a <= b within 3"), []); self.assertEqual(broken(self.ROWS, "a >= b within 0.5"), [0])
+        self.assertEqual(broken(self.ROWS, "a = b within 1"), [1]); self.assertEqual(broken(self.ROWS, "a = b within 1%"), [0, 1]); self.assertEqual(broken(self.ROWS, "a = b within 150%"), []); self.assertEqual(broken(self.ROWS, "a <= b within 3"), []); self.assertEqual(broken(self.ROWS, "a >= b within 0.5"), [0])
 
     def test_a_cent_in_ten_million_counts_and_the_noise_of_floats_does_not(self):
         rows = [{"x": "10000000.10", "y": "0.20", "z": "10000000.30"}, {"x": "10000000.10", "y": "0.20", "z": "10000000.31"}, {"x": "0.1", "y": "0.2", "z": "0.3"}]
@@ -95,7 +95,7 @@ class Finding(unittest.TestCase):
         self.assertFalse([r for r in got if "noise" in r or "id" in r.split()], got)
 
     def test_each_fault_names_its_row(self):
-        for col, val in (("goods", "1.00"), ("qty", "77"), ("total", "3"), ("ship_date", "2020-01-01"), ("refund_reason", "a"), ("share", "99.9"), ("goods", "123.4567890123")):
+        for col, val in (("goods", "1.00"), ("qty", "77"), ("total", "3"), ("ship_date", "2020-01-01"), ("refund_reason", "a"), ("share", "99.9"), ("share", "12.3456789"), ("goods", "123.4567890123")):
             rows = orders(); rows[7 if col != "refund_reason" else 5][col] = val; n = 7 if col != "refund_reason" else 5
             with self.subTest(col=col):
                 self.assertTrue(any(b == [n] for b in self.found(rows).values()), self.found(rows))
@@ -115,13 +115,55 @@ class Finding(unittest.TestCase):
     def test_a_spread_that_runs_on_across_zero_is_no_rule(self):
         r = random.Random(3); rows = []
         for _ in range(3000):
-            a = r.lognormvariate(5, 0.5); rows.append({"price_old": f"{a:.0f}", "price_new": f"{a * r.gauss(1.2, 0.09):.0f}"})
+            a = r.lognormvariate(5, 0.5); rows.append({"low_price": f"{a:.0f}", "high_price": f"{a * r.gauss(1.2, 0.09):.0f}"})
         self.assertEqual(self.found(rows), {})
 
     def test_columns_that_have_nothing_to_do_with_each_other(self):
         r = random.Random(4)
         rows = [{"width_a": str(r.randrange(100)), "width_b": str(r.randrange(100)), "height": str(1000 + r.randrange(100)), "text": r.choice("abc"), "gap": "" if r.random() < 0.3 else "1", "hole": "" if r.random() < 0.3 else "1"} for _ in range(500)]
         self.assertEqual(self.found(rows), {})
+
+    def test_two_scales_far_apart_make_no_rule(self):
+        r = random.Random(7)
+        self.assertEqual(self.found([{"low_load": str(r.randrange(100)), "high_load": str(1000 + r.randrange(100))} for _ in range(300)]), {})
+
+    def test_a_shared_word_needs_rows_where_both_are_equal(self):
+        r = random.Random(8); rows = []
+        for _ in range(400):
+            a = r.randrange(500); rows.append({"asthma_rate": str(a), "sleep_rate": str(a + r.randrange(3, 60))})
+        self.assertEqual(self.found(rows), {})
+        for i in range(0, 400, 20):
+            rows[i]["sleep_rate"] = rows[i]["asthma_rate"]
+        self.assertEqual(self.found(rows), {"asthma_rate <= sleep_rate": []})
+
+    def test_a_word_that_many_columns_share_says_nothing(self):
+        r = random.Random(9); rows = []
+        for _ in range(400):
+            a = r.randrange(300); rows.append({f"adult_{c}": str(a + k * r.randrange(40)) for k, c in enumerate("fiction poetry travel cooking history science music".split())})
+        self.assertEqual({k for k in self.found(rows)}, set())
+        self.assertIn("adult_fiction <= adult_travel", self.found([{k: v for k, v in x.items() if "music" not in k} for x in rows]))
+
+    def test_the_middle_of_three_is_enough(self):
+        r = random.Random(10); rows = []
+        for _ in range(300):
+            a = r.randrange(400); b = a + r.randrange(20); rows.append({"start_day": str(a), "mid_day": str(b), "end_day": str(b + r.randrange(20))})
+        self.assertEqual(set(self.found(rows)), {"start_day <= mid_day", "mid_day <= end_day"})
+
+    def test_a_blank_beside_a_zero_is_no_break(self):
+        r = random.Random(11); rows = [{"cars": "0" if i % 3 == 0 else str(r.randrange(1, 9)), "speed": "0" if i % 3 == 0 else str(r.randrange(20, 70))} for i in range(300)]
+        rows[3]["speed"] = ""; rows[6]["speed"] = "44"
+        self.assertEqual(self.found(rows), {"cars, speed are 0 together": [6]})
+
+    def test_quotients_near_zero_are_no_rule(self):
+        r = random.Random(12)
+        rows = [{"fips": str(r.randrange(1, 90)), "traffic": str(r.randrange(5000, 90000)), "curves": str(r.choice([0] * 80 + [1, 2, 3, 4, 5, 6, 7]))} for _ in range(900)]
+        self.assertEqual(self.found(rows), {})
+
+    def test_a_formula_that_would_fit_another_row_as_well_is_none(self):
+        r = random.Random(13); rows = []
+        for _ in range(900):
+            c = "0" if r.random() < 0.75 else f"{r.randrange(1, 900) / 100:.2f}"; rows.append({"curves": c, "grades": c, "piece": f"{r.random() * 0.004:.11f}"})
+        self.assertEqual(self.found(rows), {"curves, grades are 0 together": []})
 
     def test_start_and_end_need_no_equal_rows(self):
         r = random.Random(6); rows = []
