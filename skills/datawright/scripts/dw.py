@@ -1119,10 +1119,13 @@ def quoted(c: str) -> str:
     return c if m and m[5] and c.lower() not in RULE_WORDS else f"`{c}`"
 
 
-def related(a: str, b: str) -> int:
-    """2 when the names are opposites (start and end), 1 when they share a word: two columns on one scale."""
-    x, y = ({t for t in re.split(r"[^a-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", str(c)).lower()) if len(t) > 1} for c in (a, b))
-    return 2 if any(p in x and q in y for p, q in OPPOSITES) else 1 if (x & y) - PLAIN_WORDS else 0
+def name_words(c: str) -> set:
+    return {t for t in re.split(r"[^a-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", str(c)).lower()) if len(t) > 1}
+
+
+def related(x: set, y: set, common: set) -> int:
+    """2 when two names are opposites (start and end), 1 when they share a word that few others have: two columns on one scale."""
+    return 2 if any(p in x and q in y for p, q in OPPOSITES) else 1 if (x & y) - PLAIN_WORDS - common else 0
 
 
 def find_order(x: list, y: list, close: int, most: float) -> list[int] | None:
@@ -1151,12 +1154,15 @@ def find_order(x: list, y: list, close: int, most: float) -> list[int] | None:
 def find_rules(rows: list[dict], most: float = 0.02) -> list[dict]:
     """Rules between columns that hold in all but a few rows, found without being asked for: one column never above another,
     one the sum, difference, product or quotient of others, and columns that are blank or zero together."""
-    names = list(dict.fromkeys(c for r in rows for c in r))
+    names = [c for c in dict.fromkeys(c for r in rows for c in r) if isinstance(c, str) and c.strip() and "`" not in c]
     cols = {c: k for c, k in ((c, rule_column(rows, c)) for c in names) if any(v is not None for v in k["v"])}
     n, out = len(rows), []
     pick = random.Random(1).sample(range(n), min(n, 60))
     nums = [c for c in cols if cols[c]["kind"] == "number"]
-    places = {c: min(6, max((len(str(v).strip().partition(".")[2].rstrip("0")) for v in cols[c]["raw"] if not is_null(v) and "e" not in str(v).lower()), default=0)) for c in nums}
+    places = {}
+    for c in nums:                                                             # as nearly every value has them: one cell with a long tail must not undo the rounding of the rest
+        long = sorted(len(str(v).strip().partition(".")[2].rstrip("0")) for v in cols[c]["raw"] if not is_null(v) and "e" not in str(v).lower())
+        places[c] = min(6, long[int((1 - most) * (len(long) - 1))]) if long else 0
     kinds = {c: len({v for v in cols[c]["v"] if v is not None}) for c in cols}
 
     def keep(kind, text, broken, tested, used, **more):
@@ -1176,9 +1182,11 @@ def find_rules(rows: list[dict], most: float = 0.02) -> list[dict]:
                     keep("equal", f"{quoted(b)} = {quoted(a)}", bad, len(res), [b, a])
                     same.add(b)
         cs = [c for c in cs if c not in same]
+        words = {c: name_words(c) for c in cs}
+        common = {w for w, k in Counter(w for s in words.values() for w in s).items() if k > 6}
         for a in cs:
             for b in cs:
-                if a != b and (close := 2 if kind == "date" else related(a, b)):
+                if a != b and (close := 2 if kind == "date" else related(words[a], words[b], common)):
                     bad = find_order(cols[a]["v"], cols[b]["v"], close, most)
                     if bad is not None:
                         keep("order", f"{quoted(a)} <= {quoted(b)}", bad, sum(p is not None and q is not None for p, q in zip(cols[a]["v"], cols[b]["v"])), [a, b])
@@ -1197,12 +1205,13 @@ def find_formulas(cols: dict, nums: list[str], places: dict, pick: list[int], n:
     wide, done = max(tol.values()), set()
 
     def fits(z, parts):
-        hit, tried = Counter(), 0
+        hit, tried, got = Counter(), 0, []
         for i in pick:
             v = z(i)
             if v is None:
                 continue
             tried += 1
+            got.append((i, v))
             k = bisect.bisect_left(at[i], (v - wide - 1e-9 * abs(v),))
             while k < len(at[i]) and at[i][k][0] <= v + wide + 1e-9 * abs(v):
                 y, c = at[i][k]
@@ -1210,7 +1219,8 @@ def find_formulas(cols: dict, nums: list[str], places: dict, pick: list[int], n:
                 k += 1
             if tried == 6 and max(hit.values(), default=0) < 3:
                 return []
-        return [c for c, h in hit.items() if tried >= 8 and h >= 0.7 * tried]
+        luck = lambda c: sum(abs(v - y) <= tol[c] for (_, v), (i, _) in zip(got, got[1:] + got[:1]) if (y := cols[c]["v"][i]) is not None)   # the next row's value fits too: near zero everything does
+        return [c for c, h in hit.items() if tried >= 8 and h >= 0.7 * tried and luck(c) <= 0.4 * tried]
 
     def settle(c, text, parts, exact):
         if (what := frozenset([c, *parts])) in done:
