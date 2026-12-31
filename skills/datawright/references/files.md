@@ -89,7 +89,7 @@ Facts stored once per row in a flat export (a product name on every order line, 
 
 `DW fd FILE --scan` lists single-column dependencies that hold with repeated keys: on a few hundred rows some are coincidence, so read them as candidates and confirm each with `--given/--determines` on a larger file.
 
-History tables (type 2) are not checked yet: one open row per key and no overlapping valid-from/valid-to periods are the rules.
+For a history table (one open row per key, no overlapping periods) run `DW versions check` ([versions](snapshots.md#versions)).
 
 ## duck
 

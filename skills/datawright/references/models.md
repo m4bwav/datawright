@@ -66,6 +66,8 @@ Flag predictions for inputs outside the range the model was trained on: `DW rang
 
 Before reusing a model on a new pull: `DW drift OLD NEW` (PSI per column, new categories, empty share; PSI over 0.2 is a convention, not a test; Thampi, Geron).
 
+A column can keep its name and change its meaning: sales, then sales less returns. No warning is no proof that it did not. On 78 public columns `drift` spoke for 47 when every value lost 0 to 40%, and for 29 when a third of the rows lost half. Ask the source for the definition of the column and since when it holds.
+
 ## lift
 
 Ranked or scored output: `DW lift FILE --score COL --label COL [--benefit TP,FP,FN,TN] [--budget N] [--deploy-rate R]` gives base rate, majority accuracy, AUC, lift by depth and, with costs, the best cut-off and the best within budget. Choose the cut-off from costs, not 0.5; use the class rate expected in use, not a balanced file's (Provost and Fawcett).

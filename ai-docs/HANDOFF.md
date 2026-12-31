@@ -1,5 +1,7 @@
 # Handoff: datawright
 
+State 2026-12-31: 0.40.0 adds `dw.py tally` (does a table add up to its source, and which past months did a new pull move; R-20261231-3). Not built: advice for pulls by "changed since", and a file of corrections kept beside the raw data; both need a test with fresh sessions.
+
 State 2026-12-31: 0.39.0 adds `dw.py same` (does a rewritten query still give the old rows; R-20261231-1) and keeps ids of 16 digits and more, and ids with an underscore, apart (R-20261231-2). Not built: a page of polars traps, since polars is not installed here and nothing was run on it.
 
 State 2026-12-30: 0.38.0 makes `upsert` and `versions add` count the values that an empty field replaces, and adds `upsert --keep-filled` (R-20261230-5). Not built: a run that only says what `upsert` would do.

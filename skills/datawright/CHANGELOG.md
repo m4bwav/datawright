@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261231-3 · 2026-12-31 · tally: the same sums on both sides of a step (0.40.0)
+because: R-20261231-3
+files: scripts/dw.py (tally_group, tally_side, tally, cmd_tally), SKILL.md (Compare, join and store pulls), references/snapshots.md (tally, The same thing from several sources), references/files.md (fd), references/models.md (drift), README.md, tests/test_tally.py
+A table built from another one was never held against it: `diff`, `same` and `join` need rows with a shared key. `tally` adds up both files by group, says which groups differ and by how much, and does the same for two pulls, where `diff` counts changed rows and does not say that they all lie in April. Three sentences besides: ids of two sources that collide, history tables are checked by `versions check` (files.md still said they were not), and what `drift` misses when a column changes its meaning.
+
 ### C-20261231-2 · 2026-12-31 · long ids and ids with an underscore are no longer taken for one another (0.39.0)
 because: R-20261231-2
 files: scripts/dw.py (num, norm), tests/test_same.py

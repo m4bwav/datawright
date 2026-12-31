@@ -2,7 +2,7 @@
 
 For a source that is pulled again and again: a county export, an API dump, a scrape, a folder of runs. `DW` is `python "<the skill's folder>/scripts/dw.py"`; `DW about NAME` prints one section of this page.
 
-Contents: [diff](#diff) · [same](#same) · [The same thing from several sources](#the-same-thing-from-several-sources) · [Rows filled in from a service](#rows-filled-in-from-a-service) · [peers](#peers) · [join](#join) · [upsert](#upsert) · [versions](#versions) · [index](#index) · [find](#find)
+Contents: [diff](#diff) · [same](#same) · [tally](#tally) · [The same thing from several sources](#the-same-thing-from-several-sources) · [Rows filled in from a service](#rows-filled-in-from-a-service) · [peers](#peers) · [join](#join) · [upsert](#upsert) · [versions](#versions) · [index](#index) · [find](#find)
 
 ## diff
 
@@ -57,9 +57,27 @@ Measured on 55 public tables (205 to 38,553 rows; home lists, road, land and hea
 
 Not seen: a mistake that both queries share, the order of the rows, and a slip that this input does not touch (a table without blanks hides the ones about blanks).
 
+## tally
+
+You made a table out of another one: orders into sales per month, counties into states. Or a source sent a new pull and past months may have moved. `DW tally A B --by COL [--per month] [--sum COL,COL] [--count COL]` adds up both files by group and names the groups that differ.
+
+- Names that differ are written `A=B`: `DW tally orders.csv monthly.csv --by date=month --per month --sum amount=revenue --count n`. `--per day|week|month|quarter|year` puts dates of any spelling into their period.
+- `--count n` names the column of the summary that holds counts. Without it only the sums are compared, and lost rows whose value was blank or 0 stay hidden.
+- Two pulls with the same columns are compared by rows as well. `--limit 0.01` lets a group move by under 1%. The newest period of the old pull is marked, because it was probably still filling ([late](files.md#late)).
+- A summary rounded to whole numbers, or a pull with fewer decimals, may be off by half a unit for each number added. Anything else counts, one cent too.
+- Exit 0: every group agrees. Exit 1: some do not, or a group stands in one file only.
+
+A matching grand total is no proof: hold the sums against each other by a column that the step did not group by too (built per month, check per shop as well), when both files have it. Then a row that landed in the wrong group shows.
+
+Measured on 100 public tables, each summed by DuckDB and rounded in three ways: 600 right summaries, no alarm. With one fault planted (a third of one group lost, a group twice, a group gone, one row lost, one value ten times too high) it named that group and no other in 1,500 of 1,500 with counts, and in 1,475 with sums alone; the other 25 were lost rows without a value. On published data: the New York Times file of US states adds up to its national file on all 1,158 days, and its county file for 2020 differs from its state file in the deaths of 9 of 16,734 state-days (Virginia at the end of March: 12 against 27).
+
+Not seen: a mistake in A itself, two faults in one group that cancel out, and a wrong value in a column you did not name.
+
 ## The same thing from several sources
 
 When the same thing arrives from several sources (one property on three listing sites, one parcel in two county exports), no key or hash of text fields will match: every source writes its own title, address line and even price basis. Match in two tiers: an exact hash for the same source re-sending a row, then a fingerprint of physical attributes that survive the trip (size within a tolerance, room or unit count, location), compared only within blocks keyed on those attributes. Text and price may support a match, never refuse one. When the kept record is removed (sold, delisted), let its hidden duplicates back in.
+
+The opposite happens too: two sources number their customers from 1, and one id then stands for two people. Before you stack such files, put the source into the key; `DW fd STACKED --given id --determines name` lists the ids that already collide.
 
 ## Rows filled in from a service
 
