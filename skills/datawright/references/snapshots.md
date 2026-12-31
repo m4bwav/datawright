@@ -2,7 +2,7 @@
 
 For a source that is pulled again and again: a county export, an API dump, a scrape, a folder of runs. `DW` is `python "<the skill's folder>/scripts/dw.py"`; `DW about NAME` prints one section of this page.
 
-Contents: [diff](#diff) · [The same thing from several sources](#the-same-thing-from-several-sources) · [Rows filled in from a service](#rows-filled-in-from-a-service) · [peers](#peers) · [join](#join) · [upsert](#upsert) · [versions](#versions) · [index](#index) · [find](#find)
+Contents: [diff](#diff) · [same](#same) · [The same thing from several sources](#the-same-thing-from-several-sources) · [Rows filled in from a service](#rows-filled-in-from-a-service) · [peers](#peers) · [join](#join) · [upsert](#upsert) · [versions](#versions) · [index](#index) · [find](#find)
 
 ## diff
 
@@ -31,6 +31,31 @@ Between pulls that lie years apart the 20% limit speaks often, and rightly asks:
 `diff` on two files sees more than `upsert --delete` and `versions add`, whose table stands in the order of arrival. They look again in the order of each column by which the new file is sorted; a list sorted by none (bike systems, grouped by country) showed only 11 of 38 files cut by 5%. For such a list run `diff` on the two files first.
 
 Not seen either: a cut of fewer than 5 rows, a cut in a source that gives its rows in another order each time, and in a table fed by many pulls a small cut inside a run of equal dates. The first pull has nothing to be held against: ask whether its row count is a round number (1,000, 5,000), the usual limit of an API.
+
+## same
+
+A query was made faster, tidied, or moved to another tool. Write what the old one and the new one give on the same input to two files, then `DW same OLD NEW --key COL [--tol 1e-6]`. The key names one row of the result: the group columns of a summary, the id of a list. Exit 0: every row and column agrees. Exit 1: it says where they part.
+
+`diff` is for two pulls of a source, `same` for two ways to compute one thing. It takes `True` and `true`, a day and its midnight, and numbers a billionth apart for equal, because each tool writes them its own way and the last digits depend on the order of adding up. Whole numbers must match exactly. A key that NEW holds twice is a finding, while `diff` keeps the last row.
+
+Use the whole input. The first 100 rows showed 134 of the 144 slips below.
+
+| What it prints | Usual cause |
+|---|---|
+| rows missing from NEW | an inner join where the old one kept rows without a partner; a blank group (pandas `groupby` drops it unless `dropna=False`, SQL and polars keep it) |
+| rows only in NEW | a filter got lost |
+| the same rows, but ranks, shares or running totals differ | the filter now runs before the window function instead of after it |
+| counts differ, sums do not | `count(col)` leaves blanks out, `count(*)` does not |
+| a mean differs where the column has blanks | sum divided by all rows |
+| blank in NEW only | `CASE` without `ELSE`, or `a + b` with one of them blank |
+| ranks differ at ties only | pandas gives tied values their average rank, SQL `rank()` the lowest |
+| an average per week differs after a day without rows | 7 rows are not 7 days: SQL `RANGE BETWEEN INTERVAL 6 DAYS PRECEDING AND CURRENT ROW`, pandas `rolling("7D")`. On six lists of homes a sum over 7 rows was 4 to 60% too high in the middle case |
+| NEW holds a key more than once | a join that finds several partners: run `join` |
+| tiny gaps everywhere | 32-bit numbers or rounded output: `--tol 1e-6` |
+
+Measured on 16 public tables (395 to 5,881 rows; sales and rental lists, school, road and land registers), each query once in pandas and once in DuckDB. Of 144 rewrites with one of these slips that changed the result, the row count showed 42, the total of a number column 64, the first five rows 108, `same` all 144. On 105 right rewrites it raised no alarm; `diff` without `--move` raised 33, all from the last digits. The slips were chosen by us, so the 144 say what the command can see, not how often people make them.
+
+Not seen: a mistake that both queries share, the order of the rows, and a slip that this input does not touch (a table without blanks hides the ones about blanks).
 
 ## The same thing from several sources
 

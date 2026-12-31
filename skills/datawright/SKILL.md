@@ -1,8 +1,8 @@
 ---
 name: datawright
-description: "Data engineering and data science on one machine: diff snapshots by key, process only new or changed rows, upsert, dedupe, profile or schema-check a CSV or JSON file, find rows about a topic, pick DuckDB or sqlite over Spark. Load it before hand-writing any of this, or splits, bins, drift, calibration or survival code: dw.py has them. Use on 'what changed since last pull', 'index all my run folders', 'diff old.csv and new.csv by id', 'which rows are about X', 'profile this CSV', 'remove duplicate rows', 'fix inconsistent categories', 'can I trust this column', 'build a small pipeline', 'fit a regression to these values or scores', 'find underpriced items', 'are assessments fair or regressive', 'prediction interval for a price', 'price index from repeat sales', 'is location left in the residuals', 'unsmooth appraisal returns', 'days on market', 'churn survival curve', 'default probability from a credit spread', 'why is last month low', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
+description: "Data engineering and data science on one machine: diff snapshots by key, process only new or changed rows, upsert, dedupe, profile or schema-check a CSV or JSON file, find rows about a topic, pick DuckDB or sqlite over Spark. Load it before hand-writing any of this, or splits, bins, drift, calibration or survival code: dw.py has them. Use on 'what changed since last pull', 'index all my run folders', 'diff old.csv and new.csv by id', 'which rows are about X', 'profile this CSV', 'remove duplicate rows', 'fix inconsistent categories', 'can I trust this column', 'build a small pipeline', 'fit a regression to these values or scores', 'find underpriced items', 'are assessments fair or regressive', 'prediction interval for a price', 'price index from repeat sales', 'is my faster query still right', 'unsmooth appraisal returns', 'days on market', 'churn survival curve', 'default probability from a credit spread', 'why is last month low', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
 metadata:
-  version: "0.38.0"
+  version: "0.39.0"
 ---
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
@@ -25,6 +25,7 @@ Read [evergreen.json](evergreen.json). If `contradiction` is set or today is on 
 
 - **Profile first.** Run `DW profile FILE` on every input you did not make, and settle each `warn` line before you trust the column. With fewer than 30 values a column or a group is thin: report it as thin, never as a pass or a fail.
 - **Keep every pull.** Put the date in the file name, never overwrite, and work only on what `DW diff` calls new or changed. Prove it: the same file twice gives zero changes, and a planted change is found.
+- **A query written anew gives the old rows, or it is another query.** Faster, tidier, or moved from pandas to DuckDB or polars: keep the old result, run both on the whole input, and `DW same OLD NEW --key COL` must exit 0. A row count saw 42 of 144 slips.
 - **Write by key** (`DW upsert`, `ON CONFLICT (key) DO UPDATE`, `MERGE`). A second run with the same input leaves the table as it was.
 - **A model needs real outcomes** (sale prices, rents, conversions). Fitted to another model's estimates (assessor values, Zestimates, scores) it learns that formula again and says nothing about the market. With estimates only, use the ratio to the group median, and say that it measures the distance from the estimator, not value.
 - **Score a model on rows it has not seen**, held out by unit, area or date the way it will be used, beside a simple baseline: the majority class, the group median, the last value. Every step that looks at the target runs inside the fold. With the target shuffled the score must fall to chance.
@@ -55,6 +56,7 @@ Read [evergreen.json](evergreen.json). If `contradiction` is set or today is on 
 | to | command |
 |---|---|
 | see what changed since the last pull | `diff OLD NEW --key COL` |
+| prove that a rewritten query still gives the old rows | `same OLD NEW --key COL` |
 | know what a join does to the row count | `join LEFT RIGHT --key COL` |
 | find the source whose numbers are in another unit | `peers FILE --by a,b --source COL --value COL` |
 | insert or update rows in sqlite, and delete when the file is the whole table | `upsert FILE DB --table T --key COL` |

@@ -6,6 +6,16 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20261231-2 · 2026-12-31 · long ids and ids with an underscore are no longer taken for one another (0.39.0)
+because: R-20261231-2
+files: scripts/dw.py (num, norm), tests/test_same.py
+Every command that compares by key or value read numbers through a float. Ids over 16 digits that differ in the last places became one key, and so did `10_1` and `101`: `diff` kept one row of them (with a warning on duplicate keys) and could miss a change, `upsert` refused the file. Digits are now compared as they stand, and an underscore makes a text.
+
+### C-20261231-1 · 2026-12-31 · same: a rewritten query must give the old rows (0.39.0)
+because: R-20261231-1
+files: scripts/dw.py (one_spelling, same_result, cmd_same), SKILL.md (Step 2; Compare, join and store pulls; description), references/snapshots.md (same), references/files.md (Before you give a file away), README.md, tests/test_same.py
+Nothing said to hold a query made faster, or moved to another tool, against the one it replaces. `same` compares two results row by row and says where they part; the page lists which slip leaves which trace. In the description the prompt about location in residuals made room for "is my faster query still right"; `hedonic` still does that job. New too: a hash does not hide a phone number.
+
 ### C-20261230-5 · 2026-12-30 · upsert and versions add count the values that a blank replaces (0.38.0)
 because: R-20261230-5
 files: scripts/dw.py (is_empty, count_in, by_column, upsert, cmd_upsert, versions_add, cmd_versions), references/snapshots.md (upsert, versions), README.md, tests/test_dw.py, tests/test_versions.py

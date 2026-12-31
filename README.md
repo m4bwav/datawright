@@ -46,6 +46,7 @@ From Python: `from datawright_py import dw` and `dw.main(["profile", "data.csv"]
 
 ```
 python skills/datawright/scripts/dw.py diff old.csv new.json --key id [--fields price,owner] [--move 0.10] [--json]
+python skills/datawright/scripts/dw.py same old-result.csv new-result.csv --key id [--tol 1e-6] [--json]
 python skills/datawright/scripts/dw.py profile data.csv [--min-rows 30] [--schema-out schema.json]
 python skills/datawright/scripts/dw.py check new.csv --schema schema.json [--key id] [--json]
 python skills/datawright/scripts/dw.py schema-diff schema-1.0.0.json schema-1.1.0.json [--json]
@@ -84,7 +85,7 @@ python skills/datawright/scripts/dw.py about bins
 
 `about NAME` prints a command's notes: how to read its output, what it cannot see and what it was measured on. `about` alone lists them all. The same notes are the pages in [skills/datawright/references](skills/datawright/references), one per kind of task.
 
-`diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it; `check` exits 1 when any schema rule fails (column rules include `pattern`, `required`, and dataset rules `min_rows` and `fresh`); `schema-diff` exits 1 when a schema change is major; `late` exits 1 while a finished period is not all in. Numbers compare by value, so `101` and `101.0` are the same.
+`diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it; `same` exits 1 when a rewritten query gives other rows than the old one; `check` exits 1 when any schema rule fails (column rules include `pattern`, `required`, and dataset rules `min_rows` and `fresh`); `schema-diff` exits 1 when a schema change is major; `late` exits 1 while a finished period is not all in. Numbers compare by value, so `101` and `101.0` are the same.
 
 ## Keeping current
 
