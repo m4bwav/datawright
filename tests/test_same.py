@@ -45,6 +45,7 @@ class Same(unittest.TestCase):
             with self.subTest(says=says):
                 code, out, _ = self.run_it(OLD, new)
                 self.assertEqual(code, 1); self.assertIn(says, out); self.assertIn("not the same: OLD 31 rows", out)
+        self.assertIn("n: 2 differ, by up to 50% of the value", self.run_it(OLD, but(but(OLD, 2, n="10"), 9, n="13"))[1])   # the larger gap comes first
         self.assertIn("mean: 1 blank in OLD only", self.run_it(but(OLD, 3, mean=""), OLD)[1])
 
     def test_tol_is_for_measures_and_never_for_whole_numbers(self):
@@ -54,6 +55,13 @@ class Same(unittest.TestCase):
         ids = [{"g": str(i), "home": str(9000000001 + i)} for i in range(3)]
         self.assertEqual(self.run_it(ids, but(ids, 1, home="9000000003"), "--tol", "1e-3")[0], 1)
         self.assertEqual(self.run_it(OLD, new, "--tol", "2")[0], 2)
+
+    def test_a_code_that_became_a_number_is_a_difference(self):
+        rows = [{"g": "007", "zip": "02139"}, {"g": "7", "zip": "2139"}, {"g": "x", "zip": "10001"}, {"g": "x ", "zip": "$5"}]
+        self.assertEqual(self.run_it(rows, rows)[0], 0)                                        # 007 and 7, "x" and "x " are four keys
+        for i, v in ((0, "2139"), (3, "5"), (2, "10001 ")):
+            self.assertEqual(self.run_it(rows, but(rows, i, zip=v))[0], 1, v)
+        self.assertEqual(self.run_it(rows, but(rows, 2, zip="10001.0"))[0], 0)
 
     def test_a_sum_that_cancels_to_nothing(self):
         rows = [{"g": str(i), "v": v} for i, v in enumerate(("1000.5", "0", "-3.25"))]
@@ -81,7 +89,7 @@ class Same(unittest.TestCase):
 
 class LongIds(unittest.TestCase):
     def test_norm_keeps_every_digit(self):
-        for a, b in (("1234567890123456781", "1234567890123456782"), ("10_1", "101"), ("-1234567890123456781", "-1234567890123456782"), ("1,234,567,890,123,456,781", "1,234,567,890,123,456,782")):
+        for a, b in (("1234567890123456781", "1234567890123456782"), ("10_1", "101"), ("-1234567890123456781", "-1234567890123456782"), ("-1234567890123456781", "1234567890123456781"), ("1,234,567,890,123,456,781", "1,234,567,890,123,456,782")):
             self.assertNotEqual(dw.norm(a), dw.norm(b))
         for a, b in (("007", "7"), ("101.0", "101"), ("1,234", "1234"), ("1234567890123456781.0", "1234567890123456781"), ("$1,234,567,890,123,456,781", "1234567890123456781"), (1234567890123456781, "1234567890123456781"), ("0", "-0"), ("000", "0"), ("1e3", "1000")):
             self.assertEqual(dw.norm(a), dw.norm(b))

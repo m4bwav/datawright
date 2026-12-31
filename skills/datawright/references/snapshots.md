@@ -36,9 +36,9 @@ Not seen either: a cut of fewer than 5 rows, a cut in a source that gives its ro
 
 A query was made faster, tidied, or moved to another tool. Write what the old one and the new one give on the same input to two files, then `DW same OLD NEW --key COL [--tol 1e-6]`. The key names one row of the result: the group columns of a summary, the id of a list. Exit 0: every row and column agrees. Exit 1: it says where they part.
 
-`diff` is for two pulls of a source, `same` for two ways to compute one thing. It takes `True` and `true`, a day and its midnight, and numbers a billionth apart for equal, because each tool writes them its own way and the last digits depend on the order of adding up. Whole numbers must match exactly. A key that NEW holds twice is a finding, while `diff` keeps the last row.
+`diff` is for two pulls of a source, `same` for two ways to compute one thing. It takes `True` and `true`, a day and its midnight, and numbers a billionth apart for equal, because each tool writes them its own way and the last digits depend on the order of adding up. Whole numbers must match exactly, and so must text: `02139` and `2139` are two things here, `diff` calls them one. A key that NEW holds twice is a finding, while `diff` keeps the last row.
 
-Use the whole input. The first 100 rows showed 134 of the 144 slips below.
+Use the whole input. The first 100 rows showed 389 of the 424 slips below.
 
 | What it prints | Usual cause |
 |---|---|
@@ -53,7 +53,7 @@ Use the whole input. The first 100 rows showed 134 of the 144 slips below.
 | NEW holds a key more than once | a join that finds several partners: run `join` |
 | tiny gaps everywhere | 32-bit numbers or rounded output: `--tol 1e-6` |
 
-Measured on 16 public tables (395 to 5,881 rows; sales and rental lists, school, road and land registers), each query once in pandas and once in DuckDB. Of 144 rewrites with one of these slips that changed the result, the row count showed 42, the total of a number column 64, the first five rows 108, `same` all 144. On 105 right rewrites it raised no alarm; `diff` without `--move` raised 33, all from the last digits. The slips were chosen by us, so the 144 say what the command can see, not how often people make them.
+Measured on 55 public tables (205 to 38,553 rows; home lists, road, land and health registers), each query once in pandas and once in DuckDB; 39 of the tables were drawn after the command was done. Of 424 rewrites with one of these slips that changed the result, the row count showed 141, the total of a number column 205, the first five rows 339, `same` all 424. On 339 right rewrites it raised no alarm; `diff` without `--move` raised 87, all from the last digits. The slips were chosen by us, so the 424 say what the command can see, not how often people make them.
 
 Not seen: a mistake that both queries share, the order of the rows, and a slip that this input does not touch (a table without blanks hides the ones about blanks).
 

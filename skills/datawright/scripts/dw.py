@@ -539,6 +539,15 @@ def one_spelling(v):
     return m[1] if clock == "00:00" else f"{m[1]} {clock}"
 
 
+FIGURE = re.compile(r"-?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
+
+
+def exact(v) -> str:
+    """The text two results must share: 7 and 7.0 are one number, 007, "7 " and "$7" are other texts (a ZIP code that lost its zero)."""
+    v = one_spelling(v)
+    return "" if is_null(v) else norm(v) if FIGURE.fullmatch(s := str(v)) else s
+
+
 # harvestwright: books python-polars-the-definitive-guide-transforming (Janssens and Nieuwdorp, ch. 1) and polars-cookbook-yuki-kakegawa (Kakegawa, ch. 12): two rewritten queries that gave other rows, unnoticed - 2026-12-31
 def same_result(old: list[dict], new: list[dict], key: list[str], fields: list[str] | None = None, tol: float = 1e-9) -> dict:
     """Two results of one query, held against each other row by row. A number may differ by TOL of its size (the last digits
@@ -551,8 +560,7 @@ def same_result(old: list[dict], new: list[dict], key: list[str], fields: list[s
     for side, rows in (("OLD", old), ("NEW", new)):
         seen, again = {}, {}
         for r in rows:
-            r = {c: one_spelling(v) for c, v in r.items()}
-            k = tuple(norm(r.get(c)) for c in key)
+            k = tuple(exact(r.get(c)) for c in key)
             if k in seen:
                 again[k] = again.get(k, 1) + 1
             else:
@@ -574,13 +582,13 @@ def same_result(old: list[dict], new: list[dict], key: list[str], fields: list[s
             if k not in n:
                 continue
             a, b = r.get(c), n[k].get(c)
-            s, t = norm(a), norm(b)
+            s, t = exact(a), exact(b)
             if s == t:
                 continue
             if not s or not t:
                 d["blank_in_new" if s else "blank_in_old"] += 1
             else:
-                x, y = num(a), num(b)
+                x, y = (num(u) if FIGURE.fullmatch(u) else None for u in (s, t))
                 if x is None or y is None:
                     d["differ"] += 1
                 else:
