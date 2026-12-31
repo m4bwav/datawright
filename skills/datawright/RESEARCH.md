@@ -66,6 +66,7 @@ Newest first. One entry per material finding; a quiet refresh gets one entry say
 - Planted: one wrong cell (ten times the value, one digit off, two cells swapped) in a column of a rule that held. Of the faults that broke the rule, `rules` named the row in 45 of 45 unseen cases, and `check` with the drafted schema of the single columns in 21.
 - The Census file of 3,144 counties: it found that each year's population is last year's plus the change, births less deaths, and both kinds of migration, 15 formulas, and no false one.
 - A first version without the test against chance took 82 seconds for 127 columns and called hundreds of quotients near zero a rule; with it 2.4 seconds. A single cell with many decimals once undid the rounding of its column, so the places are those of nearly all values.
+- A second check on 95 more tables (seed 6262062) and five of New York, Chicago and the Census: 9 of 25 broken rules were one false kind, a percentage held against its own count (`Foster (%) <= Foster`). They are no longer compared; over 476 tables that took out 10 of 120 broken rules, all of that kind, and no other. The language agreed with a second evaluator on 159,272 random cells but for one where terms cancel out. Whole numbers are now compared exactly: ids that differ in the last digit had passed as equal.
 - Not tested: whether an agent picks `rules` by itself when a table looks clean.
 - Sources: https://www2.census.gov/programs-surveys/popest/datasets/2020-2024/ (read 2026-12-31)
 - Magnitude: moderate

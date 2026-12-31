@@ -9,7 +9,7 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 ### C-20261231-4 · 2026-12-31 · rules: which rows contradict themselves, and rules between columns in check (0.41.0)
 because: R-20261231-4
 files: scripts/dw.py (row_rule, run_rules, find_rules, cmd_rules, check, schema_diff), SKILL.md (Look at a file), references/files.md (check, rules), README.md, tests/test_rules.py
-`check` and `profile` looked at each column alone and passed a row with no orders but revenue. `check` now reads rules such as `end >= start` or `total = price * qty within 0.01` from a list `rows` in the schema, `schema-diff` compares them, and `rules` finds them: it names the rows that break what nearly all others keep, without being told what to look for.
+`check` and `profile` looked at each column alone and passed a row with no orders but revenue. `check` now reads rules such as `end >= start` or `total = price * qty within 0.01` from a list `rows` in the schema, `schema-diff` compares them, and `rules` finds them: it names the rows that break what nearly all others keep, without being told what to look for. Whole numbers are compared exactly, long ids too.
 
 ### C-20261231-3 · 2026-12-31 · tally: the same sums on both sides of a step (0.40.0)
 because: R-20261231-3

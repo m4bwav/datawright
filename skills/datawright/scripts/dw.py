@@ -949,12 +949,18 @@ def day_and_clock(v, day_first: bool = False) -> float | None:
     return d.toordinal() + (h * 3600 + int(m[2]) * 60 + float(m[3] or 0)) / 86400
 
 
+def whole_num(v) -> int | float | None:
+    """As num, but a whole number of 16 digits or more stays exact: as floats two such ids that differ in the last digit are one."""
+    x = num(v)
+    return int(s) if x is not None and 1e15 <= abs(x) < 1e300 and (s := norm(v)).lstrip("-").isdigit() else x
+
+
 def rule_column(rows: list[dict], c: str) -> dict:
     """A column as rules read it: numbers, days (as numbers) or text, with None for a blank cell and `odd` for one that does not fit the kind."""
     raw = [r.get(c) for r in rows]
     full = [v for v in raw if not is_null(v)]
     first = day_first_in(full)
-    for kind, read in (("number", num), ("date", lambda v: day_and_clock(v, first))):
+    for kind, read in (("number", whole_num), ("date", lambda v: day_and_clock(v, first))):
         vals = [None if is_null(v) else read(v) for v in raw]
         vals = [v if v is None or math.isfinite(v) else None for v in vals]
         if full and sum(v is not None for v in vals) >= 0.98 * len(full):
@@ -990,7 +996,7 @@ def row_rule(text: str, column, value: bool = False):
 
     def cell(name):
         col = column(name)
-        return lambda n, seen: seen.append(abs(x)) or x if isinstance(x := col["v"][n], float) else x
+        return lambda n, seen: seen.append(abs(x)) or x if isinstance(x := col["v"][n], (int, float)) else x
 
     def atom():
         nonlocal pos
@@ -1070,8 +1076,9 @@ def row_rule(text: str, column, value: bool = False):
                 if op not in ("=", "==", "!="):
                     raise ValueError(f"rule {text!r}: text can only be = or !=")
                 return (one_spelling(norm(x)) == one_spelling(norm(y))) == (op != "!=")
-            slack = (by / 100 * abs(y) if share else by) + 1e-12 * max([abs(x), abs(y), *seen])
-            return (abs(x - y) <= slack if op in ("=", "==") else abs(x - y) > slack if op == "!=" else x <= y + slack if op == "<=" else x >= y - slack if op == ">=" else x < y if op == "<" else x > y)
+            exact = all(isinstance(v, int) or v.is_integer() and abs(v) < 1e15 for v in (x, y))   # two whole numbers: an id one off is another id
+            slack = (by / 100 * abs(y) if share else by) + (0 if exact else 1e-12 * max([abs(x), abs(y), *seen]))
+            return (abs(x - y) <= slack if op in ("=", "==") else abs(x - y) > slack if op == "!=" else x - y <= slack if op == "<=" else y - x <= slack if op == ">=" else x < y if op == "<" else x > y)
         return run
 
     if value:
@@ -1111,6 +1118,7 @@ def run_rules(rows: list[dict], rules: list) -> list[dict]:
 
 
 OPPOSITES = [("start", "end"), ("begin", "end"), ("from", "to"), ("min", "max"), ("minimum", "maximum"), ("low", "high"), ("lower", "upper"), ("first", "last"), ("net", "gross"), ("opened", "closed"), ("used", "total")]
+SHARE_NAME = re.compile(r"%|percent|pct|(?:^|[^a-z])(?:rate|ratio|share)(?:[^a-z]|$)", re.I)
 PLAIN_WORDS = {"the", "of", "and", "in", "to", "by", "num", "number", "count", "code", "id", "class", "type", "name", "no", "value", "data"}
 
 
@@ -1186,7 +1194,7 @@ def find_rules(rows: list[dict], most: float = 0.02) -> list[dict]:
         common = {w for w, k in Counter(w for s in words.values() for w in s).items() if k > 6}
         for a in cs:
             for b in cs:
-                if a != b and (close := 2 if kind == "date" else related(words[a], words[b], common)):
+                if a != b and (close := 2 if kind == "date" else 0 if bool(SHARE_NAME.search(a)) != bool(SHARE_NAME.search(b)) else related(words[a], words[b], common)):   # a percentage and its count are on two scales
                     bad = find_order(cols[a]["v"], cols[b]["v"], close, most)
                     if bad is not None:
                         keep("order", f"{quoted(a)} <= {quoted(b)}", bad, sum(p is not None and q is not None for p, q in zip(cols[a]["v"], cols[b]["v"])), [a, b])
@@ -1303,7 +1311,9 @@ def cmd_rules(a) -> int:
     if a.schema:
         p = Path(a.schema)
         sch = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"columns": {}}
-        have = sch.setdefault("rows", [])
+        if not isinstance(sch, dict) or not isinstance(sch.get("rows") or [], list):
+            raise ValueError(f"{a.schema} is no schema: an object with columns and a list of rows was expected")
+        have = sch.get("rows") or []
         new = [t for r in found for t in r.get("rules", [r["rule"]]) if t not in have]
         p.write_text(json.dumps({**sch, "rows": have + new}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if a.json:

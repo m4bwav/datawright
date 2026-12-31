@@ -52,6 +52,13 @@ class Language(unittest.TestCase):
         rows = [{"x": "10000000.10", "y": "0.20", "z": "10000000.30"}, {"x": "10000000.10", "y": "0.20", "z": "10000000.31"}, {"x": "0.1", "y": "0.2", "z": "0.3"}]
         self.assertEqual(broken(rows, "z = x + y"), [1]); self.assertEqual(broken(rows, "y = z - x"), [1])
 
+    def test_two_ids_that_differ_in_the_last_digit_are_two(self):
+        for n in (1234567890123, 9007199254740990, 100000000000000001):
+            rows = [{"a": str(n), "b": str(n)}, {"a": str(n), "b": str(n + 1)}, {"a": n + 1, "b": n}, {"a": f"-{n}", "b": f"-{n + 1}"}]
+            with self.subTest(n=n):
+                self.assertEqual(broken(rows, "a = b"), [1, 2, 3]); self.assertEqual(broken(rows, "a <= b"), [2, 3]); self.assertEqual(broken(rows, "a = b within 1"), [])
+        self.assertEqual(broken([{"x": "0.1", "y": "30000000000000", "z": "3000000000000"}], "z = x * y"), [])
+
     def test_hours_count_within_a_day(self):
         rows = [{"s": "2026-01-02 09:30", "e": "2026-01-02T10:00:00"}, {"s": "2026-01-02 11:30", "e": "2026-01-02 10:00"}, {"s": "1/2/2026 11:30 AM", "e": "1/2/2026 1:00 PM"}, {"s": "1/2/2026 12:10 AM", "e": "1/2/2026 1:00 AM"}]
         self.assertEqual(broken(rows, "s <= e"), [1])
@@ -135,6 +142,14 @@ class Finding(unittest.TestCase):
         for i in range(0, 400, 20):
             rows[i]["sleep_rate"] = rows[i]["asthma_rate"]
         self.assertEqual(self.found(rows), {"asthma_rate <= sleep_rate": []})
+
+    def test_a_percentage_is_not_held_against_its_count(self):
+        r = random.Random(11); rows = [{"foster (%)": f"{k / 9:.1f}", "foster": str(k), "foster_max": str(k + r.randrange(9))} for k in (r.randrange(300) for _ in range(400))]
+        self.assertEqual({k for k in self.found(rows) if "<=" in k}, {"foster <= foster_max"})
+
+    def test_a_long_id_stored_twice(self):
+        rows = [{"ref": str(10 ** 17 + 7919 * i), "copy": str(10 ** 17 + 7919 * i + (i in (5, 90)))} for i in range(200)]
+        self.assertEqual(self.found(rows), {"copy = ref": [5, 90]})
 
     def test_a_word_that_many_columns_share_says_nothing(self):
         r = random.Random(9); rows = []
@@ -221,6 +236,13 @@ class Command(unittest.TestCase):
         s = json.loads(Path(self.schema).read_text(encoding="utf-8")); self.assertEqual(s["version"], "1.0.0"); self.assertEqual(s["rows"][0], "qty > 0"); self.assertEqual(len(s["rows"]), len(set(s["rows"]))); self.assertIn("refund = blank when refund_reason = blank", s["rows"])
         code, out, _ = self.run_it("check", self.csv, "--schema", self.schema); self.assertEqual(code, 1); self.assertIn("FAIL total = goods + shipping: 1 rows, e.g. 8", out)
         self.write(orders(300, seed=8)); code, out, _ = self.run_it("check", self.csv, "--schema", self.schema); self.assertEqual(code, 0, out); self.assertIn("rules between columns pass", out)
+
+    def test_a_schema_without_rules_and_a_file_that_is_none(self):
+        Path(self.schema).write_text('{"columns": {}, "rows": null}', encoding="utf-8")
+        self.assertEqual(self.run_it("rules", self.csv, "--schema", self.schema)[0], 0); self.assertIn("order_date <= ship_date", json.loads(Path(self.schema).read_text(encoding="utf-8"))["rows"])
+        for text in ("[1, 2]", '{"rows": "a <= b"}'):
+            Path(self.schema).write_text(text, encoding="utf-8"); code, _, err = self.run_it("rules", self.csv, "--schema", self.schema)
+            self.assertEqual(code, 2); self.assertIn("is no schema", err); self.assertEqual(Path(self.schema).read_text(encoding="utf-8"), text)
 
     def test_refusals(self):
         for args in (("--most", "0.5"), ("--most", "-1"), ("--cols", "nope")):

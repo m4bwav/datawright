@@ -65,7 +65,7 @@ What it prints is a lead. Open the rows, and ask of each rule whether it must ho
 - `sum(q1, q2, q3)` counts a blank part as 0. Elsewhere a blank cell or a zero divisor means that the rule says nothing about the row, so add a rule for it: `rate = blank when visits = 0`.
 - A name with blanks or signs stands in backticks: `` `Date Received` <= `Full Response Date` ``.
 
-Not seen: a table under 30 rows, a rule that more rows break than `--most` allows, a formula of more than two columns that are not neighbours, and a fault that breaks no rule (an end date ten years too late). On 45 wrong cells planted in unseen public tables it named all 45 rows that broke a rule; `check` with the drafted schema of the single columns named 21.
+Not seen: a table under 30 rows, a rule that more rows break than `--most` allows, a formula of more than two columns that are not neighbours, and a fault that breaks no rule (an end date ten years too late). Hours are read as they are written: an offset such as `+02:00` is not applied, so do not compare two time zones. On 45 wrong cells planted in unseen public tables it named all 45 rows that broke a rule; `check` with the drafted schema of the single columns named 21.
 
 ## schema-diff
 
