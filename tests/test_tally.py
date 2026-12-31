@@ -108,6 +108,28 @@ class Tally(unittest.TestCase):
         code, out, _ = self.run_it(ORDERS, month(ORDERS), "--by", "shop=month", "--sum", "amount=total"); self.assertEqual(code, 1); self.assertIn("stands in both files: A has A, B; B has 2026-01", out)
         code, out, _ = self.run_it([], [], "--by", "ts"); self.assertEqual(code, 1); self.assertIn("A has none; B has none", out)
 
+    def test_order_note_and_a_group_worth_nothing(self):
+        b = month(ORDERS); b[0]["total"] = f"{float(b[0]['total']) + 1:.2f}"; b[2]["total"] = f"{float(b[2]['total']) + 900:.2f}"; b[3]["total"] = f"{float(b[3]['total']) - 3:.2f}"
+        out = self.run_it(ORDERS, b, *self.SUMMARY)[1]
+        self.assertLess(out.index("  2026-03:"), out.index("  2026-04:")); self.assertLess(out.index("  2026-04:"), out.index("  2026-01:"))   # the largest first
+        self.assertNotIn("still filling", out); self.assertNotIn("another unit", out)              # a summary is no pull, and three ratios are no unit
+        b = month(ORDERS) + [{"month": "2026-05", "total": "0.00", "n": 0}]
+        code, out, _ = self.run_it(ORDERS, b, *self.SUMMARY); self.assertEqual(code, 1); self.assertIn("only in B: 1 (2026-05), rows 0", out)
+
+    def test_whole_numbers_written_with_a_point(self):
+        b = [{**r, "total": r["total"] + ".0"} for r in month(ORDERS, 0)]                       # 6289.0, as pandas writes it
+        self.assertEqual(self.run_it(ORDERS, b, *self.SUMMARY)[0], 0)
+
+    def test_days_written_day_first(self):
+        a = [{"d": f"{d:02}/{m:02}/2026", "v": d} for m in (3, 4) for d in range(1, 31)]
+        code, out, _ = self.run_it(a, [{"d": f"2026-{m:02}", "t": 465} for m in (3, 4)], "--by", "d", "--per", "month", "--sum", "v=t")
+        self.assertEqual(code, 0, out)
+
+    def test_infinity_is_no_number_to_add(self):
+        a = [dict(r) for r in ORDERS]; a[1]["amount"] = "inf"
+        code, out, _ = self.run_it(a, month(ORDERS), *self.SUMMARY)
+        self.assertEqual(code, 1); self.assertIn("A: 1 rows without a number in amount", out); self.assertIn("1 of 4 in both files differ", out)
+
     def test_json(self):
         r = json.loads(self.run_it(ORDERS, month(ORDERS[1:]), *self.SUMMARY, "--json")[1])
         self.assertEqual((r["agree"], r["both"], r["differ"][0]["group"], r["differ"][0]["rows"]), (False, 4, ["2026-01"], [100, 99]))
