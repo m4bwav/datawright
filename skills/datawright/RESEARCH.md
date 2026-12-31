@@ -60,6 +60,22 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261231-2 · 2026-12-31 · Ids read as numbers run into each other
+- Summary: found while testing `same`. `norm` turned every number-like text into a float, which holds about 16 digits, and Python's `float` reads `10_1` as 101. Three ids 1234567890123456781 to 3 gave one key in `diff`, `upsert`, `join`, `dedupe`, `index` and `versions`; a planted change in the second went unseen.
+- Magnitude: moderate
+- Applied: C-20261231-2
+
+### R-20261231-1 · 2026-12-31 · Does a rewritten query give the old rows, and what would notice if not
+- Summary: two books on polars print a rewritten query that gives something else, and neither remarks on it. Jeroen Janssens and Thijs Nieuwdorp, *Python Polars: The Definitive Guide* (early release, 2025, ch. 1): the lazy version of a showcase lacks a date filter, and the row counts in print differ by 208. Yuki Kakegawa, *Polars Cookbook* (2024, ch. 12): the query called optimized filters before it ranks, so the ranks mean something else.
+- Own check: 16 public tables (7 from open-data portals of Canada and Virginia, 9 lists of homes sold, for sale or for rent), six or seven queries each, the old one in pandas, the right and the slipped new one in DuckDB 2.0.1. Of 169 slipped rewrites 144 changed the result. Seen by the row count 42, by the total of one number column 64, by the first five rows 108, by `same` 144, by `same` on the first 100 rows of the result 134. Right rewrites: 105, no alarm from `same`, 33 from `diff` without `--move`.
+- Held-out: 39 more tables (California, Virginia, United Kingdom, Canada), drawn at random after the command was done; one of them showed that keys which differ by a blank at the end were merged, so text is now compared as it stands, and all three sets were run again. Of 280 slips that changed the result: row count 99, total 141, first five rows 231, `same` 280, `same` on 100 rows 255. Right rewrites: 234, no alarm, 54 from `diff`, 3 from `diff --move 1e-9` (sums that cancel to nothing).
+- A sum over 7 rows against one over 7 days, homes sold or listed per day in six lists: 1.04 to 1.60 times as high in the middle case, the same on 0 to 50% of the days.
+- Hashes: 1.4 million SHA-256 a second in plain Python on one core; 1,000 phone numbers of a known area code all found in 6 seconds.
+- Not taken: traps of polars itself (nulls sorted first, `unique` without a fixed order, `set_sorted` on unsorted rows). The books are written for 1.x, polars is not installed here, and nothing was run on 2.x.
+- Sources: https://www.ftc.gov/policy/advocacy-research/tech-at-ftc/2024/07/no-hashing-still-doesnt-make-your-data-anonymous (read 2026-12-31)
+- Magnitude: moderate
+- Applied: C-20261231-1
+
 ### R-20261230-5 · 2026-12-30 · A change file with empty fields: cleared, or not sent
 <!-- harvestwright: book snowflake-data-warehouse-engineering-by-martin tier - 2026-12-30 -->
 - Summary: found while reading the chapter on loading changes (ch. 7) of Martin, Snowflake Data Warehouse Engineering: our `upsert` replaced a stored price with an empty one and called the row updated. Both readings of an empty field are common, and the file cannot tell which one holds, so the default stays and the result says what was replaced.

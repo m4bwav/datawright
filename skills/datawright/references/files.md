@@ -2,7 +2,7 @@
 
 What a file holds, whether it keeps its promises, and two repairs with a stated policy. `DW` is `python "<the skill's folder>/scripts/dw.py"`; `DW about NAME` prints one section of this page.
 
-Contents: [profile](#profile) · [totals](#totals) · [check](#check) · [schema-diff](#schema-diff) · [series](#series) · [late](#late) · [dedupe](#dedupe) · [normalize](#normalize) · [near](#near) · [fd](#fd) · [duck](#duck)
+Contents: [profile](#profile) · [totals](#totals) · [check](#check) · [schema-diff](#schema-diff) · [series](#series) · [late](#late) · [dedupe](#dedupe) · [normalize](#normalize) · [near](#near) · [fd](#fd) · [duck](#duck) · [Before you give a file away](#before-you-give-a-file-away)
 
 ## profile
 
@@ -114,3 +114,9 @@ Limits: broken quotes (`"5" pipe"`) are read in more than one way, so there only
 Several files in one `read_csv(['a.csv', 'b.csv'])` are joined by column name, whatever the order. A column that only a later file has is dropped without a word; `union_by_name=true` keeps it. Run `duck` on each file first, then write the types out with `columns={...}` for a load that repeats.
 
 For a sample use `USING SAMPLE 10 PERCENT (bernoulli)`: the plain form picks whole blocks and gave 0 of 3,000 rows in 8 of 8 tries.
+
+## Before you give a file away
+
+A hash does not hide a phone number, a tax or social security number, a date of birth or an email address: whoever has the file hashes all possible values and looks yours up. 1,000 phone numbers of one area code, hashed with SHA-256, were all found again in 6 seconds on one core; all nine-digit numbers take 12 minutes. A longer hash does not help.
+
+Leave the column out. Rows that must stay linkable get a random number, with the table that ties it to the person kept somewhere else, or a keyed hash (`hmac.new(secret, value, "sha256")`) whose secret never leaves you. The person can still be told apart by what is left (a rare job in a small town), and the US trade commission holds that a stable id still tracks a person ([FTC, 2024](https://www.ftc.gov/policy/advocacy-research/tech-at-ftc/2024/07/no-hashing-still-doesnt-make-your-data-anonymous)).

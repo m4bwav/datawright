@@ -346,7 +346,7 @@ def is_null(v) -> bool:
 
 
 def num(v):
-    if is_null(v) or isinstance(v, bool):
+    if is_null(v) or isinstance(v, bool) or isinstance(v, str) and "_" in v:   # float("10_1") is 101: Python's own spelling, in a file it is a code
         return None
     try:
         return float(str(v).replace(",", "").replace("$", "").strip())
@@ -357,10 +357,16 @@ def num(v):
 def norm(v) -> str:
     if is_null(v):
         return ""
+    s = str(v).strip()
+    if s.isascii() and s.isdigit():                                            # exact at any length: a float holds 16 digits, an id has more
+        return s.lstrip("0") or "0"
     n = num(v)
-    if n is not None:
-        return str(int(n)) if n.is_integer() and abs(n) < 1e15 else repr(n)
-    return str(v).strip()
+    if n is None:
+        return s
+    if n.is_integer() and abs(n) < 1e15:
+        return str(int(n))
+    long = re.fullmatch(r"([-+]?)([\d,]{16,})(\.0*)?", s.replace("$", ""))
+    return ("-" if long[1] == "-" else "") + (long[2].replace(",", "").lstrip("0") or "0") if long else repr(n)
 
 
 def fingerprint(row: dict, fields: list[str]) -> str:
@@ -514,6 +520,101 @@ def diff(old: list[dict], new: list[dict], key: list[str], fields: list[str] | N
             res["unchanged"] += 1
     res["dropped"] = [list(k) for k in o if k not in n]
     res["short"] = "; ".join(filter(None, (cut_line(new), cut_short(o, n))))
+    return res
+
+
+STAMP = re.compile(r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)(?::(\d\d)(?:\.(\d+))?)?(?:Z|\+00(?::?00)?|([-+]\d\d)(?::?(\d\d))?)?")
+
+
+def one_spelling(v):
+    """A value as every tool would write it: True and true, a day and its midnight, T and a blank before the hour."""
+    s = str(v).strip()
+    if s.lower() in ("true", "false"):
+        return s.lower()
+    if s.lower() in ("infinity", "+infinity", "+inf", "-infinity"):
+        return "-inf" if s[0] == "-" else "inf"
+    m = STAMP.fullmatch(s)
+    if not m:
+        return v
+    rest = (m[4] or "").rstrip("0")
+    clock = m[2] + (f":{m[3] or '00'}" + (f".{rest}" if rest else "") if (m[3] or "00") != "00" or rest else "")
+    zone = m[5] + (m[6] if m[6] not in (None, "00") else "") if m[5] else ""
+    return m[1] if clock == "00:00" and not zone else f"{m[1]} {clock}{zone}"
+
+
+FIGURE = re.compile(r"-?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
+
+
+def exact(v) -> str:
+    """The text two results must share: 7 and 7.0 are one number, 007, "7 " and "$7" are other texts (a ZIP code that lost its zero)."""
+    if isinstance(v, (dict, list)):
+        return json.dumps(v, sort_keys=True, default=str)
+    v = one_spelling(v)
+    return "" if is_null(v) else norm(v) if FIGURE.fullmatch(s := str(v)) else s
+
+
+# harvestwright: books python-polars-the-definitive-guide-transforming (Janssens and Nieuwdorp, ch. 1) and polars-cookbook-yuki-kakegawa (Kakegawa, ch. 12): two rewritten queries that gave other rows, unnoticed - 2026-12-31
+def same_result(old: list[dict], new: list[dict], key: list[str], fields: list[str] | None = None, tol: float = 1e-9) -> dict:
+    """Two results of one query, held against each other row by row. A number may differ by TOL of its size (the last digits
+    depend on the order of adding up); whole numbers may not, since they are counts and ids."""
+    cols = {side: list(dict.fromkeys(c for r in rows for c in r)) for side, rows in (("OLD", old), ("NEW", new))}
+    for side, rows in (("OLD", old), ("NEW", new)):
+        if rows and (lost := [k for k in key + (fields or []) if k not in cols[side]]):
+            raise ValueError(f"{', '.join(lost)} not in the columns of {side}: {', '.join(map(str, cols[side]))}")
+    tables, repeated = {}, {}
+    for side, rows in (("OLD", old), ("NEW", new)):
+        seen, again = {}, {}
+        for r in rows:
+            k = tuple(exact(r.get(c)) for c in key)
+            if k in seen:
+                again[k] = again.get(k, 1) + 1
+            else:
+                seen[k] = r
+        tables[side], repeated[side] = seen, again
+    if repeated["OLD"]:
+        k = next(iter(repeated["OLD"]))
+        raise ValueError(f"--key {','.join(key)} does not name one row in OLD: {len(repeated['OLD']):,} of {len(tables['OLD']):,} keys repeat, such as {list(k)}. Add a column to --key")
+    o, n = tables["OLD"], tables["NEW"]
+    both = fields or [c for c in cols["OLD"] if c not in key and (c in cols["NEW"] or not new)]
+    res = {"key": key, "old_rows": len(old), "new_rows": len(new), "missing": [list(k) for k in o if k not in n], "extra": [list(k) for k in n if k not in o],
+           "repeated": [[list(k), c] for k, c in repeated["NEW"].items()], "columns": {}, "examples": [], "rounding": 0.0, "near_zero": {},
+           "only_old": [c for c in cols["OLD"] if new and not fields and c not in cols["NEW"]], "only_new": [c for c in cols["NEW"] if old and not fields and c not in cols["OLD"]]}
+    wrong = {}
+    for c in both:
+        size, d = max((abs(x) for r in o.values() if (x := num(r.get(c))) is not None and math.isfinite(x)), default=0), Counter()
+        far = 0.0
+        for k, r in o.items():
+            if k not in n:
+                continue
+            a, b = r.get(c), n[k].get(c)
+            s, t = exact(a), exact(b)
+            if s == t:
+                continue
+            if not s or not t:
+                d["blank_in_new" if s else "blank_in_old"] += 1
+            else:
+                x, y = (num(u) if FIGURE.fullmatch(u) else None for u in (s, t))
+                if x is None or y is None:
+                    d["differ"] += 1
+                else:
+                    gap = abs(x - y) / max(abs(x), abs(y)) if x != y else 0.0  # x == y: two ids too long for a float
+                    whole = s.lstrip("-").isdigit() and t.lstrip("-").isdigit()
+                    if not whole and gap <= tol:
+                        res["rounding"] = max(res["rounding"], gap)
+                        continue
+                    if not whole and abs(x - y) <= tol / 1000 * size:          # a sum that cancels out: on 739 columns the leftovers reached 1.5e-12 of the largest value
+                        z = res["near_zero"].setdefault(c, {"values": 0, "largest_step": 0.0, "of": size, "example": [a, b]})
+                        z["values"] += 1
+                        z["largest_step"] = max(z["largest_step"], abs(x - y))
+                        continue
+                    d["differ"] += 1
+                    far = max(far, gap)
+            wrong.setdefault(k, {})[c] = [a, b]
+        if d:
+            res["columns"][c] = {**{x: d[x] for x in ("differ", "blank_in_new", "blank_in_old")}, "largest_gap": far}
+    res["compared"], res["rows_that_differ"] = len(both), len(wrong)
+    res["examples"] = [{"key": list(k), "fields": v} for k, v in wrong.items()]
+    res["same"] = bool(o) and not (res["missing"] or res["extra"] or res["repeated"] or wrong or res["only_old"] or res["only_new"])
     return res
 
 
@@ -1644,6 +1745,46 @@ def cmd_diff(a) -> int:
         if thin:
             print(f"thin: fewer than {a.min_rows} rows on one side; counts are not a trend")
     return 1 if n_change else 0
+
+
+def cmd_same(a) -> int:
+    listed = lambda text: [c.strip() for c in text.split(",") if c.strip()]
+    if not 0 <= a.tol < 1:
+        raise ValueError("--tol is a fraction, 0 or more and under 1")
+    if not listed(a.key):
+        raise ValueError("--key names no column")
+    r = same_result(load(a.old), load(a.new), listed(a.key), listed(a.fields) if a.fields else None, a.tol)
+    if a.json:
+        r["examples"] = r["examples"][:a.show]
+        print(json.dumps(r, indent=2, default=str))
+        return 0 if r["same"] else 1
+    few = f"few: with {r['old_rows']} rows a wrong filter or window may not show. Run both on the whole input" if r["old_rows"] < 30 else ""
+    if r["same"]:
+        print(f"same result: {r['old_rows']:,} rows and {r['compared']} columns agree by {','.join(a.key.split(','))}"
+              + (f"; numbers differ by {r['rounding']:.1g} of their size at most" if r["rounding"] else "") + ". The order of the rows was not compared")
+        for c, z in r["near_zero"].items():
+            print(f"  {c}: {z['values']:,} small values lie up to {z['largest_step']:.2g} apart, such as {z['example'][0]} and {z['example'][1]}. Beside the largest one ({z['of']:.2g}) that is rounding if they are sums that cancel out, and a finding if not")
+        print(few, end="\n" if few else "")
+        return 0
+    if not r["old_rows"] and not r["new_rows"]:
+        print("both results are empty: that proves nothing")
+        return 1
+    print(f"not the same: OLD {r['old_rows']:,} rows, NEW {r['new_rows']:,}, {r['rows_that_differ']:,} rows with the same key hold other values")
+    such = lambda keys: ", such as " + "; ".join(",".join(k) or "(blank)" for k in keys[:3])
+    for keys, text in ((r["missing"], "rows missing from NEW"), (r["extra"], "rows only in NEW"), ([k for k, _ in r["repeated"]], "keys that NEW holds more than once (a join with several partners?)")):
+        if keys:
+            print(f"  {text}: {len(keys):,}{such(keys)}")
+    for side, cols in (("OLD", r["only_old"]), ("NEW", r["only_new"])):
+        if cols:
+            print(f"  columns only in {side}: {', '.join(map(str, cols))}")
+    for c, d in r["columns"].items():
+        parts = [f"{d['differ']:,} differ" + (f", by up to {100 * d['largest_gap']:.2g}% of the value" if d["largest_gap"] else "") if d["differ"] else "",
+                 f"{d['blank_in_new']:,} blank in NEW only" if d["blank_in_new"] else "", f"{d['blank_in_old']:,} blank in OLD only" if d["blank_in_old"] else ""]
+        print(f"  {'(cells past the last column)' if c is None else c}: " + "; ".join(filter(None, parts)))
+    for e in r["examples"][:a.show]:
+        print(f"  ~ {','.join(e['key']) or '(blank)'}: " + "; ".join(f"{k} {v[0]!r} -> {v[1]!r}" for k, v in e["fields"].items()))
+    print("which slip leaves which trace: DW about same")
+    return 1
 
 
 def cmd_profile(a) -> int:
@@ -6616,6 +6757,13 @@ def main(argv=None) -> int:
     d.add_argument("--min-rows", type=int, default=30, help="fewer rows than this are called thin (default 30)")
     d.add_argument("--show", type=int, default=10, help="changed rows to print")
     d.add_argument("--json", action="store_true", help="print the result as JSON")
+    sm = sub.add_parser("same", help="whether a query written anew still gives the old rows")
+    sm.add_argument("old", help="what the old query gave, CSV or JSON"); sm.add_argument("new", help="what the new one gave on the same input")
+    sm.add_argument("--key", required=True, help="column(s) that name one row of the result, comma separated")
+    sm.add_argument("--fields", help="compare these columns only (default: all)")
+    sm.add_argument("--tol", type=float, default=1e-9, help="how far two numbers may lie apart, as a share of their size (default 1e-9; 1e-6 for 32-bit floats)")
+    sm.add_argument("--show", type=int, default=5, help="rows to print that differ (default 5)")
+    sm.add_argument("--json", action="store_true", help="print the result as JSON")
     p = sub.add_parser("profile", help="per-column profile with thin-data flags")
     p.add_argument("file", help="CSV file, or JSON holding a list of objects")
     p.add_argument("--min-rows", type=int, default=30, help="a column with fewer filled values is marked thin (default 30)")
@@ -7017,7 +7165,7 @@ def main(argv=None) -> int:
     global ENCODING
     ENCODING = a.encoding
     try:
-        return {"diff": cmd_diff, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check, "versions": cmd_versions, "duck": cmd_duck,
+        return {"diff": cmd_diff, "same": cmd_same, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check, "versions": cmd_versions, "duck": cmd_duck,
                 "schema-diff": cmd_schema_diff,
                 "groups": cmd_groups, "level": cmd_level, "join": cmd_join, "compare": cmd_compare,
                 "series": cmd_series, "late": cmd_late, "totals": cmd_totals, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
