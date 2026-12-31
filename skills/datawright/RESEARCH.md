@@ -60,6 +60,17 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261231-3 · 2026-12-31 · Does a table add up to its source, and which past months did a pull move
+- Summary: James Serra, *Deciphering Data Architectures* (O'Reilly), ch. 5 and 15: add up the same measure in every layer and hold a new report against a known total. Richard J. Schiller and David Larochelle, *Data Engineering Best Practices* (Packt, 2024), ch. 4 and 15: a restated period needs other handling than a small correction. The books give the idea, no method and no numbers.
+- Own check: 53 public tables, one summary each by DuckDB (group, count, sum; not rounded, to 2 places, to whole numbers), clean and with one of five planted faults, then 47 other tables after the last change of the program. Clean: 0 alarms in 600 comparisons. Faults with counts: 1,500 of 1,500 named the right group alone. Sums alone: 1,475 of 1,500; the 25 missed are single lost rows with a blank or 0.
+- Real pairs: New York Times covid files (states against the country: all 1,158 days agree; counties 2020 against states: 9 of 16,734 state-days differ, all in deaths; the state file of July 2020 against that of December 2020: April to June moved by 0.01% or less). Johns Hopkins daily files on three days: the US state file differs from the sum of its counties in 4 or 5 of 57 or 58 places (Tennessee, California and two cruise ships each time).
+- Two faults of the first version came out on real pairs only: lines of a summary were counted against rows of the source, and groups that stand in one file only filled the list.
+- `drift` on 78 public number columns, halves of one column: same meaning, no warning; every value less 0 to 40%, 47 warnings (median PSI 0.28); a third of the rows less half, 29; three times the value, 77.
+- Not taken from the books: smoothing gaps and peaks until the data fits the trend (it removes news), limits of one to three standard deviations (`usual` found more), a fixed 4% or 10% for restatements (no reason given). Not tested: what a pull of "changed since" misses (deleted rows, late rows with an old time stamp), and a file of corrections kept beside the raw data.
+- Sources: https://github.com/nytimes/covid-19-data and https://github.com/CSSEGISandData/COVID-19 (read 2026-12-31)
+- Magnitude: moderate
+- Applied: C-20261231-3
+
 ### R-20261231-2 · 2026-12-31 · Ids read as numbers run into each other
 - Summary: found while testing `same`. `norm` turned every number-like text into a float, which holds about 16 digits, and Python's `float` reads `10_1` as 101. Three ids 1234567890123456781 to 3 gave one key in `diff`, `upsert`, `join`, `dedupe`, `index` and `versions`; a planted change in the second went unseen.
 - Magnitude: moderate

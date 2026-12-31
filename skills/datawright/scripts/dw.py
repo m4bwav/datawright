@@ -1787,6 +1787,146 @@ def cmd_same(a) -> int:
     return 1
 
 
+def tally_group(v, per: str | None, day_first: bool = False) -> str:
+    """The group a value falls in; with PER, dates of any spelling (2026-03, 20260309, 3/9/2026 10:15) fall in their period."""
+    if per and not is_null(v):
+        s = str(v).strip()
+        d = to_day(s, day_first)
+        if d and per in ("day", "week"):
+            return date.fromordinal(period_start(period_of(d.toordinal(), per), per)).isoformat()
+        try:
+            if d or per not in ("day", "week"):
+                return _period(d.isoformat() if d else s, per)
+        except ValueError:
+            pass
+    return one_spelling(norm(v))
+
+
+def tally_side(rows: list[dict], by: list[str], sums: list[str], count: str | None, per: str | None, side: str) -> tuple[dict, Counter, list[tuple], list[bool]]:
+    cols = dict.fromkeys(c for r in rows for c in r)
+    if rows and (lost := [c for c in [*by, *sums, *([count] if count else [])] if c not in cols]):
+        raise ValueError(f"{', '.join(lost)} not in the columns of {side}: {', '.join(map(str, cols))}")
+    first = {c: day_first_in(r.get(c) for r in rows) for c in by} if per else {}
+    groups, left = {}, Counter()
+    tails = [[str(r.get(c)).strip().partition(".")[2] for r in rows if num(r.get(c)) is not None and "e" not in str(r.get(c)).lower()] for c in sums]
+    places = [(max((len(t.rstrip("0")) for t in ts), default=0), max((len(t) for t in ts if t != "0"), default=0)) for ts in tails]   # used, and written: totals that all end in .00 are not rounded to whole numbers
+    written = [p[0] <= 6 and not any("e" in str(r.get(c)).lower() for r in rows if num(r.get(c)) is not None) for c, p in zip(sums, places)]   # decimals, not what a float type left
+    for r in rows:
+        g = groups.setdefault(tuple(tally_group(r.get(c), per, first.get(c, False)) for c in by), {"rows": 0, "sums": [[] for _ in sums]})
+        n = num(r.get(count)) if count else 1
+        if n is None:
+            left[count] += 1
+        g["rows"] += n or 0
+        for i, c in enumerate(sums):
+            v = num(r.get(c))
+            if v is None or not math.isfinite(v):
+                left[c] += 1
+                continue
+            g["sums"][i].append(v)
+    return groups, left, places, written
+
+
+# harvestwright: books deciphering-data-architectures-james-serra (Serra, ch. 5 and 15) and dataengineeringbestpractices (Schiller and Larochelle, ch. 4 and 15): the same sums on both sides of a step - 2026-12-31
+def tally(a_rows: list[dict], b_rows: list[dict], by: list[tuple], sums: list[tuple] = (), counts: tuple = (None, None), per: str | None = None, limit: float = 0.0) -> dict:
+    """Rows and sums per group in two files that need not share a row: a table and what was built from it, or two pulls.
+    A column is a pair, its name in A and in B. A sum may differ by what the rounding of the coarser file explains."""
+    A, left_a, pa, wa = tally_side(a_rows, [x for x, _ in by], [x for x, _ in sums], counts[0], per, "A")
+    B, left_b, pb, wb = tally_side(b_rows, [y for _, y in by], [y for _, y in sums], counts[1], per, "B")
+    ca, cb = ({c for r in rows for c in r} for rows in (a_rows, b_rows))
+    pulls = ca == cb
+    if pulls and sums and ca <= {c for pair in [*by, *sums] for c in pair}:   # a summary that kept the names of its source: one line per group there, many here
+        per_a, per_b = (len(rows) / max(len(G), 1) for rows, G in ((a_rows, A), (b_rows, B)))
+        pulls = not (min(per_a, per_b) == 1 and max(per_a, per_b) >= 1.5)
+    skip_rows = bool(sums) and not pulls and counts == (None, None)      # a summary has fewer lines by design; two pulls have the same columns
+    names = ([] if skip_rows else ["rows"]) + [x if x == y else f"{x}={y}" for x, y in sums]
+    res = {"groups": len(A.keys() | B.keys()), "only_a": [list(k) for k in A if k not in B], "only_b": [list(k) for k in B if k not in A], "measures": {},
+           "rows_compared": not skip_rows, "left_out": {"A": dict(left_a), "B": dict(left_b)}, "differ": [], "under_limit": 0, "newest": None}
+    if A and per and pulls:                                              # the date column among those of --by: region,day has it second
+        shape = {"year": r"\d{4}", "quarter": r"\d{4}-Q\d", "month": r"\d{4}-\d\d"}.get(per, r"\d{4}-\d\d-\d\d")
+        when = next((i for i in range(len(by)) if any(k[i] for k in A) and all(re.fullmatch(shape, k[i]) for k in A if k[i])), None)
+        res["newest"], res["when"] = (None, None) if when is None else (max(k[when] for k in A), when)
+    moved, little = {}, set()
+    for m, name in enumerate(names):
+        i = m - (not skip_rows)
+        val = (lambda g: float(g["rows"])) if i < 0 else (lambda g: math.fsum(g["sums"][i]))
+        ta, tb = (math.fsum(val(g) for g in G.values()) for G in (A, B))
+        ratios = []
+        for k in A.keys() | B.keys():
+            x, y = (val(G[k]) if k in G else 0.0 for G in (A, B))
+            slack = 0.0                                                  # half a unit of the last place for each number of a rounded summary, or of the pull with fewer places
+            if i >= 0 and (pa[i][1] < pb[i][0] or pb[i][1] < pa[i][0]):
+                G, p, small = (A, pa[i][1], len(a_rows) < len(b_rows)) if pa[i][1] < pb[i][0] else (B, pb[i][1], len(b_rows) < len(a_rows))
+                slack = 0.5 * 10.0 ** -p * len(G[k]["sums"][i]) if k in G and (pulls or small) else 0.0
+            if x and y:
+                ratios.append(y / x)
+            whole = x.is_integer() and y.is_integer() and slack == 0
+            parts = math.fsum(abs(v) for G in (A, B) if k in G for v in G[k]["sums"][i]) if i >= 0 and not whole else 0.0   # large parts that cancel out leave noise
+            noise = 0.0 if whole else 1e-15 * parts if i >= 0 and wa[i] and wb[i] else 1e-9 * max(abs(x), abs(y)) + 1e-12 * parts   # a cent counts in ten million too
+            if abs(x - y) <= noise + slack * (1 + 1e-9):
+                continue
+            if k in A and k in B and x and abs(y / x - 1) < limit:
+                little.add(k)
+                continue
+            moved.setdefault(k, {})[name] = [x, y]
+        ratios.sort()
+        same = ratios[0] if len(ratios) >= 3 and ratios[-1] and abs(ratios[0] / ratios[-1] - 1) < 1e-6 and abs(ratios[0] - 1) > 1e-6 else None
+        res["measures"][name] = {"a": ta, "b": tb, "one_ratio": same}
+    size = {n: max(abs(v["a"]), abs(v["b"]), 1e-300) for n, v in res["measures"].items()}
+    res["both"], res["under_limit"] = len(A.keys() & B.keys()), len(little - moved.keys())
+    res["differ"] = sorted(({"group": list(k), **v} for k, v in moved.items() if k in A and k in B), key=lambda d: -max(abs(d[n][0] - d[n][1]) / size[n] for n in names if n in d))
+    res["alone"] = {s: {n: math.fsum(v[n][w] for k, v in moved.items() if n in v and k not in other) for n in names} for s, w, other in (("A", 0, B), ("B", 1, A))}
+    res["agree"] = bool(A) and bool(B) and not (moved or res["only_a"] or res["only_b"])
+    return res
+
+
+def cmd_tally(a) -> int:
+    pairs = lambda text: [(x.strip(), (y or x).strip()) for x, _, y in (p.partition("=") for p in (text or "").split(",")) if x.strip()]
+    by, sums, count = pairs(a.by), pairs(a.sum), pairs(a.count)
+    if not by or len(count) > 1:
+        raise ValueError("--by needs a column, --count takes one")
+    if not 0 <= a.limit < 1 or a.show < 1:
+        raise ValueError("--limit is a fraction, 0 or more and under 1; --show 1 or more")
+    ca, cb = count[0] if count else (None, None)
+    A, B = load(a.a), load(a.b)
+    if count and "=" not in a.count:                                      # the count usually stands in the summary only
+        ca, cb = (c if any(c in r for r in rows) else None for c, rows in ((ca, A), (cb, B)))
+        if ca is None and cb is None:
+            raise ValueError(f"--count {a.count}: no such column in A or B")
+    r = tally(A, B, by, sums, (ca, cb), a.per, a.limit)
+    if a.json:
+        print(json.dumps(r, indent=2))
+        return 0 if r["agree"] else 1
+    f = lambda x: f"{x:,.10g}" if abs(x) < 1e9 else f"{x:,.2f}".removesuffix(".00")
+    gap = lambda x, y: f"{f(x)} -> {f(y)}" + (f" ({y / x - 1:+.2%})" if x and y else "")
+    what = a.per or ",".join(x for x, _ in by)
+    for n, m in r["measures"].items():
+        print(f"{n}: {gap(m['a'], m['b']) if m['a'] != m['b'] else f(m['a']) + ' on both sides'}"
+              + (f". B is {m['one_ratio']:.6g} times A in every {what}: another unit or sign?" if m["one_ratio"] else ""))
+    if not r["rows_compared"]:
+        print("  one file looks like a summary of the other, so their rows were not counted against each other: name a column of B with counts in --count")
+    for side, left in r["left_out"].items():
+        for c, k in left.items():
+            print(f"  {side}: {k:,} rows without a number in {c}, left out of its sum")
+    if r["agree"]:
+        print(f"every {what} agrees ({r['groups']:,})" + (f"; {r['under_limit']:,} moved by less than {a.limit:.3g}" if r["under_limit"] else ""))
+        return 0
+    lab = lambda k: ",".join(k) if any(k) else "(blank)"
+    if not r["both"]:
+        print(f"no {what} stands in both files: A has {', '.join(map(lab, r['only_a'][:3])) or 'none'}; B has {', '.join(map(lab, r['only_b'][:3])) or 'none'}")
+        return 1
+    for s in "AB":
+        if ks := sorted(r[f"only_{s.lower()}"]):
+            print(f"only in {s}: {len(ks):,} ({lab(ks[0])}" + (f" to {lab(ks[-1])}" if len(ks) > 1 else "") + "), " + ", ".join(f"{n} {f(v)}" for n, v in r["alone"][s].items()))
+    print(f"{len(r['differ']):,} of {r['both']:,} in both files differ" + (", the largest first" if r["differ"] else "") + (f"; {r['under_limit']:,} more moved by less than {a.limit:.3g}" if r["under_limit"] else ""))
+    for d in r["differ"][:a.show]:
+        k = tuple(d["group"])
+        note = "  (the newest of A: still filling?)" if r["newest"] and k[r["when"]] == r["newest"] else ""
+        print(f"  {lab(k)}: " + "; ".join(f"{n} {gap(*d[n])}" for n in r["measures"] if n in d) + note)
+    if len(r["differ"]) > a.show:
+        print(f"  ... {len(r['differ']) - a.show:,} more (--show)")
+    return 1
+
+
 def cmd_profile(a) -> int:
     rows = load(a.file)
     p = profile(rows, a.min_rows)
@@ -6764,6 +6904,15 @@ def main(argv=None) -> int:
     sm.add_argument("--tol", type=float, default=1e-9, help="how far two numbers may lie apart, as a share of their size (default 1e-9; 1e-6 for 32-bit floats)")
     sm.add_argument("--show", type=int, default=5, help="rows to print that differ (default 5)")
     sm.add_argument("--json", action="store_true", help="print the result as JSON")
+    ta = sub.add_parser("tally", help="the same counts and sums on both sides of a step, group by group")
+    ta.add_argument("a", help="the source, or the older pull; CSV or JSON"); ta.add_argument("b", help="what was built from it, or the newer pull")
+    ta.add_argument("--by", required=True, help="column(s) both files can be grouped by, comma separated; day=date when the names differ (A=B)")
+    ta.add_argument("--per", choices=list(UNIT), help="group dates in --by by this period")
+    ta.add_argument("--sum", help="number column(s) to add up; amount=total when the names differ")
+    ta.add_argument("--count", help="a column that already holds row counts, as in a summary (n, or n=orders)")
+    ta.add_argument("--limit", type=float, default=0.0, help="let a group move by less than this share (default 0)")
+    ta.add_argument("--show", type=int, default=10, help="groups to print (default 10)")
+    ta.add_argument("--json", action="store_true", help="print the result as JSON")
     p = sub.add_parser("profile", help="per-column profile with thin-data flags")
     p.add_argument("file", help="CSV file, or JSON holding a list of objects")
     p.add_argument("--min-rows", type=int, default=30, help="a column with fewer filled values is marked thin (default 30)")
@@ -7165,7 +7314,7 @@ def main(argv=None) -> int:
     global ENCODING
     ENCODING = a.encoding
     try:
-        return {"diff": cmd_diff, "same": cmd_same, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check, "versions": cmd_versions, "duck": cmd_duck,
+        return {"diff": cmd_diff, "same": cmd_same, "tally": cmd_tally, "profile": cmd_profile, "upsert": cmd_upsert, "check": cmd_check, "versions": cmd_versions, "duck": cmd_duck,
                 "schema-diff": cmd_schema_diff,
                 "groups": cmd_groups, "level": cmd_level, "join": cmd_join, "compare": cmd_compare,
                 "series": cmd_series, "late": cmd_late, "totals": cmd_totals, "corr": cmd_corr, "bins": cmd_bins, "range": cmd_range,
