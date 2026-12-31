@@ -60,6 +60,18 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20261231-4 · 2026-12-31 · Rows that contradict themselves, found without a list of rules
+- Summary: Georgi Ivanov, *Data Quality Management with AI* (Packt, 2026), ch. 5: a search for outliers does not see a customer with no orders but revenue; ask for contradictions by name. Rahul Kumar Thatikonda, *Predictive Analytics with Python* (Orange Education, 2026), ch. 4: recompute a derived column from its sources within a tolerance and say what a zero divisor gives. Both write the rules by hand. That the rules can be read off the table itself is our addition: a rule counts when chance alone would break it far more often than the rows do, and when the breaks are not the thin end of a spread.
+- Own check, unseen: 89 public tables (four open data portals, a fresh draw) after the method was fixed on 180 others. 14 of them held 25 broken rules; read by eye, 20 are worth a look (meter readings that end before they start or do not add up, answers dated before their question, a flag without its value) and 5 need not hold (two causes of death that are zero together). Every formula found in the 269 tables was a true one (17 without a break, 1 with).
+- Planted: one wrong cell (ten times the value, one digit off, two cells swapped) in a column of a rule that held. Of the faults that broke the rule, `rules` named the row in 45 of 45 unseen cases, and `check` with the drafted schema of the single columns in 21.
+- The Census file of 3,144 counties: it found that each year's population is last year's plus the change, births less deaths, and both kinds of migration, 15 formulas, and no false one.
+- A first version without the test against chance took 82 seconds for 127 columns and called hundreds of quotients near zero a rule; with it 2.4 seconds. A single cell with many decimals once undid the rounding of its column, so the places are those of nearly all values.
+- A second check on 95 more tables (seed 6262062) and five of New York, Chicago and the Census: 9 of 25 broken rules were one false kind, a percentage held against its own count (`Foster (%) <= Foster`). They are no longer compared; over 476 tables that took out 10 of 120 broken rules, all of that kind, and no other. The language agreed with a second evaluator on 159,272 random cells but for one where terms cancel out. Whole numbers are now compared exactly: ids that differ in the last digit had passed as equal.
+- Not tested: whether an agent picks `rules` by itself when a table looks clean.
+- Sources: https://www2.census.gov/programs-surveys/popest/datasets/2020-2024/ (read 2026-12-31)
+- Magnitude: moderate
+- Applied: C-20261231-4
+
 ### R-20261231-3 · 2026-12-31 · Does a table add up to its source, and which past months did a pull move
 - Summary: James Serra, *Deciphering Data Architectures* (O'Reilly), ch. 5 and 15: add up the same measure in every layer and hold a new report against a known total. Richard J. Schiller and David Larochelle, *Data Engineering Best Practices* (Packt, 2024), ch. 4 and 15: a restated period needs other handling than a small correction. The books give the idea, no method and no numbers.
 - Own check: 53 public tables, one summary each by DuckDB (group, count, sum; not rounded, to 2 places, to whole numbers), clean and with one of five planted faults, then 47 other tables after the last change of the program. Clean: 0 alarms in 600 comparisons. Faults with counts: 1,500 of 1,500 named the right group alone. Sums alone: 1,475 of 1,500; the 25 missed are single lost rows with a blank or 0.

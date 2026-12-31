@@ -43,7 +43,29 @@ Then `DW check NEW --schema schema.json [--key id] [--json]` tests every rule at
 
 Further rules: `pattern` (full-match regex) with `max_invalid_share`, `required: false` for a column that may be absent, and under `dataset` a `min_rows` and `fresh: {column, max_age_days}`. Patterns run on Python `re` with no timeout: avoid nested quantifiers like `(a+)+`, which can hang on long values.
 
+Rules between columns go in a list `rows` beside `columns`; the next section says how they are written and how to find them.
+
 pandas users who want the heavy version: pandera or great-expectations.
+
+## rules
+
+A row can pass every check on its single columns and still be impossible: no orders but revenue, an end before its start, a rate that is not its own quotient. `DW rules FILE [--key id]` finds what nearly every row keeps between its columns and names the rows that break it. Nobody has to know the rules first. It looks for:
+
+- a column that never lies above another (days, or numbers whose names are related);
+- a column that is the sum, difference, product, quotient or percentage of two others, or the total of three or more neighbours, within its rounding;
+- one fact stored in two columns;
+- columns that are blank together, or zero together.
+
+What it prints is a lead. Open the rows, and ask of each rule whether it must hold: two causes of death that are zero in the same weeks need not be. `--all` prints the rules that hold in every row, which is a quick way to learn how a table was built. `--most 0.05` lets more rows break a rule (default 0.02; twice and a half that for formulas and copies).
+
+`DW rules FILE --schema schema.json` adds the rules to that schema; delete those that need not hold, then `check` tests the next pull with them. You can write them by hand too:
+
+- `start <= end`, `total = price * qty within 0.01`, `rate = 100 * a / b within 1%`. Signs: `+ - * / ( )`, `< <= = != >= >`.
+- A condition: `revenue = 0 when orders = 0`, `closed != blank when status = 'done' and year >= 2025`.
+- `sum(q1, q2, q3)` counts a blank part as 0. Elsewhere a blank cell or a zero divisor means that the rule says nothing about the row, so add a rule for it: `rate = blank when visits = 0`.
+- A name with blanks or signs stands in backticks: `` `Date Received` <= `Full Response Date` ``.
+
+Not seen: a table under 30 rows, a rule that more rows break than `--most` allows, a formula of more than two columns that are not neighbours, and a fault that breaks no rule (an end date ten years too late). Hours are read as they are written: an offset such as `+02:00` is not applied, so do not compare two time zones. On 45 wrong cells planted in unseen public tables it named all 45 rows that broke a rule; `check` with the drafted schema of the single columns named 21.
 
 ## schema-diff
 

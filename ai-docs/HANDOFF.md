@@ -1,6 +1,6 @@
 # Handoff: datawright
 
-State 2026-12-31: 0.40.0 adds `dw.py tally` (does a table add up to its source, and which past months did a new pull move; R-20261231-3). Not built: advice for pulls by "changed since", and a file of corrections kept beside the raw data; both need a test with fresh sessions.
+State 2026-12-31: 0.41.0 adds `dw.py rules` (finds what nearly every row keeps between its columns, names the rows that break it, and writes the rules for `check`; R-20261231-4). 0.40.0 adds `dw.py tally` (does a table add up to its source, and which past months did a new pull move; R-20261231-3). Not built: advice for pulls by "changed since", and a file of corrections kept beside the raw data; both need a test with fresh sessions.
 
 State 2026-12-31: 0.39.0 adds `dw.py same` (does a rewritten query still give the old rows; R-20261231-1) and keeps ids of 16 digits and more, and ids with an underscore, apart (R-20261231-2). Not built: a page of polars traps, since polars is not installed here and nothing was run on it.
 
