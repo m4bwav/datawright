@@ -63,8 +63,8 @@ You made a table out of another one: orders into sales per month, counties into 
 
 - Names that differ are written `A=B`: `DW tally orders.csv monthly.csv --by date=month --per month --sum amount=revenue --count n`. `--per day|week|month|quarter|year` puts dates of any spelling into their period.
 - `--count n` names the column of the summary that holds counts. Without it only the sums are compared, and lost rows whose value was blank or 0 stay hidden.
-- Two pulls with the same columns are compared by rows as well. `--limit 0.01` lets a group move by under 1%. The newest period of the old pull is marked, because it was probably still filling ([late](files.md#late)).
-- A summary rounded to whole numbers, or a pull with fewer decimals, may be off by half a unit for each number added. Anything else counts, one cent too.
+- Two pulls with the same columns are compared by rows as well; a summary that kept the names of its source is told apart by its one line per group. `--limit 0.01` lets a group move by under 1%. The newest period of the old pull is marked, because it was probably still filling ([late](files.md#late)).
+- A summary rounded to whole numbers, or a pull with fewer decimals, may be off by half a unit for each number added. Anything else counts, one cent in ten million too.
 - Exit 0: every group agrees. Exit 1: some do not, or a group stands in one file only.
 
 A matching grand total is no proof: hold the sums against each other by a column that the step did not group by too (built per month, check per shop as well), when both files have it. Then a row that landed in the wrong group shows.

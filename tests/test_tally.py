@@ -61,6 +61,25 @@ class Tally(unittest.TestCase):
         b = month(ORDERS, 0); b[1]["total"] = str(int(b[1]["total"]) + 1)
         self.assertEqual(self.run_it(ORDERS, b, *self.SUMMARY)[0], 1)
 
+    def test_a_cent_is_seen_in_ten_million_too(self):
+        rows = [{"shop": "A", "amount": f"{7_000_000 + i}.37"} for i in range(40)] + [{"shop": "B", "amount": "1.10"}]
+        total = [{"shop": "A", "total": "280000794.80"}, {"shop": "B", "total": "1.10"}]
+        ask = ("--by", "shop", "--sum", "amount=total")
+        self.assertEqual(self.run_it(rows, total, *ask)[0], 0)
+        code, out, _ = self.run_it(rows, [{"shop": "A", "total": "280000794.81"}, total[1]], *ask); self.assertEqual(code, 1); self.assertIn("1 of 2", out)
+        self.assertEqual(self.run_it(rows, [{"shop": "A", "total": "280000794.80000007"}, total[1]], *ask)[0], 0)           # what a float type leaves
+        self.assertEqual(self.run_it(rows, [{"shop": "A", "total": "2.8000079480001e+08"}, total[1]], *ask)[0], 0)
+
+    def test_a_total_that_ends_in_zeros_is_not_a_rounded_one(self):
+        rows = [{"shop": "A", "amount": v} for v in ("1.25", "2.25", "0.50")]
+        ask = ("--by", "shop", "--sum", "amount=total")
+        self.assertEqual(self.run_it(rows, [{"shop": "A", "total": "4.00"}], *ask)[0], 0)
+        self.assertEqual(self.run_it(rows, [{"shop": "A", "total": "4.10"}], *ask)[0], 1)
+        rows[2]["amount"] = "0.61"
+        self.assertEqual(self.run_it(rows, [{"shop": "A", "total": "4.00"}], *ask)[0], 1)
+        self.assertEqual(self.run_it(rows, [{"shop": "A", "total": "4.0"}], *ask)[0], 0)                                  # a float column rounded to whole numbers
+        self.assertEqual(self.run_it([{"shop": "A", "v": "3.4"}, {"shop": "A", "v": "1.5"}], [{"shop": "A", "v": "3.40"}, {"shop": "A", "v": "1.52"}], "--by", "shop", "--sum", "v")[0], 0)
+
     def test_another_unit_is_said_once(self):
         out = self.run_it(ORDERS, month(ORDERS, 0, 100), *self.SUMMARY)[1]
         self.assertIn("B is 100 times A in every month", out)
@@ -81,6 +100,24 @@ class Tally(unittest.TestCase):
         self.assertIn("1 of 4", out); self.assertIn("1 more moved by less than 0.02", out)
         code, out, _ = self.run_it(ORDERS, ORDERS[::-1], "--by", "ts,shop", "--per", "week", "--sum", "amount"); self.assertEqual(code, 0, out)
 
+    def test_the_newest_month_when_the_date_is_not_the_first_column(self):
+        new = [{**r, "amount": "900"} if r["ts"][:7] == "2026-02" and r["shop"] == "B" else r for r in ORDERS]
+        code, out, _ = self.run_it(ORDERS, new, "--by", "shop,ts", "--per", "month", "--sum", "amount")
+        self.assertEqual(code, 1); self.assertIn("B,2026-02", out); self.assertNotIn("newest of A", out)
+        last = max(r["ts"][:7] for r in ORDERS)
+        new = [{**r, "amount": "900"} if r["ts"][:7] == last and r["shop"] == "B" else r for r in ORDERS]
+        self.assertIn("newest of A", self.run_it(ORDERS, new, "--by", "shop,ts", "--per", "month", "--sum", "amount")[1])
+        self.assertNotIn("newest of A", self.run_it(ORDERS, new, "--by", "shop", "--per", "month", "--sum", "amount")[1])
+
+    def test_a_summary_that_kept_the_column_names(self):
+        rows = [{"shop": s, "amount": v} for s, v in (("A", "1.5"), ("A", "2.5"), ("B", "3"), ("B", "4"), ("C", "5"))]
+        total = [{"shop": "A", "amount": "4"}, {"shop": "B", "amount": "7"}, {"shop": "C", "amount": "5"}]
+        code, out, _ = self.run_it(rows, total, "--by", "shop", "--sum", "amount"); self.assertEqual(code, 0, out); self.assertIn("looks like a summary", out)
+        code, out, _ = self.run_it(total, rows, "--by", "shop", "--sum", "amount"); self.assertEqual(code, 0, out)
+        code, out, _ = self.run_it(rows, [{**total[0], "amount": "4.1"}, *total[1:]], "--by", "shop", "--sum", "amount"); self.assertIn("1 of 3", out)
+        code, out, _ = self.run_it(total, [*total, {"shop": "A", "amount": "0"}], "--by", "shop", "--sum", "amount")      # one line given twice is no source of a summary
+        self.assertEqual(code, 1); self.assertIn("rows 1 -> 2", out)
+
     def test_a_pull_with_fewer_places(self):
         new = [{**r, "amount": f"{float(r['amount']):.0f}"} for r in ORDERS]
         self.assertEqual(self.run_it(ORDERS, new, "--by", "shop", "--sum", "amount")[0], 0)
@@ -92,7 +129,7 @@ class Tally(unittest.TestCase):
             self.assertEqual(dw.tally_group(text, per), want, text)
         self.assertEqual(dw.tally_group("09/03/2026", "month", True), "2026-03")
         a = [{"d": f"{d:02}/03/2026", "v": 1} for d in range(1, 29)]
-        self.assertEqual(self.run_it(a, [{"d": "2026-03", "v": 28}], "--by", "d", "--per", "month", "--sum", "v")[1].count("2026-03"), 1)  # day first: one month, rows differ
+        self.assertEqual(self.run_it(a, [{"d": "2026-03", "v": 29}], "--by", "d", "--per", "month", "--sum", "v")[1].count("2026-03"), 1)  # day first: one month, its sum differs
 
     def test_large_parts_that_cancel(self):
         a = [{"g": "x", "v": v} for v in ("1e9", "0.1", "-1e9", "0.2")]

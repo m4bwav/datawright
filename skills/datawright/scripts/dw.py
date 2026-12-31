@@ -1802,13 +1802,15 @@ def tally_group(v, per: str | None, day_first: bool = False) -> str:
     return one_spelling(norm(v))
 
 
-def tally_side(rows: list[dict], by: list[str], sums: list[str], count: str | None, per: str | None, side: str) -> tuple[dict, Counter, list[int]]:
+def tally_side(rows: list[dict], by: list[str], sums: list[str], count: str | None, per: str | None, side: str) -> tuple[dict, Counter, list[tuple], list[bool]]:
     cols = dict.fromkeys(c for r in rows for c in r)
     if rows and (lost := [c for c in [*by, *sums, *([count] if count else [])] if c not in cols]):
         raise ValueError(f"{', '.join(lost)} not in the columns of {side}: {', '.join(map(str, cols))}")
     first = {c: day_first_in(r.get(c) for r in rows) for c in by} if per else {}
     groups, left = {}, Counter()
-    places = [max((len(str(r.get(c)).strip().partition(".")[2].rstrip("0")) for r in rows if num(r.get(c)) is not None and "e" not in str(r.get(c)).lower()), default=0) for c in sums]
+    tails = [[str(r.get(c)).strip().partition(".")[2] for r in rows if num(r.get(c)) is not None and "e" not in str(r.get(c)).lower()] for c in sums]
+    places = [(max((len(t.rstrip("0")) for t in ts), default=0), max((len(t) for t in ts if t != "0"), default=0)) for ts in tails]   # used, and written: totals that all end in .00 are not rounded to whole numbers
+    written = [p[0] <= 6 and not any("e" in str(r.get(c)).lower() for r in rows if num(r.get(c)) is not None) for c, p in zip(sums, places)]   # decimals, not what a float type left
     for r in rows:
         g = groups.setdefault(tuple(tally_group(r.get(c), per, first.get(c, False)) for c in by), {"rows": 0, "sums": [[] for _ in sums]})
         n = num(r.get(count)) if count else 1
@@ -1821,20 +1823,28 @@ def tally_side(rows: list[dict], by: list[str], sums: list[str], count: str | No
                 left[c] += 1
                 continue
             g["sums"][i].append(v)
-    return groups, left, places
+    return groups, left, places, written
 
 
 # harvestwright: books deciphering-data-architectures-james-serra (Serra, ch. 5 and 15) and dataengineeringbestpractices (Schiller and Larochelle, ch. 4 and 15): the same sums on both sides of a step - 2026-12-31
 def tally(a_rows: list[dict], b_rows: list[dict], by: list[tuple], sums: list[tuple] = (), counts: tuple = (None, None), per: str | None = None, limit: float = 0.0) -> dict:
     """Rows and sums per group in two files that need not share a row: a table and what was built from it, or two pulls.
     A column is a pair, its name in A and in B. A sum may differ by what the rounding of the coarser file explains."""
-    A, left_a, pa = tally_side(a_rows, [x for x, _ in by], [x for x, _ in sums], counts[0], per, "A")
-    B, left_b, pb = tally_side(b_rows, [y for _, y in by], [y for _, y in sums], counts[1], per, "B")
-    pulls = {c for r in a_rows for c in r} == {c for r in b_rows for c in r}
+    A, left_a, pa, wa = tally_side(a_rows, [x for x, _ in by], [x for x, _ in sums], counts[0], per, "A")
+    B, left_b, pb, wb = tally_side(b_rows, [y for _, y in by], [y for _, y in sums], counts[1], per, "B")
+    ca, cb = ({c for r in rows for c in r} for rows in (a_rows, b_rows))
+    pulls = ca == cb
+    if pulls and sums and ca <= {c for pair in [*by, *sums] for c in pair}:   # a summary that kept the names of its source: one line per group there, many here
+        per_a, per_b = (len(rows) / max(len(G), 1) for rows, G in ((a_rows, A), (b_rows, B)))
+        pulls = not (min(per_a, per_b) == 1 and max(per_a, per_b) >= 1.5)
     skip_rows = bool(sums) and not pulls and counts == (None, None)      # a summary has fewer lines by design; two pulls have the same columns
     names = ([] if skip_rows else ["rows"]) + [x if x == y else f"{x}={y}" for x, y in sums]
     res = {"groups": len(A.keys() | B.keys()), "only_a": [list(k) for k in A if k not in B], "only_b": [list(k) for k in B if k not in A], "measures": {},
-           "rows_compared": not skip_rows, "left_out": {"A": dict(left_a), "B": dict(left_b)}, "differ": [], "under_limit": 0, "newest": max(A)[0] if A and per and pulls else None}
+           "rows_compared": not skip_rows, "left_out": {"A": dict(left_a), "B": dict(left_b)}, "differ": [], "under_limit": 0, "newest": None}
+    if A and per and pulls:                                              # the date column among those of --by: region,day has it second
+        shape = {"year": r"\d{4}", "quarter": r"\d{4}-Q\d", "month": r"\d{4}-\d\d"}.get(per, r"\d{4}-\d\d-\d\d")
+        when = next((i for i in range(len(by)) if any(k[i] for k in A) and all(re.fullmatch(shape, k[i]) for k in A if k[i])), None)
+        res["newest"], res["when"] = (None, None) if when is None else (max(k[when] for k in A), when)
     moved, little = {}, set()
     for m, name in enumerate(names):
         i = m - (not skip_rows)
@@ -1844,14 +1854,15 @@ def tally(a_rows: list[dict], b_rows: list[dict], by: list[tuple], sums: list[tu
         for k in A.keys() | B.keys():
             x, y = (val(G[k]) if k in G else 0.0 for G in (A, B))
             slack = 0.0                                                  # half a unit of the last place for each number of a rounded summary, or of the pull with fewer places
-            if i >= 0 and pa[i] != pb[i]:
-                G, p, small = (A, pa[i], len(a_rows) < len(b_rows)) if pa[i] < pb[i] else (B, pb[i], len(b_rows) < len(a_rows))
+            if i >= 0 and (pa[i][1] < pb[i][0] or pb[i][1] < pa[i][0]):
+                G, p, small = (A, pa[i][1], len(a_rows) < len(b_rows)) if pa[i][1] < pb[i][0] else (B, pb[i][1], len(b_rows) < len(a_rows))
                 slack = 0.5 * 10.0 ** -p * len(G[k]["sums"][i]) if k in G and (pulls or small) else 0.0
             if x and y:
                 ratios.append(y / x)
             whole = x.is_integer() and y.is_integer() and slack == 0
             parts = math.fsum(abs(v) for G in (A, B) if k in G for v in G[k]["sums"][i]) if i >= 0 and not whole else 0.0   # large parts that cancel out leave noise
-            if abs(x - y) <= (0 if whole else 1e-9 * max(abs(x), abs(y)) + 1e-12 * parts + slack * (1 + 1e-9)):
+            noise = 0.0 if whole else 1e-15 * parts if i >= 0 and wa[i] and wb[i] else 1e-9 * max(abs(x), abs(y)) + 1e-12 * parts   # a cent counts in ten million too
+            if abs(x - y) <= noise + slack * (1 + 1e-9):
                 continue
             if k in A and k in B and x and abs(y / x - 1) < limit:
                 little.add(k)
@@ -1892,7 +1903,7 @@ def cmd_tally(a) -> int:
         print(f"{n}: {gap(m['a'], m['b']) if m['a'] != m['b'] else f(m['a']) + ' on both sides'}"
               + (f". B is {m['one_ratio']:.6g} times A in every {what}: another unit or sign?" if m["one_ratio"] else ""))
     if not r["rows_compared"]:
-        print("  the files have other columns, so their rows were not counted against each other: name a column of B with counts in --count")
+        print("  one file looks like a summary of the other, so their rows were not counted against each other: name a column of B with counts in --count")
     for side, left in r["left_out"].items():
         for c, k in left.items():
             print(f"  {side}: {k:,} rows without a number in {c}, left out of its sum")
@@ -1909,7 +1920,7 @@ def cmd_tally(a) -> int:
     print(f"{len(r['differ']):,} of {r['both']:,} in both files differ" + (", the largest first" if r["differ"] else "") + (f"; {r['under_limit']:,} more moved by less than {a.limit:.3g}" if r["under_limit"] else ""))
     for d in r["differ"][:a.show]:
         k = tuple(d["group"])
-        note = "  (the newest of A: still filling?)" if k[0] == r["newest"] else ""
+        note = "  (the newest of A: still filling?)" if r["newest"] and k[r["when"]] == r["newest"] else ""
         print(f"  {lab(k)}: " + "; ".join(f"{n} {gap(*d[n])}" for n in r["measures"] if n in d) + note)
     if len(r["differ"]) > a.show:
         print(f"  ... {len(r['differ']) - a.show:,} more (--show)")
