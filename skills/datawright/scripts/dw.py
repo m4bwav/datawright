@@ -523,7 +523,7 @@ def diff(old: list[dict], new: list[dict], key: list[str], fields: list[str] | N
     return res
 
 
-STAMP = re.compile(r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)(?::(\d\d)(?:\.(\d+))?)?(?:Z|\+00(?::?00)?)?")
+STAMP = re.compile(r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)(?::(\d\d)(?:\.(\d+))?)?(?:Z|\+00(?::?00)?|([-+]\d\d)(?::?(\d\d))?)?")
 
 
 def one_spelling(v):
@@ -531,12 +531,15 @@ def one_spelling(v):
     s = str(v).strip()
     if s.lower() in ("true", "false"):
         return s.lower()
+    if s.lower() in ("infinity", "+infinity", "+inf", "-infinity"):
+        return "-inf" if s[0] == "-" else "inf"
     m = STAMP.fullmatch(s)
     if not m:
         return v
     rest = (m[4] or "").rstrip("0")
     clock = m[2] + (f":{m[3] or '00'}" + (f".{rest}" if rest else "") if (m[3] or "00") != "00" or rest else "")
-    return m[1] if clock == "00:00" else f"{m[1]} {clock}"
+    zone = m[5] + (m[6] if m[6] not in (None, "00") else "") if m[5] else ""
+    return m[1] if clock == "00:00" and not zone else f"{m[1]} {clock}{zone}"
 
 
 FIGURE = re.compile(r"-?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
@@ -544,6 +547,8 @@ FIGURE = re.compile(r"-?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
 
 def exact(v) -> str:
     """The text two results must share: 7 and 7.0 are one number, 007, "7 " and "$7" are other texts (a ZIP code that lost its zero)."""
+    if isinstance(v, (dict, list)):
+        return json.dumps(v, sort_keys=True, default=str)
     v = one_spelling(v)
     return "" if is_null(v) else norm(v) if FIGURE.fullmatch(s := str(v)) else s
 
@@ -552,7 +557,7 @@ def exact(v) -> str:
 def same_result(old: list[dict], new: list[dict], key: list[str], fields: list[str] | None = None, tol: float = 1e-9) -> dict:
     """Two results of one query, held against each other row by row. A number may differ by TOL of its size (the last digits
     depend on the order of adding up); whole numbers may not, since they are counts and ids."""
-    cols = {side: list(dict.fromkeys(c for r in rows[:1] for c in r)) for side, rows in (("OLD", old), ("NEW", new))}
+    cols = {side: list(dict.fromkeys(c for r in rows for c in r)) for side, rows in (("OLD", old), ("NEW", new))}
     for side, rows in (("OLD", old), ("NEW", new)):
         if rows and (lost := [k for k in key + (fields or []) if k not in cols[side]]):
             raise ValueError(f"{', '.join(lost)} not in the columns of {side}: {', '.join(map(str, cols[side]))}")
@@ -572,7 +577,7 @@ def same_result(old: list[dict], new: list[dict], key: list[str], fields: list[s
     o, n = tables["OLD"], tables["NEW"]
     both = fields or [c for c in cols["OLD"] if c not in key and (c in cols["NEW"] or not new)]
     res = {"key": key, "old_rows": len(old), "new_rows": len(new), "missing": [list(k) for k in o if k not in n], "extra": [list(k) for k in n if k not in o],
-           "repeated": [[list(k), c] for k, c in repeated["NEW"].items()], "columns": {}, "examples": [], "rounding": 0.0,
+           "repeated": [[list(k), c] for k, c in repeated["NEW"].items()], "columns": {}, "examples": [], "rounding": 0.0, "near_zero": {},
            "only_old": [c for c in cols["OLD"] if new and not fields and c not in cols["NEW"]], "only_new": [c for c in cols["NEW"] if old and not fields and c not in cols["OLD"]]}
     wrong = {}
     for c in both:
@@ -594,8 +599,13 @@ def same_result(old: list[dict], new: list[dict], key: list[str], fields: list[s
                 else:
                     gap = abs(x - y) / max(abs(x), abs(y)) if x != y else 0.0  # x == y: two ids too long for a float
                     whole = s.lstrip("-").isdigit() and t.lstrip("-").isdigit()
-                    if not whole and (gap <= tol or abs(x - y) <= tol / 1000 * size):
-                        res["rounding"] = max(res["rounding"], min(gap, tol))
+                    if not whole and gap <= tol:
+                        res["rounding"] = max(res["rounding"], gap)
+                        continue
+                    if not whole and abs(x - y) <= tol / 1000 * size:          # a sum that cancels out: on 739 columns the leftovers reached 1.5e-12 of the largest value
+                        z = res["near_zero"].setdefault(c, {"values": 0, "largest_step": 0.0, "of": size, "example": [a, b]})
+                        z["values"] += 1
+                        z["largest_step"] = max(z["largest_step"], abs(x - y))
                         continue
                     d["differ"] += 1
                     far = max(far, gap)
@@ -1752,6 +1762,8 @@ def cmd_same(a) -> int:
     if r["same"]:
         print(f"same result: {r['old_rows']:,} rows and {r['compared']} columns agree by {','.join(a.key.split(','))}"
               + (f"; numbers differ by {r['rounding']:.1g} of their size at most" if r["rounding"] else "") + ". The order of the rows was not compared")
+        for c, z in r["near_zero"].items():
+            print(f"  {c}: {z['values']:,} small values lie up to {z['largest_step']:.2g} apart, such as {z['example'][0]} and {z['example'][1]}. Beside the largest one ({z['of']:.2g}) that is rounding if they are sums that cancel out, and a finding if not")
         print(few, end="\n" if few else "")
         return 0
     if not r["old_rows"] and not r["new_rows"]:
@@ -1768,7 +1780,7 @@ def cmd_same(a) -> int:
     for c, d in r["columns"].items():
         parts = [f"{d['differ']:,} differ" + (f", by up to {100 * d['largest_gap']:.2g}% of the value" if d["largest_gap"] else "") if d["differ"] else "",
                  f"{d['blank_in_new']:,} blank in NEW only" if d["blank_in_new"] else "", f"{d['blank_in_old']:,} blank in OLD only" if d["blank_in_old"] else ""]
-        print(f"  {c}: " + "; ".join(filter(None, parts)))
+        print(f"  {'(cells past the last column)' if c is None else c}: " + "; ".join(filter(None, parts)))
     for e in r["examples"][:a.show]:
         print(f"  ~ {','.join(e['key']) or '(blank)'}: " + "; ".join(f"{k} {v[0]!r} -> {v[1]!r}" for k, v in e["fields"].items()))
     print("which slip leaves which trace: DW about same")

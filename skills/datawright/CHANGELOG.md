@@ -14,7 +14,7 @@ Every command that compares by key or value read numbers through a float. Ids ov
 ### C-20261231-1 · 2026-12-31 · same: a rewritten query must give the old rows (0.39.0)
 because: R-20261231-1
 files: scripts/dw.py (one_spelling, same_result, cmd_same), SKILL.md (Step 2; Compare, join and store pulls; description), references/snapshots.md (same), references/files.md (Before you give a file away), README.md, tests/test_same.py
-Nothing said to hold a query made faster, or moved to another tool, against the one it replaces. `same` compares two results row by row and says where they part; the page lists which slip leaves which trace. In the description the prompt about location in residuals made room for "is my faster query still right"; `hedonic` still does that job. New too: a hash does not hide a phone number.
+Nothing said to hold a query made faster, or moved to another tool, against the one it replaces. `same` compares two results row by row and says where they part; the page lists which slip leaves which trace. Added in the check: columns that the first JSON row lacks are compared too (they were left out without a word, and the answer was "same"), small values that pass only beside a huge one are named, and `inf`/`Infinity`, `T` or a blank before an hour with a zone, and the order of keys in a nested value no longer raise an alarm. In the description the prompt about location in residuals made room for "is my faster query still right"; `hedonic` still does that job. New too: a hash does not hide a phone number.
 
 ### C-20261230-5 · 2026-12-30 · upsert and versions add count the values that a blank replaces (0.38.0)
 because: R-20261230-5

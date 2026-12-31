@@ -68,6 +68,19 @@ class Same(unittest.TestCase):
         self.assertEqual(self.run_it(rows, but(rows, 1, v="-1.1368683772161603e-13"))[0], 0)
         self.assertEqual(self.run_it(rows, but(rows, 1, v="0.001"))[0], 1)
 
+    def test_a_small_value_beside_a_huge_one_is_named(self):
+        rows = [{"g": str(i), "v": v} for i, v in enumerate(("1000000000000", "1.5", "7.25"))]
+        code, out, _ = self.run_it(rows, but(rows, 1, v="1.9")); self.assertEqual(code, 0); self.assertIn("v: 1 small values lie up to 0.4 apart, such as 1.5 and 1.9", out)
+        code, out, _ = self.run_it(rows, but(rows, 1, v="4.5")); self.assertEqual(code, 1)
+
+    def test_a_column_the_first_row_lacks(self):
+        rows = [{"g": "a"}] + [{"g": str(i), "x": i} for i in range(40)]
+        r = dw.same_result(rows, but(rows, 5, x=99), ["g"])
+        self.assertEqual((r["same"], r["compared"], r["columns"]["x"]["differ"]), (False, 1, 1))
+
+    def test_a_nested_value_in_another_order(self):
+        self.assertEqual(dw.exact({"p": 1, "q": [1, 2]}), dw.exact({"q": [1, 2], "p": 1})); self.assertNotEqual(dw.exact({"q": [1, 2]}), dw.exact({"q": [2, 1]}))
+
     def test_what_proves_nothing_or_cannot_be_asked(self):
         code, out, _ = self.run_it([], []); self.assertEqual(code, 1); self.assertIn("both results are empty", out)
         self.assertEqual(self.run_it(OLD, [])[0], 1)
@@ -83,7 +96,7 @@ class Same(unittest.TestCase):
 
     def test_one_spelling(self):
         for a, b in (("TRUE", "true"), ("2026-01-02T00:00:00Z", "2026-01-02"), ("2026-01-02 05:30:00.000", "2026-01-02 05:30"), ("2026-01-02T05:30:10.250+00:00", "2026-01-02 05:30:10.25"),
-                     ("2026-01-02 00:00:10", "2026-01-02 00:00:10"), ("2026-01-02 00:00+05:00", "2026-01-02 00:00+05:00"), ("true story", "true story")):
+                     ("2026-01-02 00:00:10", "2026-01-02 00:00:10"), ("2026-01-02 00:00+05:00", "2026-01-02 00:00+05"), ("2026-01-02T10:00:00+0530", "2026-01-02 10:00+0530"), ("Infinity", "inf"), ("-Infinity", "-inf"), ("true story", "true story")):
             self.assertEqual(dw.one_spelling(a), b)
 
 

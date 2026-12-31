@@ -36,7 +36,7 @@ Not seen either: a cut of fewer than 5 rows, a cut in a source that gives its ro
 
 A query was made faster, tidied, or moved to another tool. Write what the old one and the new one give on the same input to two files, then `DW same OLD NEW --key COL [--tol 1e-6]`. The key names one row of the result: the group columns of a summary, the id of a list. Exit 0: every row and column agrees. Exit 1: it says where they part.
 
-`diff` is for two pulls of a source, `same` for two ways to compute one thing. It takes `True` and `true`, a day and its midnight, and numbers a billionth apart for equal, because each tool writes them its own way and the last digits depend on the order of adding up. Whole numbers must match exactly, and so must text: `02139` and `2139` are two things here, `diff` calls them one. A key that NEW holds twice is a finding, while `diff` keeps the last row.
+`diff` is for two pulls of a source, `same` for two ways to compute one thing. It takes `True` and `true`, a day and its midnight, and numbers a billionth apart for equal, because each tool writes them its own way and the last digits depend on the order of adding up. Whole numbers must match exactly, and so must text: `02139` and `2139` are two things here, `diff` calls them one. A key that NEW holds twice is a finding, while `diff` keeps the last row. When sums cancel out, what is left over is noise that no share of its own size covers: a step under a thousandth of `--tol` times the largest value of the column passes, and the output names the column and an example. In a table with units beside trillions, read that line.
 
 Use the whole input. The first 100 rows showed 389 of the 424 slips below.
 
