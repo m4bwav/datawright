@@ -106,7 +106,7 @@ class LongIds(unittest.TestCase):
             self.assertNotEqual(dw.norm(a), dw.norm(b))
         for a, b in (("007", "7"), ("101.0", "101"), ("1,234", "1234"), ("1234567890123456781.0", "1234567890123456781"), ("$1,234,567,890,123,456,781", "1234567890123456781"), (1234567890123456781, "1234567890123456781"), ("0", "-0"), ("000", "0"), ("1e3", "1000")):
             self.assertEqual(dw.norm(a), dw.norm(b))
-        self.assertIsNone(dw.num("10_1")); self.assertEqual([dw.norm(x) for x in ("1e400", "2026122514756e7127", "inf")], ["1e400", "2026122514756e7127", "inf"])
+        self.assertIsNone(dw.num("10_1")); self.assertEqual([dw.norm(x) for x in ("1e400", "2026122514756e7127", "inf", "Infinity")], ["1e400", "2026122514756e7127", "inf", "inf"])
 
     def test_a_change_behind_a_long_id_is_seen(self):
         for ids in (["1234567890123456781", "1234567890123456782"], ["10_1", "101"]):
