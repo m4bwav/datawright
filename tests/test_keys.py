@@ -69,6 +69,11 @@ class Keys(unittest.TestCase):
         times = [{"id": i, "t": f"2026-01-0{d}", "v": str(d)} for i in ("007", "7") for d in range(1, 6)]
         self.assertEqual([x["rows"] for x in dw.series(times, "t", ["id"])["series"].values()], [5, 5])
 
+        sides = [{"id": i, "g": g, "v": str(n)} for n, (i, g) in enumerate([("007", "a"), ("7", "b"), ("3E1", "a"), ("30", "b")] * 20)]
+        self.assertEqual(dw.compare(sides, "g", "v", key=["id"])["keys_in_both"], 0)
+        places = [{"id": f"0E{i}", "town": "ab"[i % 2], "v": str(i)} for i in range(60)]  # as numbers all of them are 0: one unit, no folds
+        dw.level(places, "v", ["town"], ["id"])
+
     def test_split_keeps_its_sides(self):
         ids = [f"{i:04d}" for i in range(400)]
         old = {i for i in ids if dw.split_bucket(str(int(i)), "0") < 0.25}         # the side older versions gave it
