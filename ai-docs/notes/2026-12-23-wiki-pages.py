@@ -55,6 +55,21 @@ def make():
                 rows.append([day.isoformat(), seen.isoformat()])
     table("deeds.csv", ["signed", "recorded"], rows)
     table("costs.csv", ["name", "dist", "lo", "hi"], [["visits", "lognormal", 800, 2500], ["rate", "beta", 0.01, 0.05]])
+    sales = [[f"2025-{1 + i // 40:02}-{1 + i % 28:02}", rnd.choice(["Oslo", "Bergen", "Molde"]), rnd.randrange(1, 9), rnd.randrange(20, 400)] for i in range(240)]
+    table("sales.csv", ["date", "shop", "qty", "price", "total"], [[*r, r[2] * r[3] + (900 if i == 130 else 0)] for i, r in enumerate(sales)])
+    month = {}
+    for d, _, q, p in sales:
+        n, t = month.get(d[:7], (0, 0))
+        month[d[:7]] = (n + 1, t + q * p)
+    month["2025-03"] = (month["2025-03"][0] - 1, month["2025-03"][1] - 512)
+    table("monthly.csv", ["month", "orders", "revenue"], [[m, *v] for m, v in month.items()])
+    table("by-shop-old.csv", ["shop", "mean_price"], [["Oslo", 211.5], ["Bergen", 198.25], ["Molde", 204.0], ["", 187.0]])
+    table("by-shop-new.csv", ["shop", "mean_price"], [["Oslo", 211.5], ["Bergen", 191.75], ["Molde", 204.0]])
+    flat = []
+    for _ in range(400):
+        m, kind = rnd.randrange(1, 13), rnd.choice(["studio", "two rooms", "house"])
+        flat.append([m, kind, rnd.randrange(1, 60), round({"studio": 90, "two rooms": 140, "house": 230}[kind] + 6 * abs(m - 6.5) ** 1.5 + rnd.gauss(0, 18))])
+    table("rents.csv", ["month", "kind", "door", "price"], flat)
 
 
 def run(line):
@@ -70,7 +85,7 @@ def show(line, note="", most=14):
 
 
 make()
-page = [f"Eleven commands on made-up files, each with the output `dw.py` {VERSION} printed. `dw.py` stands for the script in the plugin, `skills/datawright/scripts/dw.py`. "
+page = [f"Fifteen commands on made-up files, each with the output `dw.py` {VERSION} printed. `dw.py` stands for the script in the plugin, `skills/datawright/scripts/dw.py`. "
         "The other commands are in [Commands by task](Commands-by-Task).\n",
         "## What changed since last week\n", show("diff items-06.csv items-13.csv --key id", "Work only on the rows it calls new or changed."),
         "The same file twice must give no change. That is the proof that the key and the columns are right:\n", show("diff items-13.csv items-13.csv --key id"),
@@ -79,6 +94,14 @@ page = [f"Eleven commands on made-up files, each with the output `dw.py` {VERSIO
         show("check items-20.csv --schema rules.json --key id", "`profile` warned about the store. The price of -20 and the misspelled kind it only describes, so they pass unnoticed there."),
         "## Load by key, twice\n", show("upsert items-13.csv shop.db --table items --key id"), "Run it again and nothing moves:\n", show("upsert items-13.csv shop.db --table items --key id"),
         "## One row per key\n", show("dedupe orders.csv --key order --keep merge --out orders-clean.csv", "Order 2 was there twice. The two rows of order 3 differ, so it is named; `merge` filled the empty city."),
+        "## Does the summary add up to its source\n", "`monthly.csv` was built from `sales.csv` by another program. `tally` adds up both by month:\n",
+        show("tally sales.csv monthly.csv --by date=month --per month --sum total=revenue --count orders", "March lost an order on the way. In April both hold the same orders but not the same sum: one of them is wrong, and the next section finds the row. `--count` names the column that holds the counts; without it only sums are compared."),
+        "## Which row contradicts itself\n", "Every column of this file passes on its own. `rules` finds what nearly all rows keep between their columns, and the row that does not:\n",
+        show("rules sales.csv", "8 times 225 is 1,800. `--schema rules.json` writes the rule to a schema, and `check` then holds the next pull to it."),
+        "## Did the rewritten query give the same rows\n", "The result of the old query and of the faster one, each written to a file:\n",
+        show("same by-shop-old.csv by-shop-new.csv --key shop", "The row without a shop is gone, which an inner join does, and one mean moved. `diff` is for two pulls of a source, `same` for two ways to compute one thing."),
+        "## What does the price depend on\n", "`corr FILE` alone sees straight and steadily rising pairs. With `--to` it also sees a curve that turns and a column of words:\n",
+        show("corr rents.csv --to price", "Price over the months is a U, so a line explains nothing of it, and `corr rents.csv` without `--to` shows neither column. The share is what a column says alone; it names no cause."),
         "## Is December low, or not all in yet\n", show("late deeds.csv --event signed --arrived recorded", "As the file stands, December is 41% below November. Read at the same age it is 5% below, and about 61 rows are to be expected.", most=16),
         "## Whom to mail\n", "A mailing costs 2, a sale brings 9 before that cost, and 300 people can be reached:\n", show("lift mailing.csv --score score --label bought --benefit 7,-2,0,0 --budget 300"),
         "## Did the new page help\n", show("compare test.csv --group page --value minutes --key user", "The groups go by name, and the difference is the second less the first: people stay 0.8 minutes less on the old page."),

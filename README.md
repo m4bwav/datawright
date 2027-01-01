@@ -13,7 +13,9 @@ Agents doing data work tend to make the same mistakes: they rewrite a whole tabl
 - **Change data capture.** Compare dated snapshots, process only new or changed rows, and prove it with a no-change rerun and a planted change.
 - **Upserts** by key with idempotent reruns instead of table rewrites.
 - **Profiling with thin-data flags.** A statistic needs a minimum sample before it counts; thin columns are reported as thin, never as a pass or a fail.
+- **Proof after a step.** `same` holds a rewritten query to the rows of the old one, `tally` a summary to the sums of its source, and `rules` names the rows whose columns contradict each other.
 - **Late rows.** `late` tells a real drop in the newest month from rows that are still on their way. It gives the share that is in, the count to expect, and every month at the same age.
+- **What a number depends on.** `corr FILE --to price` ranks every column by what it says about one, curves and categories included.
 - **Model sanity.** A regression needs real outcomes (sales, rents, conversions), not another model's estimates.
 - **Estimates from ranges.** `sim` runs a Monte Carlo over 90% ranges and shows the flaw of averages; `calibrate` scores past ranges and probabilities; `rate` gives an interval for a rate seen a few times.
 - **Light tools first.** DuckDB, polars, delta-rs, sqlite and CSV before Spark.
