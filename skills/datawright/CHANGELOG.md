@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20270101-3 · 2027-01-01 · schema-diff says whom a change breaks (0.44.0)
+because: R-20270101-3
+files: scripts/dw.py (schema_diff, cmd_schema_diff), SKILL.md (the table for files), references/files.md (schema-diff), README.md, tests/test_dw.py
+A loosened rule (a column that may now be empty, a new status, a key no longer unique) was `minor` with exit 0, and it is the change that breaks a program written for the old schema. Two lines now name the columns for each side, files that kept to OLD and programs written for OLD, and `--for files|readers|both` calls major what breaks that side. Without it labels and exit codes are as before. In `--json` each change has `breaks`.
+
 ### C-20270101-2 · 2027-01-01 · corr --to and --shape: curves that turn, and categories (0.43.0)
 because: R-20270101-2
 files: scripts/dw.py (shape, is_row_id, print_shape, cmd_corr), SKILL.md (the table for models), references/models.md (corr), README.md, tests/test_shape.py

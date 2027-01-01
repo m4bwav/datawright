@@ -60,6 +60,15 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20270101-3 · 2027-01-01 · A schema change has two directions
+- Summary: Martin Kleppmann and Chris Riccomini, *Designing Data-Intensive Applications*, 2nd edition, ch. 5: new code has to read old data, and while both run, old code has to read new data. Adding a field without a default breaks the first, removing one the second, allowing a further kind of value the second too. `schema-diff` mixed them: removed and added columns were judged for the reader, ranges, statuses and blanks for the files.
+- Own check with `check` as the judge: 20,000 random pairs of schemas, 60 small files each. A file that one schema took and the other refused proved 12,392 breaks; every one is now named for the right side. The old label was not major for 2,002 of them.
+- Real tables, schemas drafted from dated versions of public CSV files (types, blanks and lists of values, no ranges): in 36 of 187 pairs the newer file held something the older schema ruled out, and the old label called 10 of those minor; on 168 pairs of other makers, run once, 27 of 60. Many of these are drafted lists of values that were never meant as a promise, so the share says how often the question comes up, not how often a program broke.
+- Held already: `upsert` and `versions add` were ended 12 times each in the middle of 150,000 rows, and the file was the old one every time; `upsert` keeps a column the file does not have; whole numbers above 2^53 stay exact in `diff` and `upsert`.
+- Left out: clusters, replication, consensus (ch. 6, 7, 9, 10). Late rows are `late`, one version per period `versions`, the audit of a derived table `tally` and `same`.
+- Magnitude: moderate
+- Applied: C-20270101-3
+
 ### R-20270101-2 · 2027-01-01 · Which column says something about this one
 - Summary: Chen and others, *Information Theory Tools for Visualization* (2016), ch. 6, rank pairs of columns by mutual information, because it sees any shape. They do not say that the value is above zero for unrelated columns too, and that it moves with the bins.
 - So the value is only the test (G = 2 n I or Pearson's X2, whichever is smaller, against chi-square, corrected for all pairs). G alone is too ready to find something when cells are few: with a category of 20 values and 200 rows it called 27 of 100 unrelated pairs related at the 5 percent level, X2 alone 13 of 100 for two uneven categories of 20; the smaller one about 5 at most. The size shown is the share of the order of Y that the bins of X explain, less what chance gives, or Cramer's V for two categories.
