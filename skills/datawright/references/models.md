@@ -56,11 +56,11 @@ Pearson and Spearman miss a curve that turns (deaths over the months of a year) 
 - `DW corr FILE --to price` ranks every column, categories too, by the share of the order of price that it explains alone. It names the columns that say nothing. Start here when you ask what a number depends on.
 - `DW corr FILE --shape` lists the pairs of a table that the plain command does not show: curves, a category that goes with a number, two categories. Tables of codes give long lists, since a name and its code go together; name the columns with `--cols`.
 
-Both cut the numbers into 3 to 8 bins with equal counts, test the shared information of the bins against chance (chi-square) and correct for the number of pairs. At least 60 rows; of more than 5,000 a sample is used. Look at the pair with `DW bins` before you believe it.
+Both cut the numbers into 3 to 8 bins with equal counts, test the shared information of the bins against chance (chi-square, on the smaller of G and Pearson's X2) and correct for the number of pairs. At least 60 rows; of more than 5,000 a sample is used. Look at the pair with `DW bins` before you believe it.
 
 - A share says what a column explains alone. Two columns that say the same both stand high, and neither need be a cause.
-- `*` marks two columns that both drift down the file, as rows in the order of time or place do. Of 600 pairs of random walks that know nothing of each other 259 were called related, and all 259 had the mark. Compare the changes from row to row there.
-- With 60 rows only plain shapes show: a U was found in 48 of 89 tables, in 83 with 200 rows. A curve that rises, falls and rises again needs 1,000 rows and more (41 of 89).
+- `*` marks two columns that both drift down the file, or a category that comes in blocks beside a number that drifts, as rows in the order of time or place do. Of 600 pairs of random walks that know nothing of each other 259 were called related, and all 259 had the mark. Compare the changes from row to row there.
+- With 60 rows only plain shapes show: a U was found in 46 of 89 tables, in 83 with 200 rows. A curve that rises, falls and rises again needs 1,000 rows and more (41 of 89).
 
 ## bins
 

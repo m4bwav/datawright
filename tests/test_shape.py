@@ -105,8 +105,8 @@ class Shape(unittest.TestCase):
     def test_chance_and_size_of_a_weak_pair_by_hand(self):
         rows = [{"a": a, "b": b} for a, b, k in (("p", "r", 35), ("p", "s", 15), ("q", "r", 15), ("q", "s", 35)) for _ in range(k)]
         r = names(dw.shape(rows))[frozenset("ab")]
-        g = 2 * sum(k * math.log(k / 25) for k in (35, 15, 15, 35))
-        self.assertAlmostEqual(r["p"], math.erfc(math.sqrt(g / 2)))         # chi-square with one degree of freedom
+        x2 = 4 * 10 ** 2 / 25                                               # G is 16.46, the smaller one counts
+        self.assertAlmostEqual(r["p"], math.erfc(math.sqrt(x2 / 2)))        # chi-square with one degree of freedom
         self.assertAlmostEqual(r["size"], math.sqrt((0.16 - 1 / 99) / (1 - 1 / 99)))
 
     def test_what_counts_as_a_category(self):
@@ -151,6 +151,41 @@ class Shape(unittest.TestCase):
             a = .9 * a + g.gauss(0, 1)
             rows.append({"a": a, "b": a + g.gauss(0, 3)})
         self.assertEqual([t["in_order"] for t in dw.shape(rows, to="b")["found"]], [False])
+
+    def test_many_small_classes_are_no_find(self):
+        g, hits = random.Random(11), 0
+        for _ in range(60):     # G alone called 25 of 60 such tables related
+            rows = [dict({f"a{j}": f"x{g.randrange(40)}" for j in range(10)}, y=g.random()) for _ in range(400)]
+            hits += bool(dw.shape(rows, to="y")["found"])
+        self.assertLessEqual(hits, 8)
+
+    def test_category_in_blocks_is_marked(self):
+        g, x, rows = random.Random(4), 0.0, []
+        for i in range(500):
+            x += g.gauss(0, 1)
+            rows.append({"state": "ABCDEFGH"[i * 8 // 500], "walk": round(x, 3)})
+        self.assertEqual([t["in_order"] for t in dw.shape(rows)["found"]], [True])
+        g.shuffle(rows)
+        self.assertEqual([t["in_order"] for t in dw.shape(rows)["found"]], [False])
+        one = [{"c": "a" if i % 50 else "b", "y": i + g.random()} for i in range(500)]
+        self.assertFalse(any(t["in_order"] for t in dw.shape(one)["found"]), "one big class is no block")
+
+    def test_huge_values(self):
+        rows = [{"a": 1e308 * (-1) ** i, "b": i % 7 * (-1) ** i, "c": 1e200 * (i % 7)} for i in range(200)]
+        self.assertTrue(dw.shape(rows)["tested"])
+        self.assertAlmostEqual(dw.pearson([1e308, -1e308, 1e308], [1, -1, 1]), 1.0)
+        self.assertAlmostEqual(dw.pearson([1e200, 2e200, 3e200], [3, 2, 1]), -1.0)
+
+    def test_to_a_category_names_the_other_column(self):
+        g = random.Random(2)
+        for turn in (1, -1):
+            rows = [dict([("x", i % 2 + g.gauss(0, .3)), ("k", "pq"[i % 2]), ("k2", "uv"[i % 2])][::turn]) for i in range(200)]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                dw.print_shape(dw.shape(rows, to="k"), "k", 10)
+            lines = out.getvalue().splitlines()
+            self.assertEqual({ln.split(":")[0].strip() for ln in lines if ", n 200" in ln}, {"x", "k2"})
+            self.assertIn("how far each goes with k", out.getvalue())
 
     def test_odd_input(self):
         self.assertEqual(dw.shape([])["found"], [])

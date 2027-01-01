@@ -3351,9 +3351,13 @@ def ranks(xs: list[float]) -> list[float]:
 def pearson(x: list[float], y: list[float]) -> float | None:
     if len(x) < 3:
         return None
-    mx, my = statistics.fmean(x), statistics.fmean(y)
-    sxy = sum((a - mx) * (b - my) for a, b in zip(x, y))
-    sxx, syy = sum((a - mx) ** 2 for a in x), sum((b - my) ** 2 for b in y)
+    try:
+        mx, my = statistics.fmean(x), statistics.fmean(y)
+        sxy = sum((a - mx) * (b - my) for a, b in zip(x, y))
+        sxx, syy = sum((a - mx) ** 2 for a in x), sum((b - my) ** 2 for b in y)
+    except OverflowError:       # values like 1e200: the scale does not matter
+        tx, ty = max(map(abs, x)) or 1.0, max(map(abs, y)) or 1.0
+        return pearson([a / tx for a in x], [b / ty for b in y])
     return None if sxx == 0 or syy == 0 else sxy / math.sqrt(sxx * syy)
 
 
@@ -3415,8 +3419,8 @@ def is_row_id(name: str, vals: list[float]) -> bool:
 def shape(rows: list[dict], cols: list[str] | None = None, gain: float = SHAPE_GAIN, fdr: float = 0.05, to: str | None = None,
           seed: int = 0) -> dict:
     """Pairs that belong together in a way `corr` cannot see: a curve that turns, a category that sets a number, two
-    categories. The mutual information of the binned pair, tested against chance (G = 2 n I, chi-square) and corrected for all
-    pairs; then the size: what the bins explain beyond a line, or Cramer's V for two categories (both corrected for chance).
+    categories. The mutual information of the binned pair, tested against chance (G = 2 n I or Pearson's X2, the smaller one, on
+    chi-square: G alone calls up to 27 of 100 unrelated pairs related when a category has 20 values) and corrected for all pairs; then the size: what the bins explain beyond a line, or Cramer's V for two categories (both corrected for chance).
     TO: only the pairs with this column, the best first, and those that a line sees as well."""
     cols = list(cols or (list(rows[0]) if rows else []))
     if to and to not in cols:
@@ -3447,7 +3451,11 @@ def shape(rows: list[dict], cols: list[str] | None = None, gain: float = SHAPE_G
 
     def drifts(c: str) -> bool:
         """Each value is close to the one in the row before: rows in time or place order, which make two unrelated columns look related."""
-        v = ranks([x for x in kinds[c][1] if x is not None]) if kinds[c][0] == "number" else []
+        if kinds[c][0] == "category":       # sorted by it: the same value in the next row far more often than chance gives
+            v = [x for x in kinds[c][1] if x is not None]
+            chance = sum((k / len(v)) ** 2 for k in Counter(v).values()) if v else 1.0
+            return chance < 1 and (sum(a == b for a, b in zip(v, v[1:])) / max(1, len(v) - 1) - chance) / (1 - chance) > 0.5
+        v = ranks([x for x in kinds[c][1] if x is not None])
         return len(v) > 2 and (pearson(v[:-1], v[1:]) or 0.0) > 0.5
 
     follows = {c for c in kinds if drifts(c)}
@@ -3490,11 +3498,12 @@ def shape(rows: list[dict], cols: list[str] | None = None, gain: float = SHAPE_G
             if not df:
                 continue
             bits = sum(c / n * math.log2(c * n / (cx[p] * cy[q])) for (p, q), c in cells.items())
-            g = 2 * n * bits * math.log(2)
+            phi2 = sum(c * c / (cx[p] * cy[q]) for (p, q), c in cells.items()) - 1
+            g = min(2 * n * bits * math.log(2), n * phi2)
             p_value = 0.0 if g > df + 30 * math.sqrt(2 * df) + 60 else chi2_sf(g, df)
             t = {"a": a, "b": b, "n": n, "bits": bits, "p": p_value, "line": None, "in_order": a in follows and b in follows}
             if ka == kb == "category":
-                phi = max(0.0, sum(c * c / (cx[p] * cy[q]) for (p, q), c in cells.items()) - 1 - df / (n - 1))
+                phi = max(0.0, phi2 - df / (n - 1))
                 r_, c_ = len(cx) - (len(cx) - 1) ** 2 / (n - 1), len(cy) - (len(cy) - 1) ** 2 / (n - 1)
                 t.update(kind="two categories", size=min(1.0, math.sqrt(phi / max(1e-9, min(r_, c_) - 1))), x=a, y=b)
                 t["over"] = t["size"] - 0.2
@@ -3516,13 +3525,13 @@ def shape(rows: list[dict], cols: list[str] | None = None, gain: float = SHAPE_G
         t["adj_p"] = q
     found = sorted((t for t in tested if t["adj_p"] < fdr and t["over"] >= (0.01 if to else gain)), key=lambda t: -t["over"])
     return {"columns": names, "left_out": left, "rows": len(rows), "used": min(len(rows), SHAPE_SAMPLE), "tested": len(tested), "found": found,
-            "nothing": [c for c in names if c != to and not any(c in (t["a"], t["b"]) for t in found)] if to else None}
+            "to_kind": kinds[to][0] if to else None, "nothing": [c for c in names if c != to and not any(c in (t["a"], t["b"]) for t in found)] if to else None}
 
 
 def print_shape(r: dict, to: str | None, show: int) -> None:
     sample = f", on {r['used']} of {r['rows']} rows" if r["used"] < r["rows"] else ""
     print(f"{len(r['columns'])} columns, {r['tested']} pairs tested{sample}: {len(r['found'])} " + (f"say something about {to}" if to else "go together in a way corr does not show"))
-    parts = ((None, "what each says alone, as a share of the order of " + to),) if to else (
+    parts = ((None, "how far each goes with " + to + ": of a number the share of its order, of a category Cramer's V" if r["to_kind"] == "category" else "what each says alone, as a share of the order of " + to),) if to else (
         ("curve", "curves: the bins of X explain far more of Y than a line does"), ("category and number", "a category that goes with a number"), ("two categories", "two categories that go together"))
     for kind, text in parts:
         hits = [t for t in r["found"] if kind in (None, t["kind"])]
@@ -3531,11 +3540,11 @@ def print_shape(r: dict, to: str | None, show: int) -> None:
         print(f"  {text}")
         for t in hits[:show]:
             size = f"Cramer's V {t['size']:.2f}" if t["kind"] == "two categories" else f"{t['size']:.0%}" + (f", a line {t['line'] ** 2:.0%}" if t["line"] is not None and t.get("curve", True) else "")
-            print(f"    {t['b'] if t['x'] == to else t['x']}{'' if to else ' -> ' + t['y']}: {size}, n {t['n']}{' *' if t['in_order'] else ''}")
+            print(f"    {(t['b'] if t['a'] == to else t['a']) if to else t['x']}{'' if to else ' -> ' + t['y']}: {size}, n {t['n']}{' *' if t['in_order'] else ''}")
         if len(hits) > show:
             print(f"    and {len(hits) - show} more (--show N)")
     if any(t["in_order"] for t in r["found"]):
-        print("  * both columns drift down the file, as rows in the order of time or place do. Two unrelated columns can look like this too")
+        print("  * both columns drift down the file or come in blocks, as rows in the order of time or place do. Two unrelated columns can look like this too")
     if r["nothing"]:
         print("  nothing found for: " + ", ".join(r["nothing"][:20]) + (" ..." if len(r["nothing"]) > 20 else ""))
     if r["left_out"]:

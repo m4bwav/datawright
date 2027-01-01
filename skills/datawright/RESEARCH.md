@@ -62,10 +62,10 @@ Newest first. One entry per material finding; a quiet refresh gets one entry say
 
 ### R-20270101-2 · 2027-01-01 · Which column says something about this one
 - Summary: Chen and others, *Information Theory Tools for Visualization* (2016), ch. 6, rank pairs of columns by mutual information, because it sees any shape. They do not say that the value is above zero for unrelated columns too, and that it moves with the bins.
-- So the value is only the test (G = 2 n I against chi-square, corrected for all pairs). The size shown is the share of the order of Y that the bins of X explain, less what chance gives, or Cramer's V for two categories.
-- Own check on public tables (data portals of Canada, California, Virginia and the UK), set on 72 tables and then run once on 89 others. Every column shuffled by itself: 3 of 267 runs (60, 200 and 1,000 rows) named a pair. Planted into those: a U found in 48, 83 and 85 of the 89, a category that sets a number in 49, 81 and 86.
-- What it is good for: in 194 number columns of the 89 tables the best partner was chosen on half the rows, by `--to` and by the strongest Spearman value, and scored on the other half. `--to` was better by more than 0.05 in 36, worse in 7, 0.09 better on average. Most gains are categories; the plain `corr` has none.
-- Limits: unrelated series that drift look related (259 of 600 pairs of random walks), so such pairs get a mark. Row numbers and ids are left out by name and by their values.
+- So the value is only the test (G = 2 n I or Pearson's X2, whichever is smaller, against chi-square, corrected for all pairs). G alone is too ready to find something when cells are few: with a category of 20 values and 200 rows it called 27 of 100 unrelated pairs related at the 5 percent level, X2 alone 13 of 100 for two uneven categories of 20; the smaller one about 5 at most. The size shown is the share of the order of Y that the bins of X explain, less what chance gives, or Cramer's V for two categories.
+- Own check on public tables (data portals of Canada, California, Virginia and the UK), set on 72 tables and then run once on 89 others. Every column shuffled by itself: 2 of 267 runs (60, 200 and 1,000 rows) named a pair. Planted into those: a U found in 46, 83 and 85 of the 89, a category that sets a number in 43, 80 and 86.
+- What it is good for: in 197 number columns of the 89 tables the best partner was chosen on half the rows, by `--to` and by the strongest Spearman value, and scored on the other half. `--to` was better by more than 0.05 in 38, worse in 6, 0.09 better on average (on 60 other tables: 28 and 3 of 142). Most gains are categories; the plain `corr` has none.
+- Limits: unrelated series that drift look related (259 of 600 pairs of random walks), so such pairs get a mark, a category in blocks too. Row numbers and ids are left out by name and by their values.
 - Magnitude: moderate
 - Applied: C-20270101-2
 
