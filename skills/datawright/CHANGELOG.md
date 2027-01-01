@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20270101-2 · 2027-01-01 · corr --to and --shape: curves that turn, and categories (0.43.0)
+because: R-20270101-2
+files: scripts/dw.py (shape, is_row_id, print_shape, cmd_corr), SKILL.md (the table for models), references/models.md (corr), README.md, tests/test_shape.py
+`corr` read number columns only and saw straight or steadily rising pairs, so the month a death rate depends on and the category that sets a price did not show. `--to COL` ranks every column by what it says about one, `--shape` lists the pairs that `corr` misses. The plain command is unchanged.
+
 ### C-20270101-1 · 2027-01-01 · keys are text in every command (0.42.0)
 because: R-20270101-1
 files: scripts/dw.py (norm, norm_key, key_of, one_number, diff, same_result, tally_group, check, upsert, join_report, split, dedupe, series, range_check, level, compare, cmd_rules), references/snapshots.md (diff, join, upsert), references/models.md (Score a model), tests/test_keys.py

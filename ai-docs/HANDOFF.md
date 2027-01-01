@@ -1,6 +1,6 @@
 # Handoff: datawright
 
-State 2027-01-01: 0.42.0 compares keys as text in every command (R-20270101-1). Not built: an option that matches 007 with 7 on purpose; the output names such keys instead.
+State 2027-01-01: 0.43.0 adds `corr --to COL` and `corr --shape` (R-20270101-2). 0.42.0 compares keys as text in every command (R-20270101-1). Not built: an option that matches 007 with 7 on purpose; the output names such keys instead.
 
 State 2026-12-31: 0.41.0 adds `dw.py rules` (finds what nearly every row keeps between its columns, names the rows that break it, and writes the rules for `check`; R-20261231-4). 0.40.0 adds `dw.py tally` (does a table add up to its source, and which past months did a new pull move; R-20261231-3). Not built: advice for pulls by "changed since", and a file of corrections kept beside the raw data; both need a test with fresh sessions.
 
