@@ -732,7 +732,9 @@ class ContractTests(unittest.TestCase):
         num, text = {"type": "number"}, {"type": "text"}
         cases = [({"columns": {"a": dict(old)}} if old is not None else {"columns": {}}, {"columns": {"a": dict(new)}} if new is not None else {"columns": {}}, set(want.split())) for old, new, want in (
             (num, None, "readers"), ({**num, "required": False}, None, ""), (None, num, "files"), (None, {**num, "required": False}, ""),
-            (num, text, "readers"), (text, num, "files"), ({"type": "date"}, text, "files readers"),
+            (num, text, "readers"), (text, num, "files"), ({"type": "date"}, text, "readers"), (text, {"type": "date"}, "files"), ({}, text, ""), (text, {}, ""), ({}, num, "files"), ({"type": "date"}, num, "files readers"), (num, {"type": "date"}, "readers"),
+            ({**num, "min": "9"}, {**num, "min": "10"}, "files"), ({**num, "max": "9"}, {**num, "max": 10}, "readers"), ({**num, "min": 5}, {**num, "min": "5"}, ""), ({**num, "min": 5}, {**num, "min": "five"}, "files readers"),
+            ({"type": "date", "min": "2024-12-31"}, {"type": "date", "min": "2025-01-01"}, "files"),
             (num, {**num, "nullable": False}, "files"), ({**num, "nullable": False}, num, "readers"),
             ({**num, "required": False}, num, "files"), (num, {**num, "required": False}, "readers"),
             (num, {**num, "unique": True}, "files"), ({**num, "unique": True}, num, "readers"),
@@ -790,7 +792,8 @@ class ContractTests(unittest.TestCase):
             n.write_text(json.dumps({"columns": {"a": {"type": "number"}, "b": {}}}))
             self.assertEqual(dw.main(["schema-diff", str(o), str(n), "--json"]), 0)
             self.assertEqual(dw.main(["schema-diff", str(n), str(o)]), 1)
-            for odd in ("[1]", '{"columns": {"a": null}}', '{"columns": {"a": "number"}}'):
+            for odd in ("[1]", '{"columns": {"a": null}}', '{"columns": {"a": "number"}}', '{"columns": {"a": {"allowed": 5}}}', '{"columns": {"a": {"allowed": "abc"}}}', '{"columns": {"a": {"min": [1]}}}',
+                        '{"dataset": [1]}', '{"dataset": {"fresh": "a"}}', '{"rows": "a < b"}'):
                 n.write_text(odd)
                 self.assertEqual(dw.main(["schema-diff", str(o), str(n)]), 2)
 

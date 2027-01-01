@@ -9,7 +9,7 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 ### C-20270101-3 · 2027-01-01 · schema-diff says whom a change breaks (0.44.0)
 because: R-20270101-3
 files: scripts/dw.py (schema_diff, cmd_schema_diff), SKILL.md (the table for files), references/files.md (schema-diff), README.md, tests/test_dw.py
-A loosened rule (a column that may now be empty, a new status, a key no longer unique) was `minor` with exit 0, and it is the change that breaks a program written for the old schema. Two lines now name the columns for each side, files that kept to OLD and programs written for OLD, and `--for files|readers|both` calls major what breaks that side. Without it labels and exit codes are as before. In `--json` each change has `breaks`.
+A loosened rule (a column that may now be empty, a new status, a key no longer unique) was `minor` with exit 0, and it is the change that breaks a program written for the old schema. Two lines now name the columns for each side, files that kept to OLD and programs written for OLD, and `--for files|readers|both` calls major what breaks that side. Without it labels and exit codes are as before. In `--json` each change has `breaks`. Limits written as text compare as numbers (`"9"` to `"10"` is tighter for a minimum), and a schema with the wrong kind of value, such as `allowed` without a list, ends with exit 2; it had been a traceback with exit 1, which reads as a major change.
 
 ### C-20270101-2 · 2027-01-01 · corr --to and --shape: curves that turn, and categories (0.43.0)
 because: R-20270101-2

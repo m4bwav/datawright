@@ -2447,12 +2447,20 @@ def schema_diff(old: dict, new: dict, side: str | None = None) -> dict:
     def bound(where, k, a, b, tighter):
         if a == b:
             return
+        what = f"{k} {a} -> {b}"
+        if a is not None and b is not None and isinstance(a, str) + isinstance(b, str):   # "9" -> "10" is a number that grows, a day stays text
+            na, nb = num(a), num(b)
+            if na is not None and nb is not None:
+                a, b = na, nb
+            elif not (isinstance(a, str) and isinstance(b, str)):
+                add("major", where, f"{what} (a number against text, cannot tell which way)", "files", "readers")
+                return
         if b is None:
             add("minor", where, f"{k} {a} removed", "readers")
         elif a is None or tighter(a, b):
-            add("major", where, f"{k} {a} -> {b}", "files")
-        else:
-            add("minor", where, f"{k} {a} -> {b}", "readers")
+            add("major", where, what, "files")
+        elif tighter(b, a):
+            add("minor", where, what, "readers")
     for h in HEADER + ("tags",):
         if h != "version" and old.get(h) != new.get(h):
             add("patch", "(header)", f"{h} changed")
@@ -2468,7 +2476,8 @@ def schema_diff(old: dict, new: dict, side: str | None = None) -> dict:
             continue
         a, b = oc[c], nc[c]
         if a.get("type") != b.get("type"):
-            add("major", c, f"type {a.get('type')} -> {b.get('type')}", *(["files"] if a.get("type") != "number" else []), *(["readers"] if b.get("type") != "number" else []))
+            add("major", c, f"type {a.get('type')} -> {b.get('type')}", *(["files"] if b.get("type") not in (None, "text") and a.get("type") != "number" else []),
+                *(["readers"] if a.get("type") not in (None, "text") else []))   # text, or no type at all, rules nothing out; a number can stand where a day did, as 2026
         if a.get("nullable") is not False and b.get("nullable") is False:
             add("major", c, "nullable turned off", "files")
         elif a.get("nullable") is False and b.get("nullable") is not False:
@@ -2539,6 +2548,13 @@ def cmd_schema_diff(a) -> int:
         odd = [c for c, rule in d.get("columns", {}).items() if not isinstance(rule, dict)]
         if odd:
             raise ValueError(f"{path}: the rules of a column are an object, as in {{\"type\": \"number\"}}; not so: {', '.join(odd)}")
+        odd = [f"{c}.allowed" for c, rule in d.get("columns", {}).items() if not isinstance(rule.get("allowed"), (list, type(None)))]
+        odd += [f"{c}.{k}" for c, rule in d.get("columns", {}).items() for k in ("min", "max", "max_null_share", "max_invalid_share") if isinstance(rule.get(k), (list, dict))]
+        ds = d.get("dataset") or {}
+        odd += ["rows"] if not isinstance(d.get("rows") or [], list) else []
+        odd += ["dataset"] if not isinstance(ds, dict) else ["dataset.fresh"] if not isinstance(ds.get("fresh") or {}, dict) else []
+        if odd:
+            raise ValueError(f"{path}: wrong kind of value (allowed and rows are lists, dataset and fresh objects, a limit one value): {', '.join(odd)}")
         return d
     r = schema_diff(read(a.old), read(a.new), a.side)
     if a.json:

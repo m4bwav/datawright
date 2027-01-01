@@ -76,7 +76,7 @@ A change has two directions, and two lines under the list name the columns for e
 - `files that kept to OLD can fail NEW`: pulls you keep, or a source that still sends the old form. Check an old pull against the schema of its day, and let a new column be absent (`required: false`) until every source sends it.
 - `programs written for OLD can meet something it ruled out`: an empty cell in a column that never had one, a fourth status, a key that is no longer unique. Loosening a rule is harmless for the files and breaks the program that leaned on it.
 
-Without `--for` a loosened rule counts as minor. Other people's code reads the table: `--for readers`. You fill it from files of several ages: `--for files`. Cannot tell who uses it, or old and new run side by side for a while: `--for both`. To rename a column, or to change what it means, add the new one beside the old one, move the programs over, and drop the old one in the next major version.
+Without `--for` a loosened rule counts as minor. Choose the side by who depends on the table, not by what changed. People, reports or programs read it: `--for readers`. You load files of several ages into it: `--for files`. Both, or you cannot tell: `--for both`. To rename a column, or to change what it means, add the new one beside the old one, move the programs over, and drop the old one in the next major version.
 
 A program that knows only the old columns and writes a whole row back wipes the new ones. `upsert` keeps a column that the file does not have.
 
