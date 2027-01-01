@@ -60,6 +60,14 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20270101-1 · 2027-01-01 · Keys compared as numbers run into each other
+- Summary: R-20261231-2 kept long ids apart, and `norm` still read every key as a number: 0E1 and 0E2 were 0, 3E1 was 30, 007 was 7, and a trip id such as 2026122514756e7127 was infinity. `versions` had compared keys as text since 0.33.0, the other commands had not.
+- Own check: 490 public tables (data portals of Canada, California and Virginia), 988 columns that name every row as text, each taken as the key of a `diff` with one planted change; 986 had a second column to change. The released version lost rows in 2 (219 of 15,539 trips in one), the new one in none. Of these tables 154 with 284 columns were set aside until the code was done.
+- What it costs: the same tables read and written by pandas lost the zeros in front of 11 of the 988 columns (ZIP, school district, licence and census ids). The released `join` matched them all the same, which a join in SQL or pandas would not do. Now they stand without a partner, and the new line names every one of them.
+- Fits on groups: density against distance in 40 US metros, R2 .74 on rings of 1 km at the median, 22% of the differences between single tracts.
+- Magnitude: moderate
+- Applied: C-20270101-1
+
 ### R-20261231-4 · 2026-12-31 · Rows that contradict themselves, found without a list of rules
 - Summary: Georgi Ivanov, *Data Quality Management with AI* (Packt, 2026), ch. 5: a search for outliers does not see a customer with no orders but revenue; ask for contradictions by name. Rahul Kumar Thatikonda, *Predictive Analytics with Python* (Orange Education, 2026), ch. 4: recompute a derived column from its sources within a tolerance and say what a zero divisor gives. Both write the rules by hand. That the rules can be read off the table itself is our addition: a rule counts when chance alone would break it far more often than the rows do, and when the breaks are not the thin end of a spread.
 - Own check, unseen: 89 public tables (four open data portals, a fresh draw) after the method was fixed on 180 others. 14 of them held 25 broken rules; read by eye, 20 are worth a look (meter readings that end before they start or do not add up, answers dated before their question, a flag without its value) and 5 need not hold (two causes of death that are zero together). Every formula found in the 269 tables was a true one (17 without a break, 1 with).

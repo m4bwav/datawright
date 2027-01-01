@@ -125,7 +125,7 @@ class Tally(unittest.TestCase):
 
     def test_periods_in_any_spelling(self):
         for text, per, want in (("2026-03", "month", "2026-03"), ("20260309", "month", "2026-03"), ("3/9/2026 10:15", "quarter", "2026-Q1"), ("2026", "year", "2026"), ("2026-03-11", "week", "2026-03-09"),
-                                ("2026-03-11T00:00:00", "day", "2026-03-11"), ("n.a. yet", "month", "n.a. yet"), ("", "month", ""), ("2026-03-11T00:00:00", None, "2026-03-11"), ("007", None, "7")):
+                                ("2026-03-11T00:00:00", "day", "2026-03-11"), ("n.a. yet", "month", "n.a. yet"), ("", "month", ""), ("2026-03-11T00:00:00", None, "2026-03-11"), ("007", None, "7"), ("3E1", None, "3E1"), ("3.0E1", None, "30")):
             self.assertEqual(dw.tally_group(text, per), want, text)
         self.assertEqual(dw.tally_group("09/03/2026", "month", True), "2026-03")
         a = [{"d": f"{d:02}/03/2026", "v": 1} for d in range(1, 29)]

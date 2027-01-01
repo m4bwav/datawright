@@ -361,12 +361,39 @@ def norm(v) -> str:
     if s.isascii() and s.isdigit():                                            # exact at any length: a float holds 16 digits, an id has more
         return s.lstrip("0") or "0"
     n = num(v)
-    if n is None:
+    if n is None or math.isinf(n) and any(x.isdigit() for x in s):              # 2026122514756e7127 is a trip, not infinity
         return s
     if n.is_integer() and abs(n) < 1e15:
         return str(int(n))
     long = re.fullmatch(r"([-+]?)([\d,]{16,})(\.0*)?", s.replace("$", ""))
     return ("-" if long[1] == "-" else "") + (long[2].replace(",", "").lstrip("0") or "0") if long else repr(n)
+
+
+def norm_key(v) -> str:
+    """A key as text: 101 and 101.0 are one key, but 007 is not 7 and 1E5 is not 100000, as they are for norm."""
+    s = "" if v is None else str(v).strip()
+    return m[1] if (m := re.fullmatch(r"(-?(?:0|[1-9]\d*))\.0+", s)) else s
+
+
+def key_of(row: dict, key: list[str]) -> tuple:
+    """The key of a row as text, part by part; "" for an empty part."""
+    return tuple("" if is_null(row.get(c)) else norm_key(row[c]) for c in key)
+
+
+def key_label(row: dict, key: list[str]) -> str:
+    return "|".join(key_of(row, key))
+
+
+def one_number(a, b) -> list:
+    """Pairs of keys, one from A and one from B, that differ as text and are the same plain numbers: 007 and 7, 1.50 and 1.5, 1,234 and 1234."""
+    flat = lambda k: tuple(norm(x) if re.fullmatch(r"[-+]?[\d,]*\.?\d*", x) else x for x in k)
+    other = {flat(k): k for k in b}
+    return [(k, other[f]) for k in a if (f := flat(k)) in other]
+
+
+def one_number_says(pairs: list) -> str:
+    return (f"{len(pairs):,} of them have a partner that is the same number in another spelling, such as {'|'.join(pairs[0][0])} and {'|'.join(pairs[0][1])}. "
+            "Keys are compared as text: bring both files to one spelling (a zero lost in front?) if they mean the same")
 
 
 def fingerprint(row: dict, fields: list[str]) -> str:
@@ -393,7 +420,7 @@ def field_changed(a, b, move: float | None) -> bool:
 def index(rows: list[dict], key: list[str], label: str) -> dict:
     out, dup = {}, 0
     for r in rows:
-        k = tuple(norm(r.get(c)) for c in key)
+        k = key_of(r, key)
         if k in out:
             dup += 1
         out[k] = r
@@ -519,6 +546,7 @@ def diff(old: list[dict], new: list[dict], key: list[str], fields: list[str] | N
         else:
             res["unchanged"] += 1
     res["dropped"] = [list(k) for k in o if k not in n]
+    res["one_number"] = [[list(x), list(y)] for x, y in one_number([k for k in o if k not in n], [k for k in n if k not in o])]
     res["short"] = "; ".join(filter(None, (cut_line(new), cut_short(o, n))))
     return res
 
@@ -553,6 +581,11 @@ def exact(v) -> str:
     return "" if is_null(v) else norm(v) if FIGURE.fullmatch(s := str(v)) else s
 
 
+def e_code(v) -> bool:
+    """3E1 is a code, not 30: programs write an exponent with a sign or after a point (1e-05, 3.0E1)."""
+    return re.fullmatch(r"\s*-?\d+[eE]\d+\s*", str(v)) is not None
+
+
 # harvestwright: books python-polars-the-definitive-guide-transforming (Janssens and Nieuwdorp, ch. 1) and polars-cookbook-yuki-kakegawa (Kakegawa, ch. 12): two rewritten queries that gave other rows, unnoticed - 2026-12-31
 def same_result(old: list[dict], new: list[dict], key: list[str], fields: list[str] | None = None, tol: float = 1e-9) -> dict:
     """Two results of one query, held against each other row by row. A number may differ by TOL of its size (the last digits
@@ -565,7 +598,7 @@ def same_result(old: list[dict], new: list[dict], key: list[str], fields: list[s
     for side, rows in (("OLD", old), ("NEW", new)):
         seen, again = {}, {}
         for r in rows:
-            k = tuple(exact(r.get(c)) for c in key)
+            k = tuple(str(v).strip() if e_code(v := r.get(c)) else exact(v) for c in key)
             if k in seen:
                 again[k] = again.get(k, 1) + 1
             else:
@@ -825,7 +858,7 @@ def compile_patterns(schema: dict) -> dict:
 def check(rows: list[dict], schema: dict, min_rows: int = 30, key: list[str] | None = None,
           show: int = 5, now: float | None = None) -> dict:
     def label(n, r):
-        return "|".join(norm(r.get(k)) for k in key) if key else str(n + 1)
+        return key_label(r, key) if key else str(n + 1)
     out = {"rows": len(rows), "failed": [], "thin": [], "passed": 0, "warnings": []}
     pats = compile_patterns(schema)
     if any(h in schema for h in HEADER):
@@ -910,7 +943,7 @@ def check(rows: list[dict], schema: dict, min_rows: int = 30, key: list[str] | N
         if rule.get("unique"):
             seen = {}
             for n, r, v in present:
-                seen.setdefault(norm(v), []).append((n, r))
+                seen.setdefault(norm_key(v), []).append((n, r))
             for grp in seen.values():
                 for n, r in grp[1:]:
                     hit("unique", n, r)
@@ -1326,7 +1359,7 @@ def cmd_rules(a) -> int:
         cs = r["columns"] if len(r["columns"]) <= 5 else r["columns"][:4]
         print(f"  {r['rule']}: broken by {len(r['broken']):,} of {r['tested']:,}")
         for n in r["broken"][:3]:
-            who = "|".join(norm(rows[n].get(k)) for k in key) if key else f"row {n + 1}"
+            who = key_label(rows[n], key) if key else f"row {n + 1}"
             print(f"    {who}: " + ", ".join(f"{c} {'(blank)' if is_null(rows[n].get(c)) else str(rows[n].get(c))[:40]}" for c in cs) + (" ..." if len(cs) < len(r["columns"]) else ""))
     if len(bad) > a.show:
         print(f"  ... {len(bad) - a.show} more (--show)")
@@ -1366,7 +1399,7 @@ def upsert(rows: list[dict], db: str, table: str, key: list[str], delete: bool =
         raise ValueError(f"key {missing} not in columns {cols}")
     seen = set()
     for r in rows:
-        k = tuple(norm(r.get(c)) for c in key)
+        k = key_of(r, key)
         if any(is_null(r.get(c)) for c in key):
             raise ValueError(f"empty key in row {r}")
         if k in seen:
@@ -1391,11 +1424,18 @@ def upsert(rows: list[dict], db: str, table: str, key: list[str], delete: bool =
                     have.append(c)
                     res["added_columns"].append(c)
             where = " AND ".join(f"{qi(k)} IS ?" for k in key)
-            if delete:                                                         # ROWS is all there is: what the table holds beyond it goes
+            typed = [r[1] for r in con.execute(f"PRAGMA table_info({qi(table)})") if r[1] in key and r[2].upper() != "TEXT"]
+            if delete or typed:
                 names, marks = ", ".join(map(qi, key)), ", ".join("?" * len(key))
                 con.execute(f"CREATE TEMP TABLE dw_file_keys AS SELECT {names} FROM {qi(table)} WHERE 0")       # the types of the table: 7 in an INTEGER key is the file's "7"
                 con.executemany(f"INSERT INTO dw_file_keys VALUES ({marks})", ([str(r[c]) for c in key] for r in rows))
-                old, new = {}, dict(zip(con.execute("SELECT * FROM dw_file_keys ORDER BY rowid"), rows))
+                new = {}
+                for k, r in zip(con.execute("SELECT * FROM dw_file_keys ORDER BY rowid").fetchall(), rows):
+                    if k in new:
+                        raise ValueError(f"keys {[str(new[k][c]) for c in key]} and {[str(r[c]) for c in key]} are one key in {table}, where {', '.join(typed)} holds numbers; nothing was written")
+                    new[k] = r
+            if delete:                                                         # ROWS is all there is: what the table holds beyond it goes
+                old = {}
                 for vals in con.execute(f"SELECT {', '.join(map(qi, have))} FROM {qi(table)} ORDER BY {_rowid(have)}"):
                     row = dict(zip(have, vals))
                     old[tuple(row[c] for c in key)] = row
@@ -1739,12 +1779,6 @@ def pull_date(path: str) -> str | None:
         return date(int(m[-1][0]), int(m[-1][2]), int(m[-1][3])).isoformat() if m else None
     except ValueError:
         return None
-
-
-def norm_key(v) -> str:
-    """A key as text: 101 and 101.0 are one key, but 007 is not 7 and 1E5 is not 100000, as they are for norm."""
-    s = "" if v is None else str(v).strip()
-    return m[1] if (m := re.fullmatch(r"(-?(?:0|[1-9]\d*))\.0+", s)) else s
 
 
 def _keyed(rows: list[dict], key: list[str], what: str) -> dict:
@@ -2152,6 +2186,8 @@ def cmd_diff(a) -> int:
         print(f"new {len(r['new'])}  dropped {len(r['dropped'])}  changed {len(r['changed'])}  unchanged {r['unchanged']}")
         if r["short"]:
             print(f"cut short? NEW may not be a whole pull: {r['short']}. Do not take the dropped rows for deleted until you know")
+        if r["one_number"]:
+            print(f"keys: {len(r['dropped']):,} dropped; {one_number_says(r['one_number'])}")
         for f in r["fields"]:
             if r["appeared"][f] or r["gone"][f] or r["moved"][f]:
                 print(f"  {f}: appeared {r['appeared'][f]}  gone {r['gone'][f]}  changed {r['moved'][f]}")
@@ -2214,7 +2250,7 @@ def tally_group(v, per: str | None, day_first: bool = False) -> str:
                 return _period(d.isoformat() if d else s, per)
         except ValueError:
             pass
-    return one_spelling(norm(v))
+    return str(v).strip() if e_code(v) else one_spelling(norm(v))
 
 
 def tally_side(rows: list[dict], by: list[str], sums: list[str], count: str | None, per: str | None, side: str) -> tuple[dict, Counter, list[tuple], list[bool]]:
@@ -2618,7 +2654,7 @@ def level(rows: list[dict], value: str, levels: list[str], key: list[str] | None
                 blank += 1
                 break
             path.append(str(r[c]).strip())
-        k = "\x1f".join(norm(r.get(c)) for c in key or [])
+        k = "\x1f".join(key_of(r, key or []))
         data.append((i, tuple(path), math.log(v) if relative else v, k if k.strip("\x1f") else f"\x1frow {i}"))
     if below:
         raise ValueError(f"{below} values of {value!r} are 0 or below: filter them out (a sale of 0 is not a price) or drop --relative")
@@ -2801,7 +2837,7 @@ def compare(rows: list[dict], group: str, value: str, ratio: list[float] | None 
             continue
         g = str(r[group]).strip()
         if key:
-            seen.setdefault("|".join(norm(r.get(k)) for k in key), set()).add(g)
+            seen.setdefault(key_label(r, key), set()).add(g)
         v = num(r.get(value))
         by.setdefault(g, [])
         if v is not None:
@@ -2879,7 +2915,7 @@ def join_report(left: list[dict], right: list[dict], lkey: list[str], rkey: list
         c: dict[tuple, int] = {}
         empty = 0
         for r in rows:
-            k = tuple(norm(r.get(x)) for x in key)
+            k = key_of(r, key)
             if any(v == "" for v in k):
                 empty += 1
                 continue
@@ -2907,6 +2943,7 @@ def join_report(left: list[dict], right: list[dict], lkey: list[str], rkey: list
             "left_only_sample": lab(lc.keys() - rc.keys()), "right_only_sample": lab(rc.keys() - lc.keys()),
             "shared_keys": len(shared), "inner_join_rows": inner,
             "left_join_rows": inner + sum(n for k, n in lc.items() if k not in rc) + le,
+            "one_number": [[list(x), list(y)] for x, y in one_number(lc.keys() - rc.keys(), rc.keys() - lc.keys())],
             "expect": expect, "problems": problems}
 
 
@@ -2926,6 +2963,8 @@ def cmd_join(a) -> int:
                 print(f"  {side}: {r[side + '_empty_keys']} rows with an empty key")
             if r[f"{side}_only"]:
                 print(f"  {side} only: {r[side + '_only']} keys, e.g. {', '.join(r[side + '_only_sample'])}")
+        if r["one_number"]:
+            print(f"  without a partner: {one_number_says(r['one_number'])}")
         for pr in r["problems"]:
             print(f"  FAIL {a.expect}: {pr}")
     return 1 if r["problems"] else 0
@@ -2958,7 +2997,7 @@ def series(rows: list[dict], time: str, key: list[str] | None = None, show: int 
         raise ValueError(f"no column {time!r}")
     by: dict[str, list] = {}
     for i, r in enumerate(rows, 1):
-        by.setdefault("|".join(norm(r.get(k)) for k in key) if key else "", []).append((i, r))
+        by.setdefault(key_label(r, key) if key else "", []).append((i, r))
     numeric = [c for c in (rows[0] if rows else {}) if c != time and c not in (key or [])
                and sum(num(r.get(c)) is not None for r in rows) >= 0.9 * max(1, sum(not is_null(r.get(c)) for r in rows)) > 0]
     out, bad = {}, False
@@ -3452,7 +3491,7 @@ def range_check(train: list[dict], new: list[dict], cols: list[str] | None = Non
                 key: list[str] | None = None, show: int = 5) -> dict:
     cols = cols or [c for c in (train[0] if train else {}) if new and c in new[0] and c not in (key or [])]
     nums = set(numeric_cols(train, cols))
-    lab = lambda i, r: "|".join(norm(r.get(k)) for k in key) if key else str(i)
+    lab = lambda i, r: key_label(r, key) if key else str(i)
     out, hits = {}, 0
     for c in cols:
         tv = [r.get(c) for r in train if not is_null(r.get(c))]
@@ -3741,11 +3780,12 @@ def split(rows: list[dict], key: list[str], test: float, seed: str = "0") -> dic
     train, tst, empty = [], [], 0
     seen = Counter()
     for r in rows:
-        k = "\x1f".join(norm(r.get(c)) for c in key)
+        k = "\x1f".join(key_of(r, key))
         if not k.strip("\x1f"):
             empty += 1
         seen[k] += 1
-        (tst if split_bucket(k, seed) < test else train).append(r)
+        side = "\x1f".join(norm(r.get(c)) for c in key)                        # not k: a key with a zero in front keeps the side it had in older versions
+        (tst if split_bucket(side, seed) < test else train).append(r)
     dups = {k: v for k, v in seen.items() if v > 1}
     return {"train": train, "test": tst, "empty_keys": empty, "duplicate_keys": len(dups),
             "duplicate_rows": sum(dups.values()), "duplicate_sample": sorted(dups)[:5]}
@@ -3792,7 +3832,7 @@ def dedupe(rows: list[dict], key: list[str], keep: str = "first", show: int = 5)
         cols += [c for c in r if c not in cols]
     groups: dict = {}
     for i, r in enumerate(rows, start=2):  # CSV line numbers: header is line 1
-        groups.setdefault(tuple(norm(r.get(k)) for k in key), []).append((i, r))
+        groups.setdefault(key_of(r, key), []).append((i, r))
     out, exact, conflicts, filled = [], 0, [], []
     for k, members in groups.items():
         seen, distinct = set(), []
