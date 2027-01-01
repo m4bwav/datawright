@@ -60,6 +60,15 @@ Best sources (primary first): <official docs / changelog / official forums of th
 
 Newest first. One entry per material finding; a quiet refresh gets one entry saying so. `Track` is subject, tooling, practice, or testing.
 
+### R-20270101-2 · 2027-01-01 · Which column says something about this one
+- Summary: Chen and others, *Information Theory Tools for Visualization* (2016), ch. 6, rank pairs of columns by mutual information, because it sees any shape. They do not say that the value is above zero for unrelated columns too, and that it moves with the bins.
+- So the value is only the test (G = 2 n I against chi-square, corrected for all pairs). The size shown is the share of the order of Y that the bins of X explain, less what chance gives, or Cramer's V for two categories.
+- Own check on public tables (data portals of Canada, California, Virginia and the UK), set on 72 tables and then run once on 89 others. Every column shuffled by itself: 3 of 267 runs (60, 200 and 1,000 rows) named a pair. Planted into those: a U found in 48, 83 and 85 of the 89, a category that sets a number in 49, 81 and 86.
+- What it is good for: in 194 number columns of the 89 tables the best partner was chosen on half the rows, by `--to` and by the strongest Spearman value, and scored on the other half. `--to` was better by more than 0.05 in 36, worse in 7, 0.09 better on average. Most gains are categories; the plain `corr` has none.
+- Limits: unrelated series that drift look related (259 of 600 pairs of random walks), so such pairs get a mark. Row numbers and ids are left out by name and by their values.
+- Magnitude: moderate
+- Applied: C-20270101-2
+
 ### R-20270101-1 · 2027-01-01 · Keys compared as numbers run into each other
 - Summary: R-20261231-2 kept long ids apart, and `norm` still read every key as a number: 0E1 and 0E2 were 0, 3E1 was 30, 007 was 7, and a trip id such as 2026122514756e7127 was infinity. `versions` had compared keys as text since 0.33.0, the other commands had not.
 - Own check: 490 public tables (data portals of Canada, California and Virginia), 988 columns that name every row as text, each taken as the key of a `diff` with one planted change; 986 had a second column to change. The released version lost rows in 2 (219 of 15,539 trips in one), the new one in none. Of these tables 154 with 284 columns were set aside until the code was done.

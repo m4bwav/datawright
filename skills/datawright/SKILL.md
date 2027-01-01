@@ -2,7 +2,7 @@
 name: datawright
 description: "Data engineering and data science on one machine: diff snapshots by key, process only new or changed rows, upsert, dedupe, profile or schema-check a CSV or JSON file, find rows about a topic, pick DuckDB or sqlite over Spark. Load it before hand-writing any of this, or splits, bins, drift, calibration or survival code: dw.py has them. Use on 'what changed since last pull', 'index all my run folders', 'diff old.csv and new.csv by id', 'which rows are about X', 'profile this CSV', 'remove duplicate rows', 'fix inconsistent categories', 'can I trust this column', 'build a small pipeline', 'fit a regression to these values or scores', 'find underpriced items', 'are assessments fair or regressive', 'prediction interval for a price', 'price index from repeat sales', 'is my faster query still right', 'unsmooth appraisal returns', 'days on market', 'churn survival curve', 'default probability from a credit spread', 'why is last month low', 'refresh datawright'. Not for charts (chartwright) or spreadsheet editing."
 metadata:
-  version: "0.42.0"
+  version: "0.43.0"
 ---
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
@@ -77,6 +77,7 @@ These commands say when a pull looks cut short: check that before you report row
 | set test rows aside for good | `split FILE --key id` |
 | see the shape of Y over X before a straight line | `bins FILE --x COL --y COL` |
 | drop predictors that say the same | `corr FILE` |
+| learn which columns say something about one, curves and categories too | `corr FILE --to COL`, all pairs: `--shape` |
 | flag inputs the model never saw | `range TRAIN NEW` |
 | see whether the inputs moved since | `drift OLD NEW` |
 | pick the cut-off of a score by cost | `lift FILE --score COL --label COL` |

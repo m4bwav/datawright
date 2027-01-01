@@ -70,6 +70,7 @@ python skills/datawright/scripts/dw.py series readings.csv --time ts [--key sens
 python skills/datawright/scripts/dw.py totals cases.csv [--value cases] [--by county,sex]
 python skills/datawright/scripts/dw.py late deeds.csv --event signed --arrived recorded [--by month] [--enough 0.95]
 python skills/datawright/scripts/dw.py corr features.csv [--min 0.9] [--perm 999]
+python skills/datawright/scripts/dw.py corr sales.csv --to price     # which columns say something about price, curves and categories too
 python skills/datawright/scripts/dw.py bins loans.csv --x black_share --y approved --by loan_type
 python skills/datawright/scripts/dw.py find reviews.csv --text title,body "the zipper broke after a few weeks of use"
 python skills/datawright/scripts/dw.py order past-sales.csv --new shortlist.csv --target price --pred yhat --relative --key id
