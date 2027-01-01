@@ -14,6 +14,8 @@ When a source is pulled repeatedly (a county export, an API dump, a scrape):
 4. Process only the new and changed rows downstream.
 5. Prove it before relying on it: a rerun of the same snapshot must report zero changes (numbers like `101` and `101.0` compare equal), and a planted change in a copy must be found. Report both results.
 
+Keys are text in every command: `007` is not `7`, `3E1` is not `30`, and only `101.0` counts as `101`. A zero lost in front (pandas and Excel read a ZIP code, a district code or a census id as a number) therefore leaves keys without a partner. `diff` and `join` then say how many have one that is the same number in another spelling. Put the zeros back in the file that lost them (`str(x).zfill(5)`), or read the column as text there. In fields that are no key, `007` and `7` still count as no change.
+
 ## cut-short
 
 A pull that broke off reads like a mass deletion. `diff`, `index runs`, `versions add` and `upsert --delete` share one rule, and it looks at where the missing rows sit, because that tells more than how many there are. Deleted rows lie scattered over the file. A pull that broke off lacks its end, and a lost page is a block of neighbours. The rule speaks when at least 5 rows, 19 of 20 in that stretch, are gone at one end, and they are a twentieth of all that is missing; when 10 or more neighbours are gone and they are half of all that is missing; when more than 20% of the keys are gone; when the file has no rows; or when its last line stops before the last field.
@@ -97,7 +99,7 @@ More that it cannot see: sources with different price levels, such as regions, g
 
 ## join
 
-Before joining two tables, run `DW join LEFT RIGHT --key COL [--expect many-to-one]`. It prints duplicate and empty keys per side, keys on one side only, and the inner and left join row counts, so a lookup table with a repeated key cannot silently multiply rows.
+Before joining two tables, run `DW join LEFT RIGHT --key COL [--expect many-to-one]`. It prints duplicate and empty keys per side, keys on one side only, those that would match as numbers ([diff](#diff)), and the inner and left join row counts, so a lookup table with a repeated key cannot silently multiply rows.
 
 Two tables of events (orders and returns, payments and visits) are never joined on the customer or the product: each order meets each return. Sum each table to the columns both have first, then join the two sums. When you add up, a balance or a stock count adds over things and not over days, and a ratio not at all: keep its two parts.
 
@@ -107,7 +109,7 @@ A file that is not UTF-8 (many Windows exports are cp1252): put `--encoding cp12
 
 Write changes into the stored table by key (`INSERT ... ON CONFLICT (key) DO UPDATE` in sqlite or DuckDB, `MERGE` in delta-rs or DuckDB). A rerun with the same input must leave the table identical: idempotent.
 
-For CSV or JSON into sqlite, `DW upsert FILE DB --table T --key COL` does it: it creates the table, adds new columns, refuses duplicate or empty keys, and reports inserted / updated / unchanged (a rerun shows 0 / 0 / all).
+For CSV or JSON into sqlite, `DW upsert FILE DB --table T --key COL` does it: it creates the table, adds new columns, refuses duplicate or empty keys (also `007` beside `7` when the table holds the key as a number), and reports inserted / updated / unchanged (a rerun shows 0 / 0 / all).
 
 An empty value in the file replaces the stored one. That is right when the source cleared it, and a loss when the file only names what changed, so the output counts such values by column (`blanked` in the JSON; also for a field that some rows of a JSON file lack). When empty means "not sent", use `--keep-filled` from the first run on: the stored values stay and are counted as kept. What a run without it replaced is gone, so look at the first result, or run it on a copy. A word such as `N/A` or `NA` over a value is written in both cases and named, because it can be a real value: in the public list of airports `NA` is North America.
 

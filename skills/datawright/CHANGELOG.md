@@ -6,6 +6,11 @@ Entry shape: `### C-YYYYMMDD-n · date · one-line summary`, then `because:` (ID
 
 <!-- harvestwright: ap-pandera https://github.com/unionai-oss/pandera tier - 2026-12-04 -->
 
+### C-20270101-1 · 2027-01-01 · keys are text in every command (0.42.0)
+because: R-20270101-1
+files: scripts/dw.py (norm, norm_key, key_of, one_number, diff, same_result, tally_group, check, upsert, join_report, split, dedupe, series, range_check, level, compare, cmd_rules), references/snapshots.md (diff, join, upsert), references/models.md (Score a model), tests/test_keys.py
+`diff` took two rows with the keys 0E1 and 0E2 for one and missed a change, `upsert` refused them as duplicates and `join` counted too many rows. Keys are now compared as text, with 101.0 as 101. Files whose keys lost a zero in front no longer match in silence: `diff` and `join` name the keys that are the same number in another spelling (`one_number` in the JSON). `same` and `tally` only keep codes such as 3E1 apart from 30; `split` leaves every key on the side it had. `upsert` refuses 007 beside 7 when the table holds the key as a number, where the second would overwrite the first. One sentence on fits to group averages.
+
 ### C-20261231-4 · 2026-12-31 · rules: which rows contradict themselves, and rules between columns in check (0.41.0)
 because: R-20261231-4
 files: scripts/dw.py (row_rule, run_rules, find_rules, cmd_rules, check, schema_diff), SKILL.md (Look at a file), references/files.md (check, rules), README.md, tests/test_rules.py
