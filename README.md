@@ -53,7 +53,7 @@ python skills/datawright/scripts/dw.py rules orders.csv [--schema schema.json]
 python skills/datawright/scripts/dw.py tally orders.csv monthly.csv --by date=month --per month --sum amount=revenue [--count n] [--limit 0.01]
 python skills/datawright/scripts/dw.py profile data.csv [--min-rows 30] [--schema-out schema.json]
 python skills/datawright/scripts/dw.py check new.csv --schema schema.json [--key id] [--json]
-python skills/datawright/scripts/dw.py schema-diff schema-1.0.0.json schema-1.1.0.json [--json]
+python skills/datawright/scripts/dw.py schema-diff schema-1.0.0.json schema-1.1.0.json [--for files|readers|both] [--json]
 python skills/datawright/scripts/dw.py upsert new.csv store.db --table items --key id [--delete] [--keep-filled] [--json]
 python skills/datawright/scripts/dw.py versions add history.db pulls/items-*.csv --table items --key id [--track price] [--ignore fetched]
 python skills/datawright/scripts/dw.py versions join history.db sales.csv --key id --date sold --out joined.csv
@@ -90,7 +90,7 @@ python skills/datawright/scripts/dw.py about bins
 
 `about NAME` prints a command's notes: how to read its output, what it cannot see and what it was measured on. `about` alone lists them all. The same notes are the pages in [skills/datawright/references](skills/datawright/references), one per kind of task.
 
-`diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it; `same` exits 1 when a rewritten query gives other rows than the old one, `tally` when a table does not add up to its source; `check` exits 1 when any schema rule fails (rules between columns such as `start <= end`, which `rules` finds for you; column rules include `pattern`, `required`, and dataset rules `min_rows` and `fresh`); `schema-diff` exits 1 when a schema change is major; `late` exits 1 while a finished period is not all in. Numbers compare by value, so `101` and `101.0` are the same.
+`diff` exits 0 with no changes, 1 with changes and 2 on bad input, so a pipeline can branch on it; `same` exits 1 when a rewritten query gives other rows than the old one, `tally` when a table does not add up to its source; `check` exits 1 when any schema rule fails (rules between columns such as `start <= end`, which `rules` finds for you; column rules include `pattern`, `required`, and dataset rules `min_rows` and `fresh`); `schema-diff` exits 1 when a schema change is major (`--for readers`: when it can break a program written for the old schema); `late` exits 1 while a finished period is not all in. Numbers compare by value, so `101` and `101.0` are the same.
 
 ## Keeping current
 

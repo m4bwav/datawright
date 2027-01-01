@@ -728,6 +728,63 @@ class ContractTests(unittest.TestCase):
         self.assertEqual((r["bump"], r["suggested"]), ("major", "2.0.0"))
         self.assertEqual(dw.schema_diff(old, old)["bump"], "none")
 
+    def test_schema_diff_names_whom_it_breaks(self):
+        num, text = {"type": "number"}, {"type": "text"}
+        cases = [({"columns": {"a": dict(old)}} if old is not None else {"columns": {}}, {"columns": {"a": dict(new)}} if new is not None else {"columns": {}}, set(want.split())) for old, new, want in (
+            (num, None, "readers"), ({**num, "required": False}, None, ""), (None, num, "files"), (None, {**num, "required": False}, ""),
+            (num, text, "readers"), (text, num, "files"), ({"type": "date"}, text, "readers"), (text, {"type": "date"}, "files"), ({}, text, ""), (text, {}, ""), ({}, num, "files"), ({"type": "date"}, num, "files readers"), (num, {"type": "date"}, "readers"),
+            ({**num, "min": "9"}, {**num, "min": "10"}, "files"), ({**num, "max": "9"}, {**num, "max": 10}, "readers"), ({**num, "min": 5}, {**num, "min": "5"}, ""), ({**num, "min": 5}, {**num, "min": "five"}, "files readers"),
+            ({"type": "date", "min": "2024-12-31"}, {"type": "date", "min": "2025-01-01"}, "files"),
+            (num, {**num, "nullable": False}, "files"), ({**num, "nullable": False}, num, "readers"),
+            ({**num, "required": False}, num, "files"), (num, {**num, "required": False}, "readers"),
+            (num, {**num, "unique": True}, "files"), ({**num, "unique": True}, num, "readers"),
+            (num, {**num, "min": 1}, "files"), ({**num, "min": 1}, num, "readers"), ({**num, "max": 5}, {**num, "max": 9}, "readers"), ({**num, "max": 9}, {**num, "max": 5}, "files"),
+            ({**num, "max_null_share": .1}, {**num, "max_null_share": .2}, "readers"), (text, {**text, "pattern": "x"}, "files"), ({**text, "pattern": "x"}, text, "readers"),
+            ({**text, "pattern": "x"}, {**text, "pattern": "y"}, "files readers"), (text, {**text, "allowed": ["x"]}, "files"), ({**text, "allowed": ["x"]}, text, "readers"),
+            ({**text, "allowed": ["x", "y"]}, {**text, "allowed": ["y", "z"]}, "files readers"), (num, {**num, "description": "d"}, ""))]
+        cases += [({"rows": ["a < b"]}, {}, {"readers"}), ({}, {"rows": ["a < b"]}, {"files"}), ({"dataset": {"min_rows": 5}}, {"dataset": {"min_rows": 2}}, {"readers"}),
+                  ({"dataset": {"fresh": {"column": "a", "max_age_days": 2}}}, {"dataset": {"fresh": {"column": "b", "max_age_days": 2}}}, {"files", "readers"})]
+        for old, new, want in cases:
+            self.assertEqual({w for x in dw.schema_diff(old, new)["changes"] for w in x["breaks"]}, want, (old, new))
+            for side in ("files", "readers"):
+                self.assertEqual(dw.schema_diff(old, new, side)["bump"] == "major", side in want, (side, old, new))
+            self.assertEqual(dw.schema_diff(old, new, "both")["bump"] == "major", bool(want))
+        self.assertEqual(dw.schema_diff({"columns": {"a": num}}, {"columns": {"a": {**num, "description": "d"}}}, "both")["bump"], "patch")
+
+    def test_schema_diff_agrees_with_check(self):
+        """A file that one schema takes and the other refuses: the diff must name that side."""
+        R = random.Random(5)
+        def rule():
+            r = {"type": R.choice(["number", "text"])}
+            for k, v in (("nullable", R.random() < .5), ("unique", R.random() < .5), ("min", 2), ("max", R.choice([5, 7])), ("allowed", R.sample(["1", "3", "6", "a"], 3)), ("pattern", r"\d"), ("max_null_share", .4)):
+                if R.random() < .3:
+                    r[k] = v
+            return r
+        proven = 0
+        for _ in range(300):
+            a = {"columns": {"x": rule()}}
+            b = {"columns": {"x": {**a["columns"]["x"], **rule()} if R.random() < .7 else rule()}}
+            named = {w for x in dw.schema_diff(a, b)["changes"] for w in x["breaks"]}
+            for _ in range(12):
+                rows = [{"x": R.choice(["1", "3", "6", "8", "a", ""])} for _ in range(R.randint(1, 3))]
+                fa, fb = (bool(dw.check(rows, s, 1)["failed"]) for s in (a, b))
+                if fa != fb:
+                    proven += 1
+                    self.assertIn("files" if fb else "readers", named, (a, b, rows))
+        self.assertGreater(proven, 200)
+
+    def test_schema_diff_cli_says_whom(self):
+        with tempfile.TemporaryDirectory() as d:
+            o, n = Path(d, "o.json"), Path(d, "n.json")
+            o.write_text(json.dumps({"version": "1.0.0", "columns": {"a": {"type": "number", "nullable": False, "min": 1}, "s": {"type": "text", "allowed": ["x"]}}}))  # a loosens twice, and is named once
+            n.write_text(json.dumps({"columns": {"a": {"type": "number", "nullable": True}, "s": {"type": "text", "allowed": ["x", "y"]}}}))
+            for extra, code, said in (([], 0, "bump: minor (1.0.0 -> 1.1.0)\n"), (["--for", "readers"], 1, "bump: major (1.0.0 -> 2.0.0), judged for readers\n"), (["--for", "files"], 0, "judged for files\n")):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(dw.main(["schema-diff", str(o), str(n), *extra]), code)
+                self.assertIn(said + "programs written for OLD can meet something it ruled out: a, s\n", out.getvalue())
+                self.assertNotIn("files that kept", out.getvalue())
+
     def test_schema_diff_cli_exit_codes(self):
         with tempfile.TemporaryDirectory() as d:
             o, n = Path(d, "o.json"), Path(d, "n.json")
@@ -735,8 +792,10 @@ class ContractTests(unittest.TestCase):
             n.write_text(json.dumps({"columns": {"a": {"type": "number"}, "b": {}}}))
             self.assertEqual(dw.main(["schema-diff", str(o), str(n), "--json"]), 0)
             self.assertEqual(dw.main(["schema-diff", str(n), str(o)]), 1)
-            n.write_text("[1]")
-            self.assertEqual(dw.main(["schema-diff", str(o), str(n)]), 2)
+            for odd in ("[1]", '{"columns": {"a": null}}', '{"columns": {"a": "number"}}', '{"columns": {"a": {"allowed": 5}}}', '{"columns": {"a": {"allowed": "abc"}}}', '{"columns": {"a": {"min": [1]}}}',
+                        '{"dataset": [1]}', '{"dataset": {"fresh": "a"}}', '{"rows": "a < b"}'):
+                n.write_text(odd)
+                self.assertEqual(dw.main(["schema-diff", str(o), str(n)]), 2)
 
     def test_held_out_schema_pair(self):
         # built after the rules were written; not used while building

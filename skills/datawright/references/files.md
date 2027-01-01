@@ -71,6 +71,15 @@ Not seen: a table under 30 rows, a rule that more rows break than `--most` allow
 
 Treat a schema others rely on as a versioned contract: give it a header (`id`, `version`, `status`, `owner`, `description`; check then warns on columns without a `description`), keep each superseded file beside the new one (`schema-1.2.0.json`) rather than overwriting it, and run `DW schema-diff OLD.json NEW.json` before publishing: it labels each change major, minor or patch, suggests the bump and exits 1 on a major one. Scheduled jobs name the exact schema version they check against, so a new version is adopted on purpose.
 
+A change has two directions, and two lines under the list name the columns for each:
+
+- `files that kept to OLD can fail NEW`: pulls you keep, or a source that still sends the old form. Check an old pull against the schema of its day, and let a new column be absent (`required: false`) until every source sends it.
+- `programs written for OLD can meet something it ruled out`: an empty cell in a column that never had one, a fourth status, a key that is no longer unique. Loosening a rule is harmless for the files and breaks the program that leaned on it.
+
+Without `--for` a loosened rule counts as minor. Choose the side by who depends on the table, not by what changed. People, reports or programs read it: `--for readers`. You load files of several ages into it: `--for files`. Both, or you cannot tell: `--for both`. To rename a column, or to change what it means, add the new one beside the old one, move the programs over, and drop the old one in the next major version.
+
+A program that knows only the old columns and writes a whole row back wipes the new ones. `upsert` keeps a column that the file does not have.
+
 ## series
 
 For a time column: `DW series FILE --time COL [--key id]` lists empty, unparsed, duplicate and out-of-order stamps, the median interval, gaps over twice it, mixed UTC offsets, the integer epoch unit, and long runs of one value (stuck sensor or filled gap); exit 1 on duplicates, unparsed or out-of-order rows.

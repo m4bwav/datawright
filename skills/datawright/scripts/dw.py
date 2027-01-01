@@ -54,12 +54,14 @@
       optional header (id, version, status, owner, description) turns on
       a warning for columns without a "description".
 
-  dw.py schema-diff OLD.json NEW.json [--json]
+  dw.py schema-diff OLD.json NEW.json [--for files|readers|both] [--json]
       Label each change between two schema versions major (removed or
       retyped column, narrowed min/max/allowed, nullable or required turned
       off/on, tighter share or dataset rule, changed pattern), minor (new
       column or rule, loosened rule) or patch (description, tags, header
-      text), and suggest the version bump.
+      text), and suggest the version bump. Two lines name whom the change
+      breaks: files that kept to OLD, programs written for OLD. --for calls
+      major what breaks that side.
       Exit 0 = no major change, 1 = a major change, 2 = usage or input error.
 
   dw.py index build DB --root RUNS --key COL [--glob '*.csv'] | runs DB | new DB --since RUN | history DB KEY.. | seen DB KEY..
@@ -2431,47 +2433,61 @@ def cmd_check(a) -> int:
 LEVELS = {"major": 3, "minor": 2, "patch": 1}
 
 
-def schema_diff(old: dict, new: dict) -> dict:
+# harvestwright: book designing-data-intensive-applications-2nd (Kleppmann and Riccomini, ch. 5): a change has two directions, new code on old data and old code on new data
+def schema_diff(old: dict, new: dict, side: str | None = None) -> dict:
+    """Each change with whom it breaks: `files` that kept to OLD can fail NEW, `readers` written for OLD can meet what it ruled out.
+    With a side, major means that this side breaks."""
     ch = []
 
-    def add(level, where, what):
-        ch.append({"level": level, "where": where, "change": what})
+    def add(level, where, what, *breaks):
+        if side:
+            level = "major" if breaks and side in breaks + ("both",) else "patch" if level == "patch" else "minor"
+        ch.append({"level": level, "where": where, "change": what, "breaks": list(breaks)})
 
     def bound(where, k, a, b, tighter):
         if a == b:
             return
+        what = f"{k} {a} -> {b}"
+        if a is not None and b is not None and isinstance(a, str) + isinstance(b, str):   # "9" -> "10" is a number that grows, a day stays text
+            na, nb = num(a), num(b)
+            if na is not None and nb is not None:
+                a, b = na, nb
+            elif not (isinstance(a, str) and isinstance(b, str)):
+                add("major", where, f"{what} (a number against text, cannot tell which way)", "files", "readers")
+                return
         if b is None:
-            add("minor", where, f"{k} {a} removed")
+            add("minor", where, f"{k} {a} removed", "readers")
         elif a is None or tighter(a, b):
-            add("major", where, f"{k} {a} -> {b}")
-        else:
-            add("minor", where, f"{k} {a} -> {b}")
+            add("major", where, what, "files")
+        elif tighter(b, a):
+            add("minor", where, what, "readers")
     for h in HEADER + ("tags",):
         if h != "version" and old.get(h) != new.get(h):
             add("patch", "(header)", f"{h} changed")
     oc, nc = old.get("columns", {}), new.get("columns", {})
     for c in oc:
         if c not in nc:
-            add("major", c, "column removed")
+            add("major", c, "column removed", *(["readers"] if oc[c].get("required") is not False else []))
     for c in nc:
         if c not in oc:
-            add("minor", c, "column added")
+            add("minor", c, "column added", *(["files"] if nc[c].get("required") is not False else []))
     for c in oc:
         if c not in nc:
             continue
         a, b = oc[c], nc[c]
         if a.get("type") != b.get("type"):
-            add("major", c, f"type {a.get('type')} -> {b.get('type')}")
+            add("major", c, f"type {a.get('type')} -> {b.get('type')}", *(["files"] if b.get("type") not in (None, "text") and a.get("type") != "number" else []),
+                *(["readers"] if a.get("type") not in (None, "text") else []))   # text, or no type at all, rules nothing out; a number can stand where a day did, as 2026
         if a.get("nullable") is not False and b.get("nullable") is False:
-            add("major", c, "nullable turned off")
+            add("major", c, "nullable turned off", "files")
         elif a.get("nullable") is False and b.get("nullable") is not False:
-            add("minor", c, "nullable turned on")
+            add("minor", c, "nullable turned on", "readers")
         if a.get("required") is False and b.get("required") is not False:
-            add("major", c, "required turned on")
+            add("major", c, "required turned on", "files")
         elif a.get("required") is not False and b.get("required") is False:
-            add("minor", c, "required turned off")
+            add("minor", c, "required turned off", "readers")
         if bool(a.get("unique")) != bool(b.get("unique")):
-            add("minor", c, "unique " + ("added" if b.get("unique") else "removed"))
+            add("minor", c, "unique " + ("added" if b.get("unique") else "removed"), "files" if b.get("unique") else "readers")
         bound(c, "min", a.get("min"), b.get("min"), lambda x, y: y > x)
         bound(c, "max", a.get("max"), b.get("max"), lambda x, y: y < x)
         bound(c, "max_null_share", a.get("max_null_share"), b.get("max_null_share"), lambda x, y: y < x)
@@ -2481,38 +2497,38 @@ def schema_diff(old: dict, new: dict) -> dict:
         al, bl = a.get("allowed"), b.get("allowed")
         if al != bl:
             if bl is None:
-                add("minor", c, "allowed set removed")
+                add("minor", c, "allowed set removed", "readers")
             elif al is None:
-                add("major", c, "allowed set added")
+                add("major", c, "allowed set added", "files")
             else:
                 gone = sorted({norm(v) for v in al} - {norm(v) for v in bl})
                 more = sorted({norm(v) for v in bl} - {norm(v) for v in al})
                 if gone:
-                    add("major", c, f"allowed narrowed, dropped {', '.join(gone)}")
+                    add("major", c, f"allowed narrowed, dropped {', '.join(gone)}", "files")
                 if more:
-                    add("minor", c, f"allowed widened, added {', '.join(more)}")
+                    add("minor", c, f"allowed widened, added {', '.join(more)}", "readers")
         if a.get("pattern") != b.get("pattern"):
             if a.get("pattern") is None:
-                add("minor", c, "pattern added")
+                add("minor", c, "pattern added", "files")
             elif b.get("pattern") is None:
-                add("minor", c, "pattern removed")
+                add("minor", c, "pattern removed", "readers")
             else:
-                add("major", c, "pattern changed (cannot prove it is wider)")
+                add("major", c, "pattern changed (cannot prove it is wider)", "files", "readers")
         for k in ("description", "tags"):
             if a.get(k) != b.get(k):
                 add("patch", c, f"{k} changed")
     ow, nw = old.get("rows") or [], new.get("rows") or []
     for t in ow:
         if t not in nw:
-            add("minor", "(rows)", f"rule {t!r} removed")
+            add("minor", "(rows)", f"rule {t!r} removed", "readers")
     for t in nw:
         if t not in ow:
-            add("major", "(rows)", f"rule {t!r} added")
+            add("major", "(rows)", f"rule {t!r} added", "files")
     od, nd = old.get("dataset") or {}, new.get("dataset") or {}
     bound("(dataset)", "min_rows", od.get("min_rows"), nd.get("min_rows"), lambda x, y: y > x)
     of, nf = od.get("fresh") or {}, nd.get("fresh") or {}
     if of and nf and of.get("column") != nf.get("column"):
-        add("major", "(dataset)", f"fresh column {of.get('column')} -> {nf.get('column')}")
+        add("major", "(dataset)", f"fresh column {of.get('column')} -> {nf.get('column')}", "files", "readers")
     bound("(dataset)", "fresh.max_age_days", of.get("max_age_days"), nf.get("max_age_days"), lambda x, y: y < x)
     level = max((LEVELS[x["level"]] for x in ch), default=0)
     bump = {3: "major", 2: "minor", 1: "patch", 0: "none"}[level]
@@ -2529,8 +2545,18 @@ def cmd_schema_diff(a) -> int:
         d = json.loads(Path(path).read_text(encoding="utf-8-sig"))
         if not isinstance(d, dict) or not isinstance(d.get("columns", {}), dict):
             raise ValueError(f"{path}: expected a schema object with a columns map")
+        odd = [c for c, rule in d.get("columns", {}).items() if not isinstance(rule, dict)]
+        if odd:
+            raise ValueError(f"{path}: the rules of a column are an object, as in {{\"type\": \"number\"}}; not so: {', '.join(odd)}")
+        odd = [f"{c}.allowed" for c, rule in d.get("columns", {}).items() if not isinstance(rule.get("allowed"), (list, type(None)))]
+        odd += [f"{c}.{k}" for c, rule in d.get("columns", {}).items() for k in ("min", "max", "max_null_share", "max_invalid_share") if isinstance(rule.get(k), (list, dict))]
+        ds = d.get("dataset") or {}
+        odd += ["rows"] if not isinstance(d.get("rows") or [], list) else []
+        odd += ["dataset"] if not isinstance(ds, dict) else ["dataset.fresh"] if not isinstance(ds.get("fresh") or {}, dict) else []
+        if odd:
+            raise ValueError(f"{path}: wrong kind of value (allowed and rows are lists, dataset and fresh objects, a limit one value): {', '.join(odd)}")
         return d
-    r = schema_diff(read(a.old), read(a.new))
+    r = schema_diff(read(a.old), read(a.new), a.side)
     if a.json:
         print(json.dumps(r, indent=2))
     else:
@@ -2541,7 +2567,11 @@ def cmd_schema_diff(a) -> int:
             line += f" ({r['old_version']} -> {r['suggested']})"
             if r.get("new_version") and str(r["new_version"]).lstrip("v") != r["suggested"]:
                 line += f"; NEW says {r['new_version']}"
-        print(f"{len(r['changes'])} change(s); {line}")
+        print(f"{len(r['changes'])} change(s); {line}" + (f", judged for {a.side}" if a.side else ""))
+        for who, what in (("files", "files that kept to OLD can fail NEW"), ("readers", "programs written for OLD can meet something it ruled out")):
+            hit = list(dict.fromkeys(x["where"] for x in r["changes"] if who in x["breaks"]))
+            if hit:
+                print(f"{what}: {', '.join(hit)}")
     return 1 if r["bump"] == "major" else 0
 
 
@@ -7563,6 +7593,7 @@ def main(argv=None) -> int:
     sd = sub.add_parser("schema-diff", help="label schema changes major/minor/patch and suggest a bump")
     sd.add_argument("old", help="the earlier schema file")
     sd.add_argument("new", help="the later schema file")
+    sd.add_argument("--for", dest="side", choices=("files", "readers", "both"), help="call major what breaks this side: files that kept to OLD, programs that read by OLD, or both")
     sd.add_argument("--json", action="store_true", help="print the result as JSON")
     u = sub.add_parser("upsert", help="insert or update rows into sqlite by key")
     u.add_argument("file", help="CSV file, or JSON holding a list of objects"); u.add_argument("db", help="sqlite file, made when it is missing")
